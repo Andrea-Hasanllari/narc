@@ -82,7 +82,7 @@ func Probe(ctx context.Context, ip string, ports []int, opts Options) *Report {
 	}()
 	go func() {
 		defer wg.Done()
-		r.Certs = scanCerts(ctx, ip, ports, opts.timeout())
+		r.Certs = ScanCerts(ctx, ip, ports, opts.timeout())
 	}()
 	wg.Wait()
 	return r

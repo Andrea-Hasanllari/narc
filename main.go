@@ -3,6 +3,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 
@@ -22,6 +23,8 @@ func main() {
 
 	var err error
 	switch os.Args[1] {
+	case "doctor":
+		err = cmd.Doctor(os.Args[2:])
 	case "subnet":
 		err = cmd.Subnet(os.Args[2:])
 	case "db":
@@ -42,6 +45,13 @@ func main() {
 		os.Exit(2)
 	}
 
+	// A command may ask for a specific exit status instead of failing: `narc
+	// doctor` uses 1 for warnings and 2 for critical so cron and CI can branch
+	// on severity. It has already printed its report, so say nothing more.
+	var exit cmd.ExitError
+	if errors.As(err, &exit) {
+		os.Exit(exit.Code)
+	}
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "narc: %v\n", err)
 		os.Exit(1)
@@ -54,6 +64,8 @@ func usage() {
 usage: narc <command> [args]
 
 commands:
+  doctor             triage this host + network: what's wrong, and the fix for each
+                     (start here) — exit 0 clean · 1 warnings · 2 critical
   subnet <CIDR|IP>   live L2/L3 sweep dashboard (ICMP + TCP + DNS + ARP)
   db <engine> <conn> database-health report (sessions, locks, repl) — read-only
                      engines: pg · mysql · mssql   (--watch for a live panel)
@@ -65,6 +77,8 @@ commands:
   help               this help
 
 examples:
+  sudo narc doctor
+  narc doctor --json | jq '.findings[] | select(.severity=="critical")'
   sudo narc subnet 192.168.1.0/24
   sudo narc subnet 10.0.0.0/24 --ports 22,443,3306
   narc subnet 10.0.0.5 --json

@@ -9,8 +9,6 @@
 package platform
 
 import (
-	"fmt"
-	"os"
 	"os/exec"
 	"runtime"
 
@@ -48,22 +46,25 @@ func Missing() []Capability {
 	return out
 }
 
-// icmpCap: raw-socket ICMP needs root or CAP_NET_RAW. Without it pro-bing falls
-// back to unprivileged UDP echo, which many hosts simply don't answer — so a
-// non-root run reports far fewer live hosts for reasons that have nothing to do
-// with the network being scanned.
+// icmpCap reports whether narc can send ICMP echo at all — by raw socket as
+// root, or via Linux's unprivileged ICMP socket otherwise. See icmp_*.go: the
+// distinction matters because a non-root run on a normal distro still measures
+// real RTT and loss, and claiming otherwise would misreport every host as
+// ICMP-dead for reasons that have nothing to do with the network.
 func icmpCap() Capability {
-	c := Capability{
-		Name:   "icmp-raw",
-		Impact: "liveness degrades to TCP-only; RTT, loss and the ARP-derived MAC go missing",
+	ok, detail := icmpSupport()
+	return Capability{
+		Name:      "icmp",
+		Available: ok,
+		Detail:    detail,
+		Impact:    "liveness degrades to TCP-only; RTT and packet loss go missing",
 	}
-	if euid := os.Geteuid(); euid == 0 {
-		c.Available, c.Detail = true, "running as root — raw sockets available"
-	} else {
-		c.Detail = fmt.Sprintf("euid %d: needs root or CAP_NET_RAW — re-run with sudo", euid)
-	}
-	return c
 }
+
+// ICMPAvailable reports whether an ICMP probe result can be trusted. Callers use
+// it to avoid the false-negative trap: with no way to send an echo request, an
+// unanswered host is unknown, not down.
+func ICMPAvailable() bool { return icmpCap().Available }
 
 func neighborCap() Capability {
 	ok, detail := scan.NeighborSupport()

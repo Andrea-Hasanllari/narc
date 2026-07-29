@@ -30,7 +30,7 @@ func TestCapabilitiesAreSelfDescribing(t *testing.T) {
 			t.Errorf("%s: empty Impact — a gap the user can't interpret", c.Name)
 		}
 	}
-	for _, want := range []string{"icmp-raw", "mac-attribution", "socket-inspection", "service-version"} {
+	for _, want := range []string{"icmp", "mac-attribution", "socket-inspection", "service-version"} {
 		if !seen[want] {
 			t.Errorf("missing expected capability %q", want)
 		}

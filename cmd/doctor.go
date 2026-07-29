@@ -1,0 +1,184 @@
+package cmd
+
+import (
+	"context"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/charmbracelet/lipgloss"
+
+	"narc/internal/doctor"
+)
+
+// ExitError carries a specific shell exit status up to main. `narc doctor` uses
+// it so scripts and cron can branch on severity: 0 clean, 1 warnings, 2 critical.
+type ExitError struct{ Code int }
+
+func (e ExitError) Error() string { return fmt.Sprintf("exit status %d", e.Code) }
+
+var (
+	dTitle    = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("63"))
+	dDim      = lipgloss.NewStyle().Foreground(lipgloss.Color("240"))
+	dGreen    = lipgloss.NewStyle().Foreground(lipgloss.Color("42"))
+	dYellow   = lipgloss.NewStyle().Foreground(lipgloss.Color("214"))
+	dRed      = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("203"))
+	dCyan     = lipgloss.NewStyle().Foreground(lipgloss.Color("80"))
+	dRemedy   = lipgloss.NewStyle().Foreground(lipgloss.Color("80"))
+	dCritical = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("203"))
+	dWarning  = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("214"))
+	dInfo     = lipgloss.NewStyle().Foreground(lipgloss.Color("245"))
+)
+
+// Doctor implements `narc doctor`: one command, no arguments, that says what's
+// wrong on this host and its network — and what to do about each thing.
+func Doctor(args []string) error {
+	fs := flag.NewFlagSet("doctor", flag.ContinueOnError)
+	var (
+		jsonOut = fs.Bool("json", false, "print JSON instead of the report")
+		timeout = fs.Duration("timeout", 15*time.Second, "whole-run budget")
+		quiet   = fs.Bool("quiet", false, "print only findings — no passed-check summary")
+	)
+	fs.Usage = func() {
+		fmt.Fprintf(os.Stderr, "usage: narc doctor [flags]\n\n"+
+			"Triage this host and its network, ranked worst-first, with a fix for\n"+
+			"each finding. Read-only: narc never changes anything.\n\n"+
+			"Set $NARC_DSN to fold database health into the same verdict.\n\n"+
+			"exit status: 0 clean · 1 warnings · 2 critical\n\nflags:\n")
+		fs.PrintDefaults()
+	}
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	opts := doctor.DefaultOptions()
+	opts.Timeout = *timeout
+	opts.DSN = os.Getenv("NARC_DSN")
+
+	rep := doctor.Run(context.Background(), opts)
+
+	if *jsonOut {
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(rep); err != nil {
+			return err
+		}
+	} else {
+		printDoctor(rep, *quiet)
+	}
+
+	if code := rep.ExitCode(); code != 0 {
+		return ExitError{Code: code}
+	}
+	return nil
+}
+
+func printDoctor(r *doctor.Report, quiet bool) {
+	// Header: where narc looked, and how long it took.
+	loc := []string{}
+	if r.Host != "" {
+		loc = append(loc, dCyan.Render(r.Host))
+	}
+	if r.Subnet != "" {
+		loc = append(loc, dCyan.Render(r.Subnet))
+	}
+	if r.Iface != "" {
+		loc = append(loc, dDim.Render("via "+r.Iface))
+	}
+	fmt.Printf("%s %s %s   %s\n",
+		dTitle.Render("narc"), dDim.Render("· doctor ·"), strings.Join(loc, dDim.Render(" · ")),
+		dDim.Render(r.Elapsed.Round(100*time.Millisecond).String()))
+
+	crit, warn, info := countBySeverity(r)
+	fmt.Println()
+	switch {
+	case len(r.Findings) == 0:
+		fmt.Println(dGreen.Render("✓ nothing wrong found"))
+	default:
+		fmt.Println(summaryLine(crit, warn, info))
+	}
+
+	// Findings, worst first. Each one is two lines: what, then what to do —
+	// the second line is the reason this command exists.
+	if len(r.Findings) > 0 {
+		fmt.Println()
+	}
+	for i, f := range r.Findings {
+		fmt.Printf("%s  %s  %s\n",
+			dDim.Render(fmt.Sprintf("%2d", i+1)), severityBadge(f.Severity), f.Title)
+		if f.Detail != "" {
+			fmt.Printf("      %s\n", dDim.Render(f.Detail))
+		}
+		fmt.Printf("      %s %s\n", dRemedy.Render("→"), dRemedy.Render(f.Remedy))
+	}
+
+	if quiet {
+		return
+	}
+
+	// What narc checked and found fine. A clean bill of health is information,
+	// and on an incident call it's the information that rules things out.
+	if len(r.OK) > 0 {
+		fmt.Println()
+		fmt.Printf("%s %s\n", dGreen.Render("✓"), dDim.Render(strings.Join(r.OK, " · ")))
+	}
+	// What narc could not check. Never let silence pass for health.
+	for _, s := range r.Skipped {
+		fmt.Printf("%s %s\n", dYellow.Render("·"), dDim.Render("skipped: "+s))
+	}
+}
+
+func countBySeverity(r *doctor.Report) (crit, warn, info int) {
+	for _, f := range r.Findings {
+		switch f.Severity {
+		case doctor.Critical:
+			crit++
+		case doctor.Warning:
+			warn++
+		default:
+			info++
+		}
+	}
+	return
+}
+
+func summaryLine(crit, warn, info int) string {
+	parts := []string{}
+	if crit > 0 {
+		parts = append(parts, dRed.Render(fmt.Sprintf("%d critical", crit)))
+	}
+	if warn > 0 {
+		parts = append(parts, dWarning.Render(fmt.Sprintf("%d warning%s", warn, plural(warn))))
+	}
+	if info > 0 {
+		parts = append(parts, dInfo.Render(fmt.Sprintf("%d note%s", info, plural(info))))
+	}
+	lead := dRed.Render("⚠")
+	if crit == 0 && warn == 0 {
+		lead = dDim.Render("·")
+	} else if crit == 0 {
+		lead = dWarning.Render("⚠")
+	}
+	return lead + " " + strings.Join(parts, dDim.Render("  ·  "))
+}
+
+func plural(n int) string {
+	if n == 1 {
+		return ""
+	}
+	return "s"
+}
+
+func severityBadge(s doctor.Severity) string {
+	switch s {
+	case doctor.Critical:
+		return dCritical.Render("CRITICAL")
+	case doctor.Warning:
+		return dWarning.Render("WARNING ")
+	default:
+		return dInfo.Render("NOTE    ")
+	}
+}

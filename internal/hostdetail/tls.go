@@ -10,11 +10,14 @@ import (
 	"time"
 )
 
-// scanCerts attempts a TLS handshake on every given port in parallel; ports
+// ScanCerts attempts a TLS handshake on every given port in parallel; ports
 // that aren't actually TLS just time out/fail and are silently dropped, so
 // this is safe to run blind against every open port rather than a curated
 // list of "TLS ports" that would miss anything non-standard.
-func scanCerts(ctx context.Context, ip string, ports []int, timeout time.Duration) []Cert {
+//
+// Exported for `narc doctor`, which wants certificate expiry without paying for
+// the nmap service scan that Probe also runs.
+func ScanCerts(ctx context.Context, ip string, ports []int, timeout time.Duration) []Cert {
 	var (
 		mu    sync.Mutex
 		certs []Cert

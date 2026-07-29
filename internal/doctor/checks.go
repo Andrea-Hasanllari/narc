@@ -1,0 +1,404 @@
+package doctor
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"strings"
+	"time"
+
+	"narc/internal/conns"
+	"narc/internal/db"
+	"narc/internal/hostdetail"
+	"narc/internal/platform"
+	"narc/internal/scan"
+)
+
+func hostname() string {
+	h, _ := os.Hostname()
+	return h
+}
+
+// ---- environment discovery -------------------------------------------------
+
+// locateNetwork fills in where this machine sits: its default route, the subnet
+// on that interface, and its DNS resolvers. Best-effort — every consumer below
+// handles the empty case by skipping and saying so.
+func locateNetwork(r *Report) {
+	iface, gw, ok := defaultRoute()
+	if ok {
+		r.Iface, r.Gateway = iface, gw
+		r.Subnet = subnetFor(iface)
+	}
+	r.Resolvers = resolvers()
+}
+
+// subnetFor returns the first IPv4 CIDR configured on an interface.
+func subnetFor(iface string) string {
+	ifi, err := net.InterfaceByName(iface)
+	if err != nil {
+		return ""
+	}
+	addrs, err := ifi.Addrs()
+	if err != nil {
+		return ""
+	}
+	for _, a := range addrs {
+		n, ok := a.(*net.IPNet)
+		if !ok || n.IP.To4() == nil {
+			continue
+		}
+		return (&net.IPNet{IP: n.IP.Mask(n.Mask), Mask: n.Mask}).String()
+	}
+	return ""
+}
+
+// resolvers reads nameservers from /etc/resolv.conf. Absent on Windows and on
+// hosts using a pure-API resolver, in which case the DNS check skips itself.
+func resolvers() []string {
+	f, err := os.Open("/etc/resolv.conf")
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	var out []string
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, ";") {
+			continue
+		}
+		if fields := strings.Fields(line); len(fields) >= 2 && fields[0] == "nameserver" {
+			out = append(out, fields[1])
+		}
+	}
+	return out
+}
+
+// ---- checks ----------------------------------------------------------------
+
+// checkCapabilities surfaces what narc itself couldn't look at. This runs first
+// in spirit: every other check's silence is only trustworthy if narc could
+// actually see. Info severity — a missing capability isn't a broken network.
+func checkCapabilities(_ context.Context, r *Report, _ Options) {
+	missing := platform.Missing()
+	if len(missing) == 0 {
+		r.ok("narc has every capability it needs")
+		return
+	}
+	for _, c := range missing {
+		remedy := "run `narc caps` for detail"
+		if c.Name == "icmp" {
+			remedy = "re-run with sudo, or allow unprivileged ICMP: " +
+				"sysctl -w net.ipv4.ping_group_range='0 2147483647'"
+		}
+		if c.Name == "service-version" {
+			remedy = "install nmap for service/version detection (TLS checks work without it)"
+		}
+		r.add(NewFinding(Info, "narc",
+			fmt.Sprintf("%s unavailable — %s", c.Name, c.Impact), remedy,
+		).WithDetail("%s", c.Detail))
+	}
+}
+
+// checkSockets maps the conns inspector's anomalies onto findings. conns already
+// computes per-process pressure and a copy-pasteable remedy for each, so this is
+// a translation, not a second implementation.
+func checkSockets(ctx context.Context, r *Report, _ Options) {
+	c, err := conns.Local(conns.DefaultOptions())
+	if err != nil {
+		r.skip("socket inspection: %v", err)
+		return
+	}
+	defer c.Close()
+
+	rep, err := c.Collect(ctx)
+	if err != nil {
+		r.skip("socket inspection: %v", err)
+		return
+	}
+
+	if len(rep.Pressure) == 0 {
+		r.ok("%d sockets, no leaks or port pressure", len(rep.Sockets))
+		return
+	}
+	for _, p := range rep.Pressure {
+		for _, flag := range p.Flags {
+			sev, title := Warning, ""
+			switch flag {
+			case "close-wait-pileup":
+				// An app that stops close()ing sockets does not recover on its
+				// own — it climbs until it runs out of fds. Broken now.
+				sev = Critical
+				title = fmt.Sprintf("%s(%d) is leaking sockets — %d in CLOSE_WAIT",
+					p.Process, p.PID, p.CloseWait)
+			case "syn-sent-storm":
+				sev = Critical
+				title = fmt.Sprintf("%s(%d) can't reach its peer — %d connections stuck in SYN_SENT",
+					p.Process, p.PID, p.SynSent)
+			case "socket-hog":
+				title = fmt.Sprintf("%s(%d) holds %d sockets", p.Process, p.PID, p.Total)
+			default:
+				title = fmt.Sprintf("%s(%d): %s", p.Process, p.PID, flag)
+			}
+			r.add(NewFinding(sev, "sockets", title, p.Remedy))
+		}
+	}
+	// Host-wide pressure (TIME_WAIT exhaustion, SYN_RECV backlog) is reported on
+	// the report rather than per-process; conns already embeds the remedy in the
+	// sentence, so keep it whole rather than re-deriving it.
+	for _, flag := range rep.Flags {
+		if strings.HasPrefix(flag, "time-wait:") || strings.HasPrefix(flag, "syn-recv:") {
+			title, remedy := splitRemedy(flag)
+			r.add(NewFinding(Warning, "sockets", title, remedy))
+		}
+	}
+}
+
+// splitRemedy pulls the advice half out of one of conns's combined sentences
+// ("thing is wrong — do this"), so a doctor finding can keep them in separate
+// fields without conns having to change shape.
+func splitRemedy(s string) (title, remedy string) {
+	if i := strings.Index(s, " — "); i >= 0 {
+		return s[:i], s[i+len(" — "):]
+	}
+	return s, "see `narc conns` for detail"
+}
+
+// checkGateway confirms the default route actually answers. If this is broken,
+// most other network symptoms are downstream of it — which is why it's called
+// out separately rather than being one row in a sweep.
+func checkGateway(ctx context.Context, r *Report, _ Options) {
+	if r.Gateway == "" {
+		ok, detail := RouteSupport()
+		if !ok {
+			r.skip("gateway check: %s", detail)
+			return
+		}
+		r.add(NewFinding(Critical, "route", "no default route on this host",
+			"check link and DHCP: ip route; ip link"))
+		return
+	}
+
+	opts := scan.DefaultOptions()
+	opts.Ports = nil // liveness only
+	opts.ResolveNames = false
+	opts.Timeout = 1500 * time.Millisecond
+	opts.Privileged = os.Geteuid() == 0
+
+	sc, err := scan.New(r.Gateway, opts)
+	if err != nil {
+		r.skip("gateway check: %v", err)
+		return
+	}
+	var h scan.Host
+	for got := range sc.Run(ctx) {
+		h = got
+	}
+
+	switch {
+	case h.ICMP:
+		r.ok("gateway %s reachable, %s", r.Gateway, h.RTT.Round(100*time.Microsecond))
+	case !platform.ICMPAvailable():
+		// Don't call a gateway broken when narc was never able to ask. This is
+		// the false-CRITICAL trap, and it's the one that would get the tool
+		// uninstalled.
+		r.skip("gateway %s: narc can't send ICMP here, so an unanswered probe means nothing (`narc caps`)", r.Gateway)
+	default:
+		r.add(NewFinding(Critical, "route",
+			fmt.Sprintf("gateway %s is not answering ICMP", r.Gateway),
+			"check the link, then the gateway itself: ip link; ping "+r.Gateway,
+		).WithDetail("via %s", r.Iface))
+	}
+}
+
+// checkDNS asks each configured resolver a question it must answer. A name under
+// .invalid is guaranteed NXDOMAIN (RFC 6761), so *any* reply proves the resolver
+// is alive without needing internet access — and a timeout is unambiguous.
+func checkDNS(ctx context.Context, r *Report, _ Options) {
+	if len(r.Resolvers) == 0 {
+		r.skip("dns: no nameservers found in /etc/resolv.conf")
+		return
+	}
+	var dead []string
+	for _, ns := range r.Resolvers {
+		if resolverAnswers(ctx, ns) {
+			continue
+		}
+		dead = append(dead, ns)
+	}
+	switch {
+	case len(dead) == 0:
+		r.ok("%d DNS resolver(s) answering", len(r.Resolvers))
+	case len(dead) == len(r.Resolvers):
+		r.add(NewFinding(Critical, "dns",
+			fmt.Sprintf("no configured DNS resolver is answering (%s)", strings.Join(dead, ", ")),
+			"name resolution is down: check the resolver hosts, then /etc/resolv.conf",
+		))
+	default:
+		r.add(NewFinding(Warning, "dns",
+			fmt.Sprintf("%d of %d DNS resolvers not answering (%s)",
+				len(dead), len(r.Resolvers), strings.Join(dead, ", ")),
+			"lookups still work via the survivors, but you've lost redundancy — check the dead resolvers",
+		))
+	}
+}
+
+func resolverAnswers(ctx context.Context, ns string) bool {
+	res := &net.Resolver{
+		PreferGo: true,
+		Dial: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			d := net.Dialer{Timeout: 2 * time.Second}
+			return d.DialContext(ctx, "udp", net.JoinHostPort(ns, "53"))
+		},
+	}
+	cctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+
+	_, err := res.LookupHost(cctx, "narc-probe.invalid.")
+	if err == nil {
+		return true // surprising, but it answered
+	}
+	// NXDOMAIN is a successful round-trip: the resolver is alive. Only a timeout
+	// or a refused connection means it isn't.
+	var dnsErr *net.DNSError
+	if errors.As(err, &dnsErr) {
+		return !dnsErr.IsTimeout && !dnsErr.IsTemporary
+	}
+	return false
+}
+
+// checkLocalTLS inspects certificates on this host's own listening TCP ports.
+// Expiry is the classic outage nobody sees coming, and it's free to check on
+// ports we already know are open.
+func checkLocalTLS(ctx context.Context, r *Report, _ Options) {
+	o := conns.DefaultOptions()
+	o.IncludeListen = true
+	c, err := conns.Local(o)
+	if err != nil {
+		r.skip("local TLS check: %v", err)
+		return
+	}
+	defer c.Close()
+	rep, err := c.Collect(ctx)
+	if err != nil {
+		r.skip("local TLS check: %v", err)
+		return
+	}
+
+	ports := localListenPorts(rep)
+	if len(ports) == 0 {
+		return
+	}
+	certs := hostdetail.ScanCerts(ctx, "127.0.0.1", ports, time.Second)
+	if len(certs) == 0 {
+		r.ok("%d local listener(s), no TLS certificates to expire", len(ports))
+		return
+	}
+	healthy := 0
+	for _, cert := range certs {
+		days := cert.DaysLeft()
+		switch {
+		case days < 0:
+			r.add(NewFinding(Critical, "tls",
+				fmt.Sprintf("certificate on :%d expired %d days ago", cert.Port, -days),
+				"renew it — clients are already failing",
+			).WithDetail("subject %q, issuer %q, expired %s",
+				cert.Subject, cert.Issuer, cert.NotAfter.Format("2006-01-02")))
+		case days < 7:
+			r.add(NewFinding(Critical, "tls",
+				fmt.Sprintf("certificate on :%d expires in %d days", cert.Port, days),
+				"renew now — this becomes an outage on "+cert.NotAfter.Format("2006-01-02"),
+			).WithDetail("subject %q, issuer %q", cert.Subject, cert.Issuer))
+		case days < 30:
+			r.add(NewFinding(Warning, "tls",
+				fmt.Sprintf("certificate on :%d expires in %d days", cert.Port, days),
+				"schedule renewal before "+cert.NotAfter.Format("2006-01-02"),
+			).WithDetail("subject %q, issuer %q", cert.Subject, cert.Issuer))
+		default:
+			healthy++
+		}
+	}
+	if healthy > 0 {
+		r.ok("%d local TLS certificate(s) valid for 30+ days", healthy)
+	}
+}
+
+// localListenPorts collects distinct loopback/any-address TCP listen ports.
+func localListenPorts(rep *conns.Report) []int {
+	seen := map[int]bool{}
+	var out []int
+	for _, s := range rep.Sockets {
+		if s.State != "LISTEN" || !strings.HasPrefix(s.Proto, "tcp") {
+			continue
+		}
+		if seen[s.LocalPort] {
+			continue
+		}
+		seen[s.LocalPort] = true
+		out = append(out, s.LocalPort)
+	}
+	return out
+}
+
+// checkDatabase folds database health into the same verdict as the network and
+// socket layers — the cross-layer correlation that's the whole reason these live
+// in one binary. Opt-in via $NARC_DSN, because narc must never guess at
+// credentials or connect somewhere it wasn't pointed.
+func checkDatabase(ctx context.Context, r *Report, opts Options) {
+	if opts.DSN == "" {
+		return
+	}
+	engine, err := db.ParseEngine(engineFromDSN(opts.DSN))
+	if err != nil {
+		r.skip("database: can't tell the engine from $NARC_DSN — run `narc db <engine>` directly")
+		return
+	}
+	c, err := db.Open(ctx, engine, opts.DSN, db.DefaultOptions())
+	if err != nil {
+		r.add(NewFinding(Critical, "database",
+			fmt.Sprintf("cannot connect to the %s in $NARC_DSN", engine),
+			"check the server is up and the credentials are current: narc db "+string(engine),
+		).WithDetail("%v", err)) // already redacted by internal/db
+		return
+	}
+	defer c.Close()
+
+	rep, err := c.Collect(ctx)
+	if err != nil {
+		r.skip("database: %v", err)
+		return
+	}
+	if len(rep.Flags) == 0 {
+		r.ok("%s %s healthy — no blocking, no idle transactions", engine, rep.Server)
+		return
+	}
+	for _, flag := range rep.Flags {
+		sev := Warning
+		// A blocking chain means queries are stopped dead right now.
+		if strings.Contains(flag, "blocking") {
+			sev = Critical
+		}
+		r.add(NewFinding(sev, "database", fmt.Sprintf("%s: %s", rep.Server, flag),
+			"inspect and pick a victim: narc db "+string(engine)+" --watch"))
+	}
+}
+
+// engineFromDSN guesses the engine from a connection string's scheme so `narc
+// doctor` needs only $NARC_DSN and not a second variable.
+func engineFromDSN(dsn string) string {
+	scheme, _, ok := strings.Cut(dsn, "://")
+	if !ok {
+		if strings.Contains(dsn, "@tcp(") {
+			return "mysql" // go-sql-driver native DSN
+		}
+		if strings.Contains(strings.ToLower(dsn), "server=") {
+			return "mssql" // ADO key=value
+		}
+		return ""
+	}
+	return scheme
+}

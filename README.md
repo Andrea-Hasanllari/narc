@@ -1,10 +1,28 @@
 # narc
 
-**N**etwork **A**nalysis & **R**econnaissance **C**onsole — the tool that snitches on your network.
+**One command tells you what's broken on your network, and the exact command to fix it.**
 
-A stateless, single-binary field diagnostic console. Walk up, plug in, run one
-command, find what's wrong in **minutes, not hours**. No daemon, no database, no
-install — one Go binary you carry on a USB stick.
+*The tool that snitches on your network.*
+
+```console
+$ sudo narc doctor
+
+narc · doctor · fedora · 192.168.1.0/24 · via wlp3s0   1s
+
+⚠ 1 critical  ·  1 note
+
+ 1  CRITICAL  python3(113499) is leaking sockets — 15 in CLOSE_WAIT
+      → app is not close()ing sockets — restart it: kill 113499   (or: systemctl restart <svc>)
+ 2  NOTE      service-version unavailable — host detail falls back to a banner grab
+      nmap not on PATH
+      → install nmap for service/version detection (TLS checks work without it)
+
+✓ 1 DNS resolver answering · gateway 192.168.1.254 reachable, 2.5ms · 2 local TLS certificates valid for 30+ days
+```
+
+No daemon, no database, no install — one static Go binary you carry on a USB stick.
+Every finding comes with a fix, and **narc never runs it for you**: it diagnoses,
+you remediate.
 
 **Platform: Linux (amd64 / arm64).** By decision, not omission — narc's depth comes
 from Linux kernel surface (socket→PID attribution, netlink, the remediation catalog)
@@ -52,7 +70,67 @@ and **nmap not installed** (service detection falls back to a banner grab).
 
 ---
 
-## Quick start
+## `doctor` — start here
+
+One command, no arguments. narc works out where this machine sits (interface,
+subnet, default route, resolvers), runs every cheap check concurrently under one
+deadline, and gives you a ranked verdict.
+
+```bash
+sudo narc doctor
+```
+
+What it checks: **socket anomalies** (CLOSE_WAIT leaks, port exhaustion, SYN
+storms, with the owning process), **default-route reachability**, **DNS resolvers**,
+**TLS certificate expiry on this host's own listeners**, **database health** if
+`$NARC_DSN` is set, and **narc's own capabilities** — so a gap in what narc could
+see never reads as health.
+
+Severity means something specific, because a tool that cries wolf gets uninstalled:
+
+| | meaning |
+|---|---|
+| `CRITICAL` | broken **now**, and the remedy applies now |
+| `WARNING` | degraded, or will break soon — act today |
+| `NOTE` | changed, or narc couldn't look |
+
+**Every finding carries a `→` fix line.** That's enforced in the code: a finding
+can't be constructed without a remedy.
+
+### In scripts and cron
+
+```bash
+narc doctor --json | jq '.findings[] | select(.severity=="critical")'
+```
+
+Exit status: **0** clean · **1** warnings · **2** critical.
+
+```bash
+sudo narc doctor --quiet || notify-send "narc found problems on $(hostname)"
+```
+
+### Folding the database in
+
+Set `$NARC_DSN` and database health joins the same verdict as the network and
+socket layers — the cross-layer correlation is the reason these live in one binary:
+
+```console
+$ NARC_DSN="$PROD_DSN" narc doctor
+✓ 1 DNS resolver answering · postgres db01:5432 healthy — no blocking, no idle
+  transactions · 16 sockets, no leaks or port pressure · gateway reachable, 2.8ms
+```
+
+### `doctor` flags
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--json` | off | machine-readable report; severities are stable names |
+| `--timeout` | 15s | whole-run budget |
+| `--quiet` | off | findings only — omit the passed-check summary |
+
+---
+
+## `subnet` — live sweep dashboard
 
 ```bash
 sudo narc subnet 192.168.1.0/24
