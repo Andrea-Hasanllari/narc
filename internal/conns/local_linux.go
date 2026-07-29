@@ -1,0 +1,245 @@
+//go:build linux
+
+package conns
+
+import (
+	"bufio"
+	"context"
+	"encoding/binary"
+	"net"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// localCollector reads this host's connection tables from /proc.
+type localCollector struct{ opts Options }
+
+func newLocal(opts Options) (Collector, error) { return &localCollector{opts: opts}, nil }
+
+// Support reports whether this build can read the host's socket table, and how.
+func Support() (bool, string) {
+	return true, "/proc/net/{tcp,tcp6,udp,udp6} + /proc/<pid>/fd inode matching"
+}
+
+func (c *localCollector) Close() error { return nil }
+
+// procTable is one /proc/net file and the protocol label its rows carry.
+type procTable struct {
+	path  string
+	proto string
+	udp   bool
+}
+
+func (c *localCollector) Collect(ctx context.Context) (*Report, error) {
+	host, _ := os.Hostname()
+	r := &Report{Host: host, CollectedAt: time.Now()}
+
+	tables := []procTable{
+		{"/proc/net/tcp", "tcp", false},
+		{"/proc/net/tcp6", "tcp6", false},
+	}
+	if c.opts.IncludeUDP {
+		tables = append(tables,
+			procTable{"/proc/net/udp", "udp", true},
+			procTable{"/proc/net/udp6", "udp6", true},
+		)
+	}
+
+	// Which inodes we actually keep, so we only walk /proc for those owners.
+	for _, t := range tables {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		socks, err := parseProcNet(t)
+		if err != nil {
+			if os.IsNotExist(err) { // e.g. IPv6 disabled
+				continue
+			}
+			return nil, err
+		}
+		for _, s := range socks {
+			if !c.opts.IncludeListen && s.State == "LISTEN" {
+				continue
+			}
+			r.Sockets = append(r.Sockets, s)
+		}
+	}
+
+	attributeProcesses(r.Sockets)
+	r.analyze(c.opts)
+	return r, nil
+}
+
+// parseProcNet reads one /proc/net/{tcp,tcp6,udp,udp6} file into Sockets.
+func parseProcNet(t procTable) ([]Socket, error) {
+	f, err := os.Open(t.path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+
+	var out []Socket
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 0, 64*1024), 1<<20)
+	first := true
+	for sc.Scan() {
+		if first { // header row
+			first = false
+			continue
+		}
+		fields := strings.Fields(sc.Text())
+		if len(fields) < 10 {
+			continue
+		}
+		lip, lport := parseHexAddr(fields[1])
+		rip, rport := parseHexAddr(fields[2])
+		txrx := strings.SplitN(fields[4], ":", 2)
+		tx, rx := 0, 0
+		if len(txrx) == 2 {
+			tx = int(parseHex(txrx[0]))
+			rx = int(parseHex(txrx[1]))
+		}
+		uid, _ := strconv.Atoi(fields[7])
+		inode := parseDec(fields[9])
+
+		out = append(out, Socket{
+			Proto:      t.proto,
+			LocalAddr:  lip,
+			LocalPort:  lport,
+			RemoteAddr: rip,
+			RemotePort: rport,
+			State:      stateName(fields[3], t.udp),
+			Inode:      inode,
+			UID:        uid,
+			TxQueue:    tx,
+			RxQueue:    rx,
+		})
+	}
+	return out, sc.Err()
+}
+
+// attributeProcesses fills PID/Process by matching socket inodes to the
+// symlinks under /proc/<pid>/fd. Unreadable pids (permission) are skipped —
+// narc runs as root in the field, so it normally sees everything.
+func attributeProcesses(socks []Socket) {
+	want := make(map[uint64]bool, len(socks))
+	for _, s := range socks {
+		if s.Inode != 0 {
+			want[s.Inode] = true
+		}
+	}
+	if len(want) == 0 {
+		return
+	}
+	owner := map[uint64]struct {
+		pid  int
+		comm string
+	}{}
+
+	procs, _ := filepath.Glob("/proc/[0-9]*")
+	for _, pdir := range procs {
+		pid, err := strconv.Atoi(filepath.Base(pdir))
+		if err != nil {
+			continue
+		}
+		fds, err := os.ReadDir(pdir + "/fd")
+		if err != nil {
+			continue // process gone or not ours
+		}
+		var comm string
+		for _, fd := range fds {
+			link, err := os.Readlink(pdir + "/fd/" + fd.Name())
+			if err != nil || !strings.HasPrefix(link, "socket:[") {
+				continue
+			}
+			ino := parseDec(strings.TrimSuffix(strings.TrimPrefix(link, "socket:["), "]"))
+			if !want[ino] {
+				continue
+			}
+			if _, seen := owner[ino]; seen {
+				continue
+			}
+			if comm == "" {
+				comm = readComm(pid)
+			}
+			owner[ino] = struct {
+				pid  int
+				comm string
+			}{pid, comm}
+		}
+	}
+
+	for i := range socks {
+		if o, ok := owner[socks[i].Inode]; ok {
+			socks[i].PID = o.pid
+			socks[i].Process = o.comm
+		}
+	}
+}
+
+func readComm(pid int) string {
+	b, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/comm")
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(b))
+}
+
+// stateName maps the kernel's hex state code to a display name. UDP has no real
+// state machine, so its codes render as UNCONN/ESTAB the way ss does.
+func stateName(code string, udp bool) string {
+	if udp {
+		switch code {
+		case "01":
+			return "ESTAB"
+		default:
+			return "UNCONN"
+		}
+	}
+	if s, ok := tcpStates[strings.ToUpper(code)]; ok {
+		return s
+	}
+	return "UNKNOWN(" + code + ")"
+}
+
+// parseHexAddr decodes a /proc/net address token "AABBCCDD:PPPP" (IPv4, 8 hex
+// chars) or the 32-hex-char IPv6 form into a printable IP and port. The IP is
+// stored little-endian per 32-bit word, which is how the kernel writes it.
+func parseHexAddr(tok string) (string, int) {
+	parts := strings.SplitN(tok, ":", 2)
+	if len(parts) != 2 {
+		return "", 0
+	}
+	port := int(parseHex(parts[1]))
+	raw := parts[0]
+	switch len(raw) {
+	case 8: // IPv4
+		v := parseHex(raw)
+		ip := make(net.IP, 4)
+		binary.LittleEndian.PutUint32(ip, uint32(v))
+		return ip.String(), port
+	case 32: // IPv6: four little-endian 32-bit words
+		ip := make(net.IP, 16)
+		for w := 0; w < 4; w++ {
+			word := uint32(parseHex(raw[w*8 : w*8+8]))
+			binary.LittleEndian.PutUint32(ip[w*4:w*4+4], word)
+		}
+		return ip.String(), port
+	default:
+		return "", port
+	}
+}
+
+func parseHex(s string) uint64 {
+	v, _ := strconv.ParseUint(s, 16, 64)
+	return v
+}
+
+// parseDec parses the inode column, which /proc prints in decimal.
+func parseDec(s string) uint64 {
+	v, _ := strconv.ParseUint(strings.TrimSpace(s), 10, 64)
+	return v
+}

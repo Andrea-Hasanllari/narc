@@ -1,0 +1,12 @@
+# build output — never commit binaries (see analysis.md §2.4)
+/narc
+/dist/
+
+# test artifacts
+*.test
+*.out
+coverage.*
+
+# containerised builds (see README) land a HOME here when $HOME isn't writable
+.config/
+.cache/

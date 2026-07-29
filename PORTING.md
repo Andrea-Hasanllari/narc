@@ -1,0 +1,111 @@
+# Porting narc
+
+**narc's supported target is Linux (amd64, arm64).** That is a deliberate choice, not
+a limitation waiting to be fixed — see *Why Linux only* below.
+
+Other platforms still **compile**, and report their gaps explicitly. This file is the
+complete answer to "what would a port cost?"
+
+---
+
+## Why Linux only
+
+narc's value is depth of diagnosis, and the depth is all kernel surface:
+
+| Capability | Linux mechanism | Portable equivalent |
+|---|---|---|
+| socket → **owning process** | `/proc/net/*` inode ⋈ `/proc/<pid>/fd` | none — you'd shell out to `lsof`, and lowest-common-denominator APIs carry no PID |
+| fast socket enumeration | netlink `sock_diag` (planned) | none |
+| MAC per IP | `/proc/net/arp` | per-OS: `sysctl NET_RT_FLAGS` (BSD/macOS), `GetIpNetTable` (Windows) |
+| remediation advice | `systemctl`, `net.ipv4.*`, `ulimit -n` | none — each OS needs its own catalog written by someone who knows it |
+| half-open dead-peer detection (planned) | `tcp_info` via netlink | none |
+
+The last row is the important one. narc's differentiator is the copy-pasteable `→` fix
+line, and **fix advice does not translate** — it multiplies. Three shallow remedy
+catalogs are worse than one good one. A cross-platform abstraction would force every
+feature down to the lowest common denominator, which is exactly the tier where narc has
+nothing to say.
+
+Note that Linux-only narc still covers most Windows/AD environments: you don't need to
+*run on* Windows to *diagnose* it. `narc db mssql` works fine from Linux against a SQL
+Server, and `narc subnet`'s NetBIOS resolver exists specifically to name Windows hosts.
+Only `narc conns` must be local to the host it inspects.
+
+---
+
+## The port surface
+
+Every OS-specific facility lives behind a build-tagged file pair. Adding a platform means
+adding the matching `_<goos>.go` files below — nothing else.
+
+```
+internal/scan/neigh_linux.go     neighborTable()  NeighborSupport()   ARP / IP→MAC
+internal/scan/neigh_other.go     ← stub for !linux
+
+internal/conns/linux.go          newLocal()       Support()           socket table + PID
+internal/conns/local_other.go    ← stub for !linux
+```
+
+Find them all with:
+
+```bash
+ls internal/*/*_other.go internal/*/*_linux.go
+```
+
+Two other things are OS-coupled but *not* build-tagged, and a porter must handle them:
+
+| What | Where | Note |
+|---|---|---|
+| Raw-socket ICMP privilege model | `internal/scan/scan.go` (`SetPrivileged`) | root/`CAP_NET_RAW` on Linux; differs elsewhere. Reported at runtime by `platform.Capabilities()`, not at compile time. |
+| Remedy catalog | `internal/conns/conns.go` (`analyze`) | Plain strings — `systemctl`, `net.ipv4.*`. A port needs its own catalog; the compiler will **not** catch this. |
+
+---
+
+## Rules for contributors
+
+1. **OS-specific code goes in a build-tagged file.** Never behind a `runtime.GOOS`
+   branch in otherwise-portable code.
+2. **No `/proc` path outside a `*_linux.go` file.** CI greps for this — see
+   `.github/workflows/ci.yml`. A `/proc` read compiles fine on any OS and fails at
+   runtime, so the compiler can't help; the grep can.
+3. **Degrade explicitly, never silently.** Every gap must be reachable through
+   `internal/platform.Capabilities()` with a `Detail` (why) and an `Impact` (what the
+   user loses). In a diagnostic tool a blank column is worse than an error, because
+   users draw conclusions from absence.
+4. **Fail loudly when there's no useful degraded form.** `neighborTable` returns an
+   empty map (a sweep without MACs is still useful). `newLocal` returns an error (a
+   socket inspector with no socket table would report "no problems found", which is a
+   lie).
+5. `GOOS=darwin go build ./...` must stay green. It won't catch a hardcoded `/proc`
+   string, but it does catch a new Linux facility added without a stub, and any
+   Linux-only syscall or `x/sys/unix` constant.
+
+---
+
+## Checking the current host
+
+```bash
+narc caps          # table: what's available, why, what each gap costs
+narc caps --json   # same, machine-readable
+```
+
+The two most common gaps have nothing to do with the OS — they're **not running as root**
+(no raw-socket ICMP) and **nmap not installed** (service-version detection falls back to
+a banner grab). Both used to degrade silently. `narc caps` is the answer to "why is this
+column empty?"
+
+---
+
+## If you want to port anyway
+
+Rough order of value:
+
+1. **macOS** — field engineers and SREs carry Macs. `conns` via `libproc`
+   (`proc_pidfdinfo`) or `lsof`; ARP via `sysctl(NET_RT_FLAGS)`. Needs its own remedy
+   catalog (`launchctl`, `net.inet.ip.portrange.*`).
+2. **Windows** — `conns` via `GetExtendedTcpTable` (iphlpapi), ARP via `GetIpNetTable`.
+   Different privilege model entirely. Lower priority than it looks, because narc can
+   already diagnose Windows *hosts* from Linux.
+
+Open an issue before starting either — a half-finished port that silently reports wrong
+answers is worse than no port at all.

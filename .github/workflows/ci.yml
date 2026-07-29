@@ -1,0 +1,70 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: gofmt
+        run: |
+          unformatted="$(gofmt -l .)"
+          if [ -n "$unformatted" ]; then
+            echo "::error::gofmt needed on:"; echo "$unformatted"; exit 1
+          fi
+
+      - name: vet
+        run: go vet ./...
+
+      - name: build
+        run: go build ./...
+
+      - name: test
+        run: go test -race ./...
+
+      # narc targets Linux, but OS-specific code must stay behind build-tagged
+      # files (see PORTING.md). This catches a new Linux facility added without a
+      # !linux stub, and any Linux-only syscall or x/sys/unix constant.
+      - name: cross-compile check (boundary lint)
+        run: |
+          GOOS=darwin  go build ./...
+          GOOS=windows go build ./...
+
+      # A /proc read compiles on every OS and only fails at runtime, so the
+      # compiler cannot catch it. Grep can. Matching '"/proc' (a string literal
+      # *starting* at /proc) targets real path usage and ignores prose in
+      # comments, which legitimately mentions /proc in portable files.
+      - name: no /proc outside *_linux.go
+        run: |
+          if grep -rn '"/proc' --include='*.go' . | grep -v '_linux\.go:'; then
+            echo "::error::/proc path outside a *_linux.go file — see PORTING.md rule 2"
+            exit 1
+          fi
+
+  release-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # build.sh needs tags for git describe
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - run: ./build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: narc-dist
+          path: dist/

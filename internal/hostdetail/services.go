@@ -1,0 +1,187 @@
+package hostdetail
+
+import (
+	"bytes"
+	"context"
+	"encoding/xml"
+	"net"
+	"os/exec"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+// wellKnown maps common ports to a service-name guess, used only when nmap is
+// unavailable and a banner grab comes back empty.
+var wellKnown = map[int]string{
+	21: "ftp", 22: "ssh", 23: "telnet", 25: "smtp", 53: "domain",
+	80: "http", 110: "pop3", 111: "rpcbind", 143: "imap", 161: "snmp",
+	389: "ldap", 443: "https", 445: "microsoft-ds", 465: "smtps",
+	587: "submission", 636: "ldaps", 993: "imaps", 995: "pop3s",
+	1433: "ms-sql", 2049: "nfs", 3000: "http-dev", 3306: "mysql",
+	3389: "ms-wbt-server", 5000: "http-dev", 5432: "postgresql",
+	1883: "mqtt", 5900: "vnc", 6379: "redis", 8000: "http-dev", 8080: "http-alt",
+	8443: "https-alt", 8883: "mqtts", 8888: "http-dev", 9090: "http-dev",
+	9100: "printer", 9200: "elasticsearch", 9443: "https-alt", 27017: "mongodb",
+}
+
+// scanServices identifies each port's service, preferring nmap -sV and
+// falling back to a passive/minimal-active banner grab if nmap isn't on PATH.
+func scanServices(ctx context.Context, ip string, ports []int) ([]Service, bool) {
+	if _, err := exec.LookPath("nmap"); err == nil {
+		if svcs, err := runNmapVersionScan(ctx, ip, ports); err == nil {
+			return svcs, true
+		}
+	}
+	return bannerScan(ctx, ip, ports), false
+}
+
+func runNmapVersionScan(ctx context.Context, ip string, ports []int) ([]Service, error) {
+	cctx, cancel := context.WithTimeout(ctx, 25*time.Second)
+	defer cancel()
+	csv := intsCSV(ports)
+	cmd := exec.CommandContext(cctx, "nmap", "-sV", "--version-light", "-Pn", "-T4", "-p", csv, "-oX", "-", ip)
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, err
+	}
+	return parseNmapServices(out)
+}
+
+// ---- nmap XML -----------------------------------------------------------
+
+type nmapRun struct {
+	Hosts []nmapXMLHost `xml:"host"`
+}
+
+type nmapXMLHost struct {
+	Ports struct {
+		Port []nmapXMLPort `xml:"port"`
+	} `xml:"ports"`
+	OS struct {
+		OSMatch []struct {
+			Name     string `xml:"name,attr"`
+			Accuracy string `xml:"accuracy,attr"`
+		} `xml:"osmatch"`
+	} `xml:"os"`
+}
+
+type nmapXMLPort struct {
+	Protocol string `xml:"protocol,attr"`
+	PortID   int    `xml:"portid,attr"`
+	State    struct {
+		State string `xml:"state,attr"`
+	} `xml:"state"`
+	Service struct {
+		Name      string `xml:"name,attr"`
+		Product   string `xml:"product,attr"`
+		Version   string `xml:"version,attr"`
+		ExtraInfo string `xml:"extrainfo,attr"`
+	} `xml:"service"`
+}
+
+func parseNmapServices(out []byte) ([]Service, error) {
+	var run nmapRun
+	if err := xml.Unmarshal(out, &run); err != nil {
+		return nil, err
+	}
+	var svcs []Service
+	for _, h := range run.Hosts {
+		for _, p := range h.Ports.Port {
+			svcs = append(svcs, Service{
+				Port:      p.PortID,
+				Proto:     p.Protocol,
+				State:     p.State.State,
+				Name:      p.Service.Name,
+				Product:   p.Service.Product,
+				Version:   p.Service.Version,
+				ExtraInfo: p.Service.ExtraInfo,
+			})
+		}
+	}
+	sort.Slice(svcs, func(i, j int) bool { return svcs[i].Port < svcs[j].Port })
+	return svcs, nil
+}
+
+func parseNmapOS(out []byte) ([]OSMatch, error) {
+	var run nmapRun
+	if err := xml.Unmarshal(out, &run); err != nil {
+		return nil, err
+	}
+	var matches []OSMatch
+	for _, h := range run.Hosts {
+		for _, m := range h.OS.OSMatch {
+			acc, _ := strconv.Atoi(m.Accuracy)
+			matches = append(matches, OSMatch{Name: m.Name, Accuracy: acc})
+		}
+	}
+	sort.Slice(matches, func(i, j int) bool { return matches[i].Accuracy > matches[j].Accuracy })
+	return matches, nil
+}
+
+// ---- banner-grab fallback -------------------------------------------------
+
+// httpPorts get a minimal HEAD request when a passive read comes back empty —
+// most HTTP servers say nothing until spoken to.
+var httpPorts = map[int]bool{80: true, 8080: true, 8000: true, 8888: true, 3000: true, 5000: true, 9090: true}
+
+func bannerScan(ctx context.Context, ip string, ports []int) []Service {
+	svcs := make([]Service, len(ports))
+	var wg sync.WaitGroup
+	for i, port := range ports {
+		wg.Add(1)
+		go func(i, port int) {
+			defer wg.Done()
+			svcs[i] = grabBanner(ctx, ip, port)
+		}(i, port)
+	}
+	wg.Wait()
+	sort.Slice(svcs, func(i, j int) bool { return svcs[i].Port < svcs[j].Port })
+	return svcs
+}
+
+func grabBanner(ctx context.Context, ip string, port int) Service {
+	s := Service{Port: port, Proto: "tcp", State: "closed", Name: wellKnown[port]}
+	d := net.Dialer{Timeout: 1500 * time.Millisecond}
+	conn, err := d.DialContext(ctx, "tcp", net.JoinHostPort(ip, strconv.Itoa(port)))
+	if err != nil {
+		return s
+	}
+	defer conn.Close()
+	s.State = "open"
+
+	buf := make([]byte, 256)
+	_ = conn.SetReadDeadline(time.Now().Add(400 * time.Millisecond))
+	n, _ := conn.Read(buf)
+	if n == 0 && httpPorts[port] {
+		_, _ = conn.Write([]byte("HEAD / HTTP/1.0\r\n\r\n"))
+		_ = conn.SetReadDeadline(time.Now().Add(600 * time.Millisecond))
+		n, _ = conn.Read(buf)
+	}
+	if n > 0 {
+		s.Banner = firstLine(buf[:n])
+	}
+	if s.Name == "" {
+		s.Name = "unknown"
+	}
+	return s
+}
+
+func firstLine(b []byte) string {
+	b = bytes.TrimRight(b, "\x00")
+	line := b
+	if i := bytes.IndexAny(b, "\r\n"); i >= 0 {
+		line = b[:i]
+	}
+	return strings.ToValidUTF8(strings.TrimSpace(string(line)), "?")
+}
+
+func intsCSV(ports []int) string {
+	s := make([]string, len(ports))
+	for i, p := range ports {
+		s[i] = strconv.Itoa(p)
+	}
+	return strings.Join(s, ",")
+}

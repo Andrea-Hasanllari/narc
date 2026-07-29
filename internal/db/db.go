@@ -1,0 +1,148 @@
+// Package db is narc's database-health one-shot: it connects to a running
+// engine, reads its system/statistics views, and surfaces the things that
+// actually cause production incidents — idle-in-transaction sessions, long
+// queries, blocking chains, orphaned 2PC prepared transactions and replication
+// lag — as one report with a red-flag summary. Read-only: narc inspects, it
+// never kills a session or cancels a query.
+package db
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+)
+
+// Engine identifies a supported database backend.
+type Engine string
+
+const (
+	Postgres Engine = "postgres"
+	MySQL    Engine = "mysql"
+	MSSQL    Engine = "mssql"
+	Oracle   Engine = "oracle"
+)
+
+// ParseEngine normalizes the CLI engine token (pg, postgres, mariadb, ...) to a
+// canonical Engine.
+func ParseEngine(s string) (Engine, error) {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "pg", "postgres", "postgresql":
+		return Postgres, nil
+	case "mysql", "mariadb":
+		return MySQL, nil
+	case "mssql", "sqlserver", "sql-server":
+		return MSSQL, nil
+	case "oracle", "ora", "oracledb":
+		return Oracle, nil
+	default:
+		return "", fmt.Errorf("unknown engine %q (want pg|mysql|mssql|oracle)", s)
+	}
+}
+
+// Options tunes what counts as a red flag. Durations are wall-clock ages.
+type Options struct {
+	IdleTxnThreshold   time.Duration // idle-in-transaction older than this is flagged
+	LongQueryThreshold time.Duration // a query running longer than this is flagged
+	PreparedThreshold  time.Duration // a prepared (2PC) xact older than this is an orphan suspect
+	ReplLagThreshold   time.Duration // replication replay lag worse than this is flagged
+}
+
+// DefaultOptions returns field-sane thresholds.
+func DefaultOptions() Options {
+	return Options{
+		IdleTxnThreshold:   60 * time.Second,
+		LongQueryThreshold: 60 * time.Second,
+		PreparedThreshold:  5 * time.Minute,
+		ReplLagThreshold:   30 * time.Second,
+	}
+}
+
+// Session is one client backend's worth of state.
+type Session struct {
+	PID       int           `json:"pid"`
+	User      string        `json:"user,omitempty"`
+	DB        string        `json:"db,omitempty"`
+	Client    string        `json:"client,omitempty"`
+	App       string        `json:"app,omitempty"`
+	State     string        `json:"state,omitempty"` // active | idle | idle in transaction | ...
+	Wait      string        `json:"wait,omitempty"`  // wait_event_type:wait_event
+	XactAge   time.Duration `json:"xact_age_ns"`     // time in the current transaction
+	QueryAge  time.Duration `json:"query_age_ns"`    // time the current query has run
+	Query     string        `json:"query,omitempty"`
+	BlockedBy []int         `json:"blocked_by,omitempty"` // PIDs holding locks this session waits on
+	Flags     []string      `json:"flags,omitempty"`      // per-session anomalies
+}
+
+// BlockingChain is a "who blocks whom" edge derived from the lock graph.
+type BlockingChain struct {
+	BlockerPID int    `json:"blocker_pid"`
+	BlockedPID int    `json:"blocked_pid"`
+	Blocker    string `json:"blocker,omitempty"` // blocker's current/last query (truncated)
+	Blocked    string `json:"blocked,omitempty"` // blocked session's waiting query (truncated)
+}
+
+// ReplicaState is one downstream replica's standing from the primary's view.
+type ReplicaState struct {
+	Client   string        `json:"client,omitempty"`
+	App      string        `json:"app,omitempty"`
+	State    string        `json:"state,omitempty"` // streaming | catchup | ...
+	LagBytes int64         `json:"lag_bytes"`       // WAL bytes the replica is behind
+	LagTime  time.Duration `json:"lag_time_ns"`     // replay lag in time, if known
+}
+
+// PreparedXact is an open two-phase-commit transaction. Old ones are usually
+// an orphan left by a crashed coordinator and silently hold locks/bloat.
+type PreparedXact struct {
+	GID   string        `json:"gid"`
+	Owner string        `json:"owner,omitempty"`
+	DB    string        `json:"db,omitempty"`
+	Age   time.Duration `json:"age_ns"`
+}
+
+// Report is one db-health snapshot.
+type Report struct {
+	Engine      Engine          `json:"engine"`
+	Server      string          `json:"server,omitempty"`  // host:port we connected to
+	Version     string          `json:"version,omitempty"` // server version banner
+	CollectedAt time.Time       `json:"collected_at"`
+	Uptime      time.Duration   `json:"uptime_ns"`
+	Sessions    []Session       `json:"sessions,omitempty"`
+	Blocking    []BlockingChain `json:"blocking,omitempty"`
+	Prepared    []PreparedXact  `json:"prepared,omitempty"`
+	Replicas    []ReplicaState  `json:"replicas,omitempty"`
+	Flags       []string        `json:"flags,omitempty"` // report-level red-flag summary
+}
+
+// Collector connects to one database and produces a Report. Implementations
+// are read-only and must be Closed by the caller.
+type Collector interface {
+	Collect(ctx context.Context) (*Report, error)
+	Close() error
+}
+
+// Open dials the given engine with a driver-native connection string and
+// returns a ready Collector.
+func Open(ctx context.Context, engine Engine, conn string, opts Options) (Collector, error) {
+	switch engine {
+	case Postgres:
+		return openPostgres(ctx, conn, opts)
+	case MySQL:
+		return openMySQL(ctx, conn, opts)
+	case MSSQL:
+		return openMSSQL(ctx, conn, opts)
+	case Oracle:
+		return openStub(engine), nil
+	default:
+		return nil, fmt.Errorf("unsupported engine %q", engine)
+	}
+}
+
+// truncQuery collapses whitespace and caps a SQL string for display.
+func truncQuery(q string, max int) string {
+	q = strings.Join(strings.Fields(q), " ")
+	if max > 0 && len(q) > max {
+		return q[:max-1] + "…"
+	}
+	return q
+}

@@ -1,0 +1,371 @@
+package db
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/go-sql-driver/mysql"
+)
+
+// myCollector reads MySQL/MariaDB's information_schema, performance_schema and
+// sys views over a single connection. Read-only.
+type myCollector struct {
+	db   *sql.DB
+	opts Options
+	addr string
+}
+
+func openMySQL(ctx context.Context, conn string, opts Options) (Collector, error) {
+	dsn, addr, err := mysqlDSN(conn)
+	if err != nil {
+		return nil, err
+	}
+	d, err := sql.Open("mysql", dsn)
+	if err != nil {
+		return nil, fmt.Errorf("mysql open: %w", err)
+	}
+	// One connection is all we need; keep the pool honest.
+	d.SetMaxOpenConns(1)
+	if err := d.PingContext(ctx); err != nil {
+		d.Close()
+		return nil, fmt.Errorf("connect: %w", err)
+	}
+	return &myCollector{db: d, opts: opts, addr: addr}, nil
+}
+
+// mysqlDSN accepts either a go-sql-driver native DSN
+// (user:pass@tcp(host:port)/db) or a mysql:// URL and returns a native DSN plus
+// the host:port we're connecting to for display.
+func mysqlDSN(conn string) (dsn, addr string, err error) {
+	if strings.Contains(conn, "://") {
+		u, err := url.Parse(conn)
+		if err != nil {
+			return "", "", fmt.Errorf("mysql url: %w", err)
+		}
+		host := u.Hostname()
+		port := u.Port()
+		if port == "" {
+			port = "3306"
+		}
+		addr = host + ":" + port
+		cred := u.User.Username()
+		if pass, ok := u.User.Password(); ok {
+			cred += ":" + pass
+		}
+		dbname := strings.TrimPrefix(u.Path, "/")
+		dsn = fmt.Sprintf("%s@tcp(%s)/%s", cred, addr, dbname)
+		if u.RawQuery != "" {
+			dsn += "?" + u.RawQuery
+		}
+		return dsn, addr, nil
+	}
+	cfg, err := mysql.ParseDSN(conn)
+	if err != nil {
+		return "", "", fmt.Errorf("mysql dsn: %w", err)
+	}
+	return conn, cfg.Addr, nil
+}
+
+func (m *myCollector) Close() error { return m.db.Close() }
+
+func (m *myCollector) Collect(ctx context.Context) (*Report, error) {
+	r := &Report{Engine: MySQL, Server: m.addr, CollectedAt: time.Now()}
+
+	if err := m.collectMeta(ctx, r); err != nil {
+		return nil, err
+	}
+	if err := m.collectSessions(ctx, r); err != nil {
+		return nil, err
+	}
+	if err := m.collectBlocking(ctx, r); err != nil {
+		return nil, err
+	}
+	m.collectPrepared(ctx, r)    // best-effort (needs XA_RECOVER_ADMIN)
+	m.collectReplication(ctx, r) // best-effort (only if this server is a replica)
+
+	m.flagSessions(r)
+	m.flag(r)
+	return r, nil
+}
+
+func (m *myCollector) collectMeta(ctx context.Context, r *Report) error {
+	var version string
+	if err := m.db.QueryRowContext(ctx, `SELECT VERSION()`).Scan(&version); err != nil {
+		return fmt.Errorf("server version: %w", err)
+	}
+	r.Version = "MySQL " + version
+
+	var name string
+	var uptime int64
+	if err := m.db.QueryRowContext(ctx,
+		`SHOW GLOBAL STATUS LIKE 'Uptime'`).Scan(&name, &uptime); err == nil {
+		r.Uptime = time.Duration(uptime) * time.Second
+	}
+	return nil
+}
+
+// mySessionsSQL joins the thread list with InnoDB's transaction view so we can
+// tell an idle connection apart from one sitting on an open transaction, and
+// know how long that transaction has been alive.
+const mySessionsSQL = `
+SELECT p.ID,
+       COALESCE(p.USER, ''),
+       COALESCE(p.HOST, ''),
+       COALESCE(p.DB, ''),
+       COALESCE(p.COMMAND, ''),
+       COALESCE(p.TIME, 0),
+       COALESCE(p.STATE, ''),
+       COALESCE(p.INFO, ''),
+       COALESCE(t.trx_state, ''),
+       COALESCE(TIMESTAMPDIFF(SECOND, t.trx_started, NOW()), 0)
+FROM information_schema.PROCESSLIST p
+LEFT JOIN information_schema.INNODB_TRX t ON t.trx_mysql_thread_id = p.ID
+WHERE p.ID <> CONNECTION_ID()
+  AND COALESCE(p.COMMAND, '') NOT IN ('Daemon', 'Binlog Dump', 'Binlog Dump GTID')
+ORDER BY p.TIME DESC`
+
+func (m *myCollector) collectSessions(ctx context.Context, r *Report) error {
+	rows, err := m.db.QueryContext(ctx, mySessionsSQL)
+	if err != nil {
+		return fmt.Errorf("processlist: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var (
+			s          Session
+			host, cmd  string
+			timeSecs   int64
+			threadStat string
+			trxState   string
+			xactSecs   int64
+		)
+		if err := rows.Scan(&s.PID, &s.User, &host, &s.DB, &cmd, &timeSecs,
+			&threadStat, &s.Query, &trxState, &xactSecs); err != nil {
+			return fmt.Errorf("scan session: %w", err)
+		}
+		s.Client = host
+		s.Wait = threadStat
+		s.Query = truncQuery(s.Query, 120)
+
+		inTxn := trxState != ""
+		switch {
+		case inTxn && cmd == "Sleep":
+			s.State = "idle in transaction"
+		case cmd == "Sleep":
+			s.State = "idle"
+		case cmd == "Query":
+			s.State = "active"
+		default:
+			s.State = strings.ToLower(cmd)
+		}
+		if inTxn {
+			s.XactAge = time.Duration(xactSecs) * time.Second
+		}
+		if cmd == "Query" {
+			s.QueryAge = time.Duration(timeSecs) * time.Second
+		}
+		r.Sessions = append(r.Sessions, s)
+	}
+	return rows.Err()
+}
+
+// collectBlocking reads sys.innodb_lock_waits, which already resolves lock
+// graph edges to processlist thread ids and the queries on each side.
+func (m *myCollector) collectBlocking(ctx context.Context, r *Report) error {
+	rows, err := m.db.QueryContext(ctx, `
+SELECT blocking_pid, waiting_pid,
+       COALESCE(blocking_query, ''), COALESCE(waiting_query, '')
+FROM sys.innodb_lock_waits`)
+	if err != nil {
+		// sys schema absent or no privilege: not fatal, just no lock detail.
+		return nil
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var b BlockingChain
+		if err := rows.Scan(&b.BlockerPID, &b.BlockedPID, &b.Blocker, &b.Blocked); err != nil {
+			return fmt.Errorf("scan lock wait: %w", err)
+		}
+		b.Blocker = truncQuery(b.Blocker, 120)
+		b.Blocked = truncQuery(b.Blocked, 120)
+		r.Blocking = append(r.Blocking, b)
+	}
+	return rows.Err()
+}
+
+// collectPrepared lists open XA transactions left in PREPARED state — MySQL's
+// equivalent of an orphaned 2PC. XA RECOVER carries no age, so Age stays zero.
+func (m *myCollector) collectPrepared(ctx context.Context, r *Report) {
+	rows, err := m.db.QueryContext(ctx, `XA RECOVER`)
+	if err != nil {
+		return
+	}
+	defer rows.Close()
+	cols, _ := rows.Columns()
+	for rows.Next() {
+		// Columns: formatID, gtrid_length, bqual_length, data.
+		dest := make([]any, len(cols))
+		var formatID, gtridLen, bqualLen int64
+		var data string
+		dest[0], dest[1], dest[2], dest[3] = &formatID, &gtridLen, &bqualLen, &data
+		if err := rows.Scan(dest...); err != nil {
+			return
+		}
+		r.Prepared = append(r.Prepared, PreparedXact{GID: data})
+	}
+}
+
+// collectReplication reports lag if the connected server is itself a replica.
+// Unlike Postgres (primary's view), MySQL exposes replay lag on the replica via
+// SHOW REPLICA STATUS (8.0.22+) / SHOW SLAVE STATUS.
+func (m *myCollector) collectReplication(ctx context.Context, r *Report) {
+	row, ok := m.replicaStatus(ctx)
+	if !ok {
+		return
+	}
+	rep := ReplicaState{
+		App:   "source " + firstNonEmpty(row["Source_Host"], row["Master_Host"]),
+		State: replIOSQL(row),
+	}
+	if v := firstNonEmpty(row["Seconds_Behind_Source"], row["Seconds_Behind_Master"]); v != "" {
+		if secs, err := strconv.ParseInt(v, 10, 64); err == nil {
+			rep.LagTime = time.Duration(secs) * time.Second
+		}
+	}
+	r.Replicas = append(r.Replicas, rep)
+}
+
+// replicaStatus runs SHOW REPLICA STATUS (falling back to the legacy spelling)
+// and returns its single row as a column→value map.
+func (m *myCollector) replicaStatus(ctx context.Context) (map[string]string, bool) {
+	for _, q := range []string{"SHOW REPLICA STATUS", "SHOW SLAVE STATUS"} {
+		rows, err := m.db.QueryContext(ctx, q)
+		if err != nil {
+			continue
+		}
+		row, ok := scanOneRowMap(rows)
+		rows.Close()
+		if ok {
+			return row, true
+		}
+	}
+	return nil, false
+}
+
+func (m *myCollector) flagSessions(r *Report) {
+	blocked := map[int]bool{}
+	for _, b := range r.Blocking {
+		blocked[b.BlockedPID] = true
+	}
+	for i := range r.Sessions {
+		s := &r.Sessions[i]
+		if blocked[s.PID] {
+			s.BlockedBy = blockersOf(r.Blocking, s.PID)
+			s.Flags = append(s.Flags, "blocked")
+		}
+		if s.State == "idle in transaction" && s.XactAge >= m.opts.IdleTxnThreshold {
+			s.Flags = append(s.Flags, "idle-in-txn")
+		}
+		// Don't double-count a lock-waiter: its time is spent waiting, not running.
+		if !blocked[s.PID] && s.State == "active" && s.QueryAge >= m.opts.LongQueryThreshold {
+			s.Flags = append(s.Flags, "long-query")
+		}
+	}
+}
+
+func (m *myCollector) flag(r *Report) {
+	var idle, long, blocked int
+	for _, s := range r.Sessions {
+		for _, f := range s.Flags {
+			switch f {
+			case "idle-in-txn":
+				idle++
+			case "long-query":
+				long++
+			case "blocked":
+				blocked++
+			}
+		}
+	}
+	if idle > 0 {
+		r.Flags = append(r.Flags, fmt.Sprintf("%d idle-in-transaction", idle))
+	}
+	if long > 0 {
+		r.Flags = append(r.Flags, fmt.Sprintf("%d long-running quer%s", long, plural(long, "y", "ies")))
+	}
+	if len(r.Blocking) > 0 {
+		r.Flags = append(r.Flags, fmt.Sprintf("%d blocking edge%s (%d session%s waiting)",
+			len(r.Blocking), plural(len(r.Blocking), "", "s"), blocked, plural(blocked, "", "s")))
+	}
+	if len(r.Prepared) > 0 {
+		r.Flags = append(r.Flags, fmt.Sprintf("%d prepared XA xact%s", len(r.Prepared), plural(len(r.Prepared), "", "s")))
+	}
+	for _, rep := range r.Replicas {
+		if rep.LagTime >= m.opts.ReplLagThreshold {
+			r.Flags = append(r.Flags, fmt.Sprintf("replica behind %s lagging %s", repName(rep), rep.LagTime.Round(time.Second)))
+		}
+	}
+}
+
+func blockersOf(chains []BlockingChain, blockedPID int) []int {
+	var out []int
+	for _, b := range chains {
+		if b.BlockedPID == blockedPID {
+			out = append(out, b.BlockerPID)
+		}
+	}
+	return out
+}
+
+func replIOSQL(row map[string]string) string {
+	io := firstNonEmpty(row["Replica_IO_Running"], row["Slave_IO_Running"])
+	sql := firstNonEmpty(row["Replica_SQL_Running"], row["Slave_SQL_Running"])
+	if io == "Yes" && sql == "Yes" {
+		return "streaming"
+	}
+	return fmt.Sprintf("IO=%s SQL=%s", dashIf(io), dashIf(sql))
+}
+
+func dashIf(s string) string {
+	if s == "" {
+		return "?"
+	}
+	return s
+}
+
+func firstNonEmpty(ss ...string) string {
+	for _, s := range ss {
+		if s != "" {
+			return s
+		}
+	}
+	return ""
+}
+
+// scanOneRowMap reads the first row of a result set into a column→value map,
+// stringifying every column. Used for the wide, version-dependent SHOW REPLICA
+// STATUS output where the column set isn't known ahead of time.
+func scanOneRowMap(rows *sql.Rows) (map[string]string, bool) {
+	cols, err := rows.Columns()
+	if err != nil || !rows.Next() {
+		return nil, false
+	}
+	cells := make([]sql.RawBytes, len(cols))
+	dest := make([]any, len(cols))
+	for i := range cells {
+		dest[i] = &cells[i]
+	}
+	if err := rows.Scan(dest...); err != nil {
+		return nil, false
+	}
+	out := make(map[string]string, len(cols))
+	for i, c := range cols {
+		out[c] = string(cells[i])
+	}
+	return out, true
+}
