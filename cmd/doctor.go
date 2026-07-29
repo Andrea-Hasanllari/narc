@@ -123,12 +123,41 @@ func printDoctor(r *doctor.Report, quiet bool) {
 	// and on an incident call it's the information that rules things out.
 	if len(r.OK) > 0 {
 		fmt.Println()
-		fmt.Printf("%s %s\n", dGreen.Render("✓"), dDim.Render(strings.Join(r.OK, " · ")))
+		for i, line := range wrapJoin(r.OK, " · ", 96) {
+			lead := " " // continuation lines align under the first item
+			if i == 0 {
+				lead = dGreen.Render("✓")
+			}
+			fmt.Printf("%s %s\n", lead, dDim.Render(line))
+		}
 	}
 	// What narc could not check. Never let silence pass for health.
 	for _, s := range r.Skipped {
 		fmt.Printf("%s %s\n", dYellow.Render("·"), dDim.Render("skipped: "+s))
 	}
+}
+
+// wrapJoin joins items with sep, breaking onto a new line before exceeding width.
+// It only ever breaks *between* items, so the summary never splits a word the way
+// a terminal's hard wrap does — it reads as laid out rather than as overflowed.
+func wrapJoin(items []string, sep string, width int) []string {
+	var lines []string
+	cur := ""
+	for _, it := range items {
+		switch {
+		case cur == "":
+			cur = it
+		case len(cur)+len(sep)+len(it) <= width:
+			cur += sep + it
+		default:
+			lines = append(lines, cur)
+			cur = it
+		}
+	}
+	if cur != "" {
+		lines = append(lines, cur)
+	}
+	return lines
 }
 
 func countBySeverity(r *doctor.Report) (crit, warn, info int) {

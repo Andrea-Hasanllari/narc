@@ -7,41 +7,51 @@ import (
 	"os"
 	"strconv"
 	"strings"
+
+	"narc/internal/scan"
 )
 
-// icmpSupport reports how narc can send ICMP echo on this host.
+// icmpSupport reports whether narc can actually send an ICMP echo request here.
 //
-// Being non-root is *not* the same as being unable to ping. Linux exposes an
-// unprivileged ICMP datagram socket gated by net.ipv4.ping_group_range, which
-// most modern distributions open to every group. Reporting "unavailable"
-// whenever we aren't root would be plainly wrong — and would contradict
-// `narc doctor`, which measures real gateway RTT while unprivileged.
+// It decides by *sending one*, not by reasoning about the environment. Both
+// obvious shortcuts are wrong in practice:
+//
+//   - euid: root inside a rootless container holds only a namespaced
+//     CAP_NET_RAW, so raw sockets fail despite being "root".
+//   - net.ipv4.ping_group_range: a container's /proc/sys can report a range that
+//     has nothing to do with the netns the socket will actually use — observed
+//     reporting 65534-65534 while unprivileged ICMP worked fine.
+//
+// Both mistakes were caught by narc contradicting itself: `narc caps` calling
+// ICMP unavailable while `narc doctor` measured real gateway RTT on the same
+// host. A diagnostic tool that disagrees with its own measurements is worse than
+// one that measures less, so the measurement wins and the sysctl is demoted to
+// explanatory context.
 func icmpSupport() (bool, string) {
-	if os.Geteuid() == 0 {
-		return true, "raw sockets (running as root)"
-	}
-	lo, hi, ok := pingGroupRange()
-	if !ok {
-		return false, "not root, and net.ipv4.ping_group_range is unreadable"
-	}
-	for _, gid := range candidateGIDs() {
-		if gid >= lo && gid <= hi {
-			return true, fmt.Sprintf(
-				"unprivileged ICMP socket (net.ipv4.ping_group_range %d-%d includes gid %d)", lo, hi, gid)
+	// Test the same mode the sweep will use: privileged iff we're root.
+	root := os.Geteuid() == 0
+
+	if err := scan.CanSendICMP(root); err == nil {
+		if root {
+			return true, "raw sockets (running as root)"
 		}
+		return true, "unprivileged ICMP socket" + pingRangeNote()
+	} else if root {
+		return false, "root, but raw sockets are unavailable here " +
+			"(namespaced CAP_NET_RAW in a rootless container?): " + err.Error()
+	} else {
+		return false, "needs root or CAP_NET_RAW" + pingRangeNote() + ": " + err.Error()
 	}
-	return false, fmt.Sprintf(
-		"needs root or CAP_NET_RAW — net.ipv4.ping_group_range %d-%d excludes this process's groups", lo, hi)
 }
 
-// candidateGIDs is every group that could grant ping access: the primary group
-// plus supplementary groups, since the kernel checks all of them.
-func candidateGIDs() []int {
-	gids := []int{os.Getgid()}
-	if extra, err := os.Getgroups(); err == nil {
-		gids = append(gids, extra...)
+// pingRangeNote describes net.ipv4.ping_group_range when readable — context for
+// the probe result above, never a substitute for it.
+func pingRangeNote() string {
+	lo, hi, ok := pingGroupRange()
+	if !ok {
+		return ""
 	}
-	return gids
+	return fmt.Sprintf(" (net.ipv4.ping_group_range %d-%d)", lo, hi)
 }
 
 func pingGroupRange() (lo, hi int, ok bool) {

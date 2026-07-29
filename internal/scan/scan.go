@@ -258,6 +258,26 @@ func probeHost(ctx context.Context, ip string, o Options) Host {
 	return h
 }
 
+// CanSendICMP reports whether narc can actually send an ICMP echo request here,
+// by attempting one against loopback.
+//
+// Being root is not sufficient and must not be assumed: inside a rootless
+// container euid 0 holds only a *namespaced* CAP_NET_RAW, so raw sockets still
+// fail. Inferring the capability from the uid makes every unanswered probe look
+// like a dead host — which is the false-positive that gets a diagnostic tool
+// uninstalled. Callers use this to tell "couldn't ask" from "no answer".
+func CanSendICMP(privileged bool) error {
+	p, err := probing.NewPinger("127.0.0.1")
+	if err != nil {
+		return err
+	}
+	p.Count = 1
+	p.Timeout = 300 * time.Millisecond
+	p.Interval = 100 * time.Millisecond
+	p.SetPrivileged(privileged)
+	return p.Run()
+}
+
 func pingHost(ctx context.Context, ip string, o Options) (bool, time.Duration, float64) {
 	p, err := probing.NewPinger(ip)
 	if err != nil {

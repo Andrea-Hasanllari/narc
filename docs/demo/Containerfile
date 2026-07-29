@@ -1,0 +1,37 @@
+# Throwaway image for recording narc's demo GIF.
+#
+# vhs is Charm's terminal recorder — the same people who make Bubble Tea, which
+# narc's TUI is built on. It drives a real terminal (ttyd) and encodes with
+# ffmpeg, so the result is a genuine recording rather than a reconstruction.
+FROM fedora:latest
+
+# nmap is installed so the demo shows a properly provisioned host rather than a
+# "service-version unavailable" note — the recording is still a real run.
+# chromium-headless: vhs renders the terminal through headless Chromium (go-rod).
+# Installing Fedora's package pulls the full shared-library set, which the
+# browser rod downloads on its own would otherwise be missing (libnss3 et al).
+# ncurses: for `clear` in the hidden setup block — without it the setup commands
+#   stay on screen and end up in the recording.
+# fonts: the terminal is rendered in a browser, so the glyphs narc uses (✓ ⚠ → ·)
+#   need a font that actually has them, or they come out as empty boxes.
+RUN dnf install -y --setopt=install_weak_deps=False \
+        vhs ttyd ffmpeg-free python3 iproute procps-ng nmap jq \
+        chromium-headless nss nspr ncurses \
+        jetbrains-mono-fonts dejavu-sans-mono-fonts google-noto-sans-fonts \
+    && dnf clean all \
+    && fc-cache -f
+
+# go-rod downloads a pinned Chromium to a deterministic path and launches it as
+# "chrome". Chromium refuses to run as root without --no-sandbox, and vhs exposes
+# no way to pass it — so pre-place a wrapper at exactly that path. rod finds a
+# binary already there, skips the download, and gets the flag it needs.
+#
+# Staying root matters for the demo: it's what gives narc raw-socket ICMP (real
+# gateway RTT) and visibility of every process's sockets.
+ARG ROD_REVISION=1321438
+RUN mkdir -p "/root/.cache/rod/browser/chromium-${ROD_REVISION}" \
+ && printf '#!/bin/sh\nexec /usr/lib64/chromium-browser/headless_shell --no-sandbox --disable-gpu --disable-dev-shm-usage "$@"\n' \
+      > "/root/.cache/rod/browser/chromium-${ROD_REVISION}/chrome" \
+ && chmod +x "/root/.cache/rod/browser/chromium-${ROD_REVISION}/chrome"
+
+WORKDIR /work

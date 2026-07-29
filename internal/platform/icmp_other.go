@@ -5,14 +5,20 @@ package platform
 import (
 	"os"
 	"runtime"
+
+	"narc/internal/scan"
 )
 
-// icmpSupport outside Linux only knows about the root case: there's no portable
-// equivalent of net.ipv4.ping_group_range to consult.
+// icmpSupport outside Linux decides the same way: by sending a probe. There's no
+// portable equivalent of net.ipv4.ping_group_range to consult even as context.
 func icmpSupport() (bool, string) {
-	if os.Geteuid() == 0 {
-		return true, "raw sockets (running as root)"
+	root := os.Geteuid() == 0
+	if err := scan.CanSendICMP(root); err == nil {
+		if root {
+			return true, "raw sockets (running as root)"
+		}
+		return true, "unprivileged ICMP socket"
+	} else {
+		return false, "cannot send ICMP on " + runtime.GOOS + ": " + err.Error()
 	}
-	return false, "not root, and " + runtime.GOOS +
-		" has no known unprivileged-ICMP check (see PORTING.md)"
 }

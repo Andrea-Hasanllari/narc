@@ -1,0 +1,60 @@
+# Recording the demo GIF
+
+`docs/narc-doctor.gif` is a real recording. The CLOSE_WAIT pileup it shows is a
+genuine one created by `leak.py`, measured against the machine's actual interface,
+route and resolvers. Nothing is mocked, and no frame is hand-edited.
+
+```bash
+./docs/demo/record.sh
+```
+
+Requires only **podman** — the toolchain (vhs, ttyd, ffmpeg, Chromium, fonts) all
+lives in a throwaway image built from `Containerfile`.
+
+## Files
+
+| File | Purpose |
+|---|---|
+| `record.sh` | builds the image and runs the recording |
+| `Containerfile` | the recording toolchain |
+| `doctor.tape` | the [vhs](https://github.com/charmbracelet/vhs) script: what gets typed, and the timing |
+| `leak.py` | creates a real socket leak for `narc doctor` to find |
+
+## The non-obvious parts
+
+Four things had to be right, and each produced a wrong recording first:
+
+**Chromium must not run as root.** vhs renders the terminal in headless Chromium
+via go-rod. Chromium refuses to start as root without `--no-sandbox`, and vhs has
+no flag to pass it. `--userns=keep-id` runs the container as a normal user, which
+sidesteps it entirely and also grants write access to the bind mount.
+
+**go-rod downloads its own Chromium.** It fetches a pinned build to a
+deterministic path under `$HOME`. Pre-placing a wrapper script there makes rod
+find a browser already present, skip the download, and use the distro's
+`headless_shell` — which has its shared libraries correctly installed, unlike the
+downloaded one (`libnss3.so` is missing otherwise).
+
+**`--network=host` is load-bearing, not a convenience.** With podman's default
+rootless networking, pasta copies the host's addresses into the container while
+the netns cannot actually reach them. narc then reads the host's default route
+from `/proc/net/route`, fails to ping it, and reports the gateway as down —
+correct from inside that namespace, and useless as a demo. Sharing the real
+netns makes narc's view match reality.
+
+**The image needs `ncurses` and fonts.** Without `clear`, the hidden setup
+commands stay on screen and end up in the recording. Without a font containing
+`✓ ⚠ → ·`, narc's output renders as empty boxes.
+
+## A note on what this exercised
+
+Building this recording found two real bugs in narc, both of the same shape:
+`narc caps` reporting ICMP as unavailable while `narc doctor` measured real
+gateway RTT on the same host. Capability detection was reasoning from `euid` and
+from `net.ipv4.ping_group_range`, and both are wrong inside a container — root
+there holds only a namespaced `CAP_NET_RAW`, and `/proc/sys` can report a range
+unrelated to the netns the socket will use.
+
+Capability detection now decides by *sending a probe*. If you change how narc
+detects capabilities, re-record: driving the real binary in an unusual
+environment is the cheapest integration test in this repo.

@@ -4,21 +4,29 @@
 
 *The tool that snitches on your network.*
 
+![narc doctor finding a socket leak and printing the fix](docs/narc-doctor.gif)
+
+<details>
+<summary>the same thing as text</summary>
+
 ```console
-$ sudo narc doctor
+$ narc doctor
 
 narc · doctor · fedora · 192.168.1.0/24 · via wlp3s0   1s
 
-⚠ 1 critical  ·  1 note
+⚠ 1 critical
 
- 1  CRITICAL  python3(113499) is leaking sockets — 15 in CLOSE_WAIT
-      → app is not close()ing sockets — restart it: kill 113499   (or: systemctl restart <svc>)
- 2  NOTE      service-version unavailable — host detail falls back to a banner grab
-      nmap not on PATH
-      → install nmap for service/version detection (TLS checks work without it)
+ 1  CRITICAL  python3(183) is leaking sockets — 15 in CLOSE_WAIT
+      → app is not close()ing sockets — restart it: kill 183   (or: systemctl restart <svc>)
 
-✓ 1 DNS resolver answering · gateway 192.168.1.254 reachable, 2.5ms · 2 local TLS certificates valid for 30+ days
+✓ 1 DNS resolver(s) answering · narc has every capability it needs
+  gateway 192.168.1.254 reachable, 2.5ms · 2 local TLS certificate(s) valid for 30+ days
 ```
+
+</details>
+
+That recording is real output against a genuine socket leak — reproduce it with
+[`docs/demo/record.sh`](docs/demo/).
 
 No daemon, no database, no install — one static Go binary you carry on a USB stick.
 Every finding comes with a fix, and **narc never runs it for you**: it diagnoses,

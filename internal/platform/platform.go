@@ -11,6 +11,7 @@ package platform
 import (
 	"os/exec"
 	"runtime"
+	"sync"
 
 	"narc/internal/conns"
 	"narc/internal/scan"
@@ -64,7 +65,17 @@ func icmpCap() Capability {
 // ICMPAvailable reports whether an ICMP probe result can be trusted. Callers use
 // it to avoid the false-negative trap: with no way to send an echo request, an
 // unanswered host is unknown, not down.
-func ICMPAvailable() bool { return icmpCap().Available }
+//
+// Memoised — it sends a real loopback probe, and several checks ask.
+func ICMPAvailable() bool {
+	icmpOnce.Do(func() { icmpCached = icmpCap() })
+	return icmpCached.Available
+}
+
+var (
+	icmpOnce   sync.Once
+	icmpCached Capability
+)
 
 func neighborCap() Capability {
 	ok, detail := scan.NeighborSupport()
