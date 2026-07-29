@@ -48,13 +48,14 @@ func (mo *Monitor) Run(ctx context.Context) <-chan Sample {
 // round pings every host once, in parallel, and emits a Sample for each.
 func (mo *Monitor) round(ctx context.Context, out chan<- Sample) {
 	o := mo.Opts
+	o.Ping = true   // the monitor exists to ping; --no-ping doesn't apply here
 	o.PingCount = 1 // raw per-tick truth; loss is the signal, not noise
 	var wg sync.WaitGroup
 	for _, ip := range mo.IPs {
 		wg.Add(1)
 		go func(ip string) {
 			defer wg.Done()
-			recv, rtt, _ := pingHost(ip, o)
+			recv, rtt, _ := pingHost(ctx, ip, o)
 			select {
 			case out <- Sample{IP: ip, Up: recv, RTT: rtt, Time: time.Now()}:
 			case <-ctx.Done():

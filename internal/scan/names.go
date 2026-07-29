@@ -6,26 +6,45 @@ import (
 	"net"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
 // resolveName finds the best available name for a host and reports its source.
 // Priority: NetBIOS (real Windows names) → mDNS (.local) → forward-confirmed PTR
 // → unconfirmed PTR (flagged "ptr?" — e.g. a consumer router's fake Host-NNN).
+//
+// All three sources are queried concurrently and only *then* ranked. Queried in
+// series, each source paid its own full timeout before the next began, so naming
+// a host that answers none of them cost up to 4×Timeout (PTR needs two
+// sequential lookups to forward-confirm). Concurrently it costs the slowest
+// single source instead of their sum. The trade is that a host which would have
+// answered NetBIOS immediately now also gets an mDNS and a PTR query — three
+// small packets rather than one, for a bounded latency win.
 func resolveName(ctx context.Context, ip string, o Options) (name, source string) {
 	to := o.Timeout
 
-	if nb := netbiosName(ip, to); nb != "" {
+	var (
+		wg       sync.WaitGroup
+		nb, md   string
+		ptr      string
+		ptrValid bool
+	)
+	wg.Add(3)
+	go func() { defer wg.Done(); nb = netbiosName(ip, to) }()
+	go func() { defer wg.Done(); md = mdnsName(ip, to) }()
+	go func() { defer wg.Done(); ptr, ptrValid = ptrName(ctx, ip, o.resolver(), to) }()
+	wg.Wait()
+
+	switch {
+	case nb != "":
 		return nb, "nb"
-	}
-	if md := mdnsName(ip, to); md != "" {
+	case md != "":
 		return md, "mdns"
-	}
-	if n, confirmed := ptrName(ctx, ip, o.resolver(), to); n != "" {
-		if confirmed {
-			return n, "dns"
-		}
-		return n, "ptr?"
+	case ptr != "" && ptrValid:
+		return ptr, "dns"
+	case ptr != "":
+		return ptr, "ptr?"
 	}
 	return "", ""
 }

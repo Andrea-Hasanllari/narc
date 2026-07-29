@@ -57,10 +57,14 @@ func Subnet(args []string) error {
 	opts := scan.DefaultOptions()
 	opts.Concurrency = *concurrency
 	opts.Timeout = *timeout
-	opts.Privileged = !*noPing
-	if *noPing {
-		opts.PingCount = 0
-	}
+	// --no-ping means "skip ICMP", nothing more. It used to also flip Privileged,
+	// conflating two orthogonal things, while probeHost pinged unconditionally —
+	// so the flag emitted ICMP anyway and merely dropped to unprivileged mode.
+	opts.Ping = !*noPing
+	// Raw sockets need root. Without it, fall back to pro-bing's unprivileged
+	// UDP-echo path, which works only where net.ipv4.ping_group_range permits it;
+	// `narc caps` reports which one you got and what it costs.
+	opts.Privileged = os.Geteuid() == 0
 	opts.ResolveNames = !*noResolve
 	opts.Resolver = *resolver
 	opts.MaxHosts = *maxHosts

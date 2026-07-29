@@ -44,9 +44,10 @@ type Host struct {
 type Options struct {
 	Ports        []int
 	Concurrency  int
+	Ping         bool // probe ICMP at all (orthogonal to Privileged)
 	PingCount    int
 	Timeout      time.Duration
-	Privileged   bool   // raw-socket ICMP; narc runs as root so default true
+	Privileged   bool   // raw-socket ICMP (needs root) vs. unprivileged UDP echo
 	ResolveNames bool   // NetBIOS + mDNS + forward-confirmed PTR
 	Resolver     string // DNS server for PTR (empty = system resolver)
 	MaxHosts     int    // refuse a prefix covering more than this (0 = DefaultMaxHosts)
@@ -57,6 +58,7 @@ func DefaultOptions() Options {
 	return Options{
 		Ports:        DefaultPorts,
 		Concurrency:  50,
+		Ping:         true,
 		PingCount:    2,
 		Timeout:      700 * time.Millisecond,
 		Privileged:   true,
@@ -217,10 +219,36 @@ func (s *Scanner) Run(ctx context.Context) <-chan Host {
 
 func probeHost(ctx context.Context, ip string, o Options) Host {
 	h := Host{IP: ip, Loss: 100}
-	if recv, rtt, loss := pingHost(ip, o); recv {
+
+	// ICMP and the TCP port sweep are independent, so run them concurrently: a
+	// silent host then costs one probe timeout instead of two. Name resolution
+	// deliberately does *not* join them — it's gated on liveness below so that
+	// dead addresses don't each pay for three more probes.
+	var (
+		wg     sync.WaitGroup
+		icmpOK bool
+		rtt    time.Duration
+		loss   = 100.0
+		ports  []int
+	)
+	if o.Ping {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			icmpOK, rtt, loss = pingHost(ctx, ip, o)
+		}()
+	}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		ports = tcpProbe(ctx, ip, o.Ports, o.Timeout)
+	}()
+	wg.Wait()
+
+	if icmpOK {
 		h.ICMP, h.Alive, h.RTT, h.Loss = true, true, rtt, loss
 	}
-	h.OpenPorts = tcpProbe(ctx, ip, o.Ports, o.Timeout)
+	h.OpenPorts = ports
 	if len(h.OpenPorts) > 0 {
 		h.Alive = true // responding on TCP even if ICMP is filtered
 	}
@@ -230,15 +258,25 @@ func probeHost(ctx context.Context, ip string, o Options) Host {
 	return h
 }
 
-func pingHost(ip string, o Options) (bool, time.Duration, float64) {
+func pingHost(ctx context.Context, ip string, o Options) (bool, time.Duration, float64) {
 	p, err := probing.NewPinger(ip)
 	if err != nil {
 		return false, 0, 100
 	}
-	p.Count = o.PingCount
+	count := o.PingCount
+	if count < 1 {
+		count = 1
+	}
+	p.Count = count
 	p.Timeout = o.Timeout
+	// pro-bing's default Interval is 1s, which silently discarded every packet
+	// after the first: with Timeout=700ms the second was scheduled past the
+	// deadline, so PingCount was a fiction and Loss could only ever be 0 or 100.
+	// Space them so Count packets actually fit inside Timeout.
+	p.Interval = o.Timeout / time.Duration(count+1)
 	p.SetPrivileged(o.Privileged)
-	if err := p.Run(); err != nil {
+	// RunWithContext so cancelling a sweep (q) also stops in-flight pings.
+	if err := p.RunWithContext(ctx); err != nil {
 		return false, 0, 100
 	}
 	st := p.Statistics()

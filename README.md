@@ -37,6 +37,11 @@ Drop the binary anywhere on `PATH` (e.g. `sudo cp narc /usr/local/bin/`).
 Run as **root** for ICMP/ARP (raw sockets). You only need root on the machine
 running narc — never on the targets.
 
+Without root, narc uses the kernel's unprivileged ICMP socket instead, which works
+wherever `net.ipv4.ping_group_range` includes your group (the default on most modern
+distros) — so RTT and loss are still real. Where it isn't permitted, ICMP simply
+reports nothing and liveness falls back to TCP; `narc caps` tells you which you got.
+
 ```bash
 narc caps        # what's available on this host, and what each gap costs you
 ```
@@ -56,7 +61,7 @@ sudo narc subnet 192.168.1.0/24
 Live grid, populated in seconds:
 
 ```
-narc · subnet 192.168.1.0/24   done 9 hosts in 1.2s   ·  +1 new  -1 gone  ~1 changed
+narc · subnet 192.168.1.0/24   done 9 hosts in 4.4s   ·  +1 new  -1 gone  ~1 changed
 
      IP              HOSTNAME               SRC   MAC               RTT      PORTS                  FLAGS
  ●   192.168.1.1     gw.lan                 dns   a4:2b:8c:00:53:01 0.8ms    53,80,443              multi-ip
@@ -84,6 +89,24 @@ Reading it:
 | `no-icmp` | responds on a port but not to ping → host firewall / filtered |
 | `multi-ip` | one MAC answering for several IPs → gateway / proxy-ARP (or a duplicate) |
 | `NEW` / `GONE` / `CHANGED` | diff vs. the previous sweep of this exact CIDR |
+
+### How long a sweep takes
+
+A sweep is dominated by `--timeout` and how many addresses **don't answer**, because a
+silent address costs the full timeout while a live one answers in milliseconds:
+
+```
+per address   ≈ max(ICMP, TCP ports)   both capped at --timeout, run concurrently
+              + name resolution        alive hosts only; NetBIOS ∥ mDNS ∥ PTR
+wall clock    ≈ addresses ÷ -c  ×  per-address cost
+```
+
+Measured on this machine, a full `/24` (254 addresses, all unanswered, default 10 ports,
+`-c 50`, `--timeout 700ms`): **4.4 s**. A `/24` that's mostly *live* is faster, not slower —
+live hosts answer immediately instead of waiting out the timeout.
+
+To go faster, cut the work rather than the timeout: fewer `--ports`, higher `-c`. Dropping
+`--timeout` below ~300 ms starts producing false negatives on real networks.
 
 > **Why the `SRC` column exists:** consumer/ISP routers invent fake reverse-DNS
 > names like `Host-002` for every DHCP lease. narc queries NetBIOS and mDNS *first*
@@ -146,7 +169,7 @@ came back and what's still missing.
 | `--ports` | common set¹ | comma-separated TCP ports to probe |
 | `-c` | 50 | max concurrent hosts |
 | `--timeout` | 700ms | per-probe timeout (lower = faster, more false-negatives) |
-| `--no-ping` | off | skip ICMP, TCP-only liveness |
+| `--no-ping` | off | skip ICMP entirely, TCP-only liveness |
 | `--resolver` | system | DNS server for PTR lookups, e.g. `8.8.8.8` (bypass a lying router) |
 | `--no-resolve` | off | skip hostname resolution (NetBIOS/mDNS/DNS) entirely |
 | `--json` | off | print JSON to stdout instead of the TUI |

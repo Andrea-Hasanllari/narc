@@ -1,10 +1,51 @@
 package scan
 
 import (
+	"context"
 	"net"
 	"strings"
 	"testing"
+	"time"
 )
+
+// Options.Ping=false must actually skip ICMP. The original bug was that
+// probeHost called pingHost unconditionally while --no-ping only set PingCount=0
+// — and pro-bing's stop condition is `Count > 0 && sent >= Count`, so Count=0
+// never terminated early and the "skip ping" flag pinged for the full timeout.
+//
+// A dead RFC5737 TEST-NET address with no ports to probe should therefore return
+// promptly rather than burning Timeout in the pinger.
+func TestProbeHostSkipsICMPWhenPingDisabled(t *testing.T) {
+	o := DefaultOptions()
+	o.Ping = false
+	o.ResolveNames = false
+	o.Ports = nil // nothing to dial, so ICMP is the only thing that could block
+	o.Timeout = 2 * time.Second
+
+	start := time.Now()
+	h := probeHost(context.Background(), "192.0.2.1", o)
+	elapsed := time.Since(start)
+
+	if h.ICMP {
+		t.Error("ICMP reported despite Ping=false")
+	}
+	if elapsed > o.Timeout/2 {
+		t.Errorf("took %v with Ping=false and no ports — ICMP was probed anyway", elapsed)
+	}
+}
+
+// Ping and Privileged are orthogonal: disabling ICMP must not change the
+// privilege mode, which is what the old --no-ping wiring conflated.
+func TestPingAndPrivilegedAreIndependent(t *testing.T) {
+	o := DefaultOptions()
+	if !o.Ping {
+		t.Error("DefaultOptions should ping")
+	}
+	o.Ping = false
+	if !o.Privileged {
+		t.Error("clearing Ping must not clear Privileged")
+	}
+}
 
 func TestExpandCIDR(t *testing.T) {
 	tests := []struct {
