@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"os"
+	"strings"
 	"text/tabwriter"
 	"time"
 
@@ -28,11 +30,19 @@ func DB(args []string) error {
 		watch      = fs.Bool("watch", false, "live auto-refreshing TUI panel instead of a one-shot")
 		watchShort = fs.Bool("w", false, "alias for --watch")
 		interval   = fs.Duration("interval", 2*time.Second, "refresh interval in --watch mode")
+		dsnFile    = fs.String("dsn-file", "", "read the connection string from this file (\"-\" for stdin)")
 	)
 	fs.Usage = func() {
-		fmt.Fprintf(os.Stderr, "usage: narc db <pg|mysql|mssql|oracle> <conn> [flags]\n\n"+
-			"conn is a driver-native connection string, e.g.\n"+
-			"  postgres://user:pass@host:5432/dbname?sslmode=disable\n\nflags:\n")
+		fmt.Fprintf(os.Stderr, "usage: narc db <pg|mysql|mssql|oracle> [conn] [flags]\n\n"+
+			"The connection string is read from, in order of preference:\n"+
+			"  --dsn-file <path>   a file, or \"-\" for stdin\n"+
+			"  $NARC_DSN           an environment variable\n"+
+			"  the <conn> argument — visible in `ps aux` to every user on this host,\n"+
+			"                        and saved to your shell history\n\n"+
+			"e.g.  export NARC_DSN='postgres://user:pass@host:5432/dbname?sslmode=require'\n"+
+			"      narc db pg\n\n"+
+			"or, without the password ever reaching argv, the environment or a file:\n"+
+			"      read -rs DSN && printf %%s \"$DSN\" | narc db pg --dsn-file -\n\nflags:\n")
 		fs.PrintDefaults()
 	}
 
@@ -49,16 +59,19 @@ func DB(args []string) error {
 		positional = append(positional, fs.Arg(0))
 		rest = fs.Args()[1:]
 	}
-	if len(positional) < 2 {
+	if len(positional) < 1 {
 		fs.Usage()
-		return fmt.Errorf("need an engine and a connection string")
+		return fmt.Errorf("need an engine (pg|mysql|mssql)")
 	}
 
 	engine, err := db.ParseEngine(positional[0])
 	if err != nil {
 		return err
 	}
-	conn := positional[1]
+	conn, err := resolveDSN(positional, *dsnFile)
+	if err != nil {
+		return err
+	}
 
 	opts := db.DefaultOptions()
 	opts.IdleTxnThreshold = *idleTxn
@@ -90,6 +103,38 @@ func DB(args []string) error {
 	}
 	printReport(report, *allSession)
 	return nil
+}
+
+// resolveDSN finds the connection string, preferring the sources that don't leak
+// it. A DSN in argv is readable by every user on the host via `ps aux` and lands
+// in shell history, so it stays supported — narc shouldn't break anyone's
+// muscle memory mid-incident — but it warns.
+func resolveDSN(positional []string, dsnFile string) (string, error) {
+	switch {
+	case dsnFile == "-":
+		b, err := io.ReadAll(os.Stdin)
+		if err != nil {
+			return "", fmt.Errorf("reading connection string from stdin: %w", err)
+		}
+		return strings.TrimSpace(string(b)), nil
+	case dsnFile != "":
+		b, err := os.ReadFile(dsnFile)
+		if err != nil {
+			return "", fmt.Errorf("reading --dsn-file: %w", err)
+		}
+		return strings.TrimSpace(string(b)), nil
+	}
+	if v := os.Getenv("NARC_DSN"); v != "" {
+		return v, nil
+	}
+	if len(positional) >= 2 {
+		fmt.Fprintln(os.Stderr,
+			"narc: warning — a connection string in argv is visible to every user on this\n"+
+				"      host (ps aux) and is saved in your shell history. Prefer $NARC_DSN\n"+
+				"      or --dsn-file; see `narc db` for a no-echo stdin recipe.")
+		return positional[1], nil
+	}
+	return "", fmt.Errorf("no connection string: pass --dsn-file, set $NARC_DSN, or give it as an argument")
 }
 
 // runDBLive opens the collector once and drives the live Bubble Tea panel,

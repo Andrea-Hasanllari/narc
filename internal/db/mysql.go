@@ -27,15 +27,34 @@ func openMySQL(ctx context.Context, conn string, opts Options) (Collector, error
 	}
 	d, err := sql.Open("mysql", dsn)
 	if err != nil {
-		return nil, fmt.Errorf("mysql open: %w", err)
+		return nil, scrub(conn, fmt.Errorf("mysql open: %w", err))
 	}
-	// One connection is all we need; keep the pool honest.
+	// One connection is all we need; keep the pool honest. It also means the
+	// session settings below apply to every query narc runs.
 	d.SetMaxOpenConns(1)
 	if err := d.PingContext(ctx); err != nil {
 		d.Close()
-		return nil, fmt.Errorf("connect: %w", err)
+		return nil, scrub(conn, fmt.Errorf("connect: %w", err))
 	}
+	hardenMySQL(ctx, d)
 	return &myCollector{db: d, opts: opts, addr: addr}, nil
+}
+
+// hardenMySQL bounds narc's footprint on a server that's already struggling.
+// Best-effort by design: MariaDB and older MySQL don't support every knob, and
+// failing to harden is not a reason to refuse to diagnose.
+func hardenMySQL(ctx context.Context, d *sql.DB) {
+	for _, stmt := range []string{
+		// MySQL's statement timeout, in milliseconds. SELECT-only — which is all
+		// narc issues. (MariaDB spells this max_statement_time, in seconds.)
+		"SET SESSION max_execution_time = " + millis(stmtTimeout),
+		"SET SESSION max_statement_time = " + strconv.Itoa(int(stmtTimeout.Seconds())),
+		// innodb_lock_wait_timeout is in seconds, minimum 1.
+		"SET SESSION innodb_lock_wait_timeout = " + strconv.Itoa(max(1, int(lockTimeout.Seconds()))),
+		"SET SESSION TRANSACTION READ ONLY",
+	} {
+		_, _ = d.ExecContext(ctx, stmt)
+	}
 }
 
 // mysqlDSN accepts either a go-sql-driver native DSN

@@ -18,11 +18,22 @@ type pgCollector struct {
 func openPostgres(ctx context.Context, conn string, opts Options) (Collector, error) {
 	cfg, err := pgx.ParseConfig(conn)
 	if err != nil {
-		return nil, fmt.Errorf("postgres conn string: %w", err)
+		return nil, scrub(conn, fmt.Errorf("postgres conn string: %w", err))
 	}
+	// Harden the session in the startup packet, so it's in force before narc can
+	// issue a single statement. default_transaction_read_only means the server
+	// enforces read-only, not our SQL discipline.
+	if cfg.RuntimeParams == nil {
+		cfg.RuntimeParams = map[string]string{}
+	}
+	cfg.RuntimeParams["application_name"] = AppName
+	cfg.RuntimeParams["statement_timeout"] = millis(stmtTimeout)
+	cfg.RuntimeParams["lock_timeout"] = millis(lockTimeout)
+	cfg.RuntimeParams["default_transaction_read_only"] = "on"
+
 	c, err := pgx.ConnectConfig(ctx, cfg)
 	if err != nil {
-		return nil, fmt.Errorf("connect: %w", err)
+		return nil, scrub(conn, fmt.Errorf("connect: %w", err))
 	}
 	return &pgCollector{
 		conn: c,

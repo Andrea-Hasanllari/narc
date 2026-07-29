@@ -40,6 +40,26 @@ func ParseEngine(s string) (Engine, error) {
 	}
 }
 
+// Session hardening applied to every connection narc opens.
+//
+// narc gets pointed at databases that are, by definition, already in trouble —
+// that's why someone ran it. So it must not be able to make an incident worse.
+// These bound its footprint structurally, at the server, rather than relying on
+// the collectors' SQL staying read-only by discipline.
+const (
+	// AppName identifies narc in pg_stat_activity / dm_exec_sessions, so a DBA
+	// who spots an extra connection mid-incident knows what it is.
+	AppName = "narc"
+
+	// stmtTimeout caps any single statement narc issues. Its queries are
+	// catalog reads that normally return in milliseconds.
+	stmtTimeout = 5 * time.Second
+
+	// lockTimeout: narc takes no user locks, but a catalog read can still queue
+	// behind DDL. Fail fast rather than joining the pile-up we came to diagnose.
+	lockTimeout = 2 * time.Second
+)
+
 // Options tunes what counts as a red flag. Durations are wall-clock ages.
 type Options struct {
 	IdleTxnThreshold   time.Duration // idle-in-transaction older than this is flagged

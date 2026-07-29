@@ -22,13 +22,18 @@ type msCollector struct {
 func openMSSQL(ctx context.Context, conn string, opts Options) (Collector, error) {
 	d, err := sql.Open("sqlserver", conn)
 	if err != nil {
-		return nil, fmt.Errorf("mssql open: %w", err)
+		return nil, scrub(conn, fmt.Errorf("mssql open: %w", err))
 	}
+	// One connection, so the LOCK_TIMEOUT below applies to every query narc runs.
 	d.SetMaxOpenConns(1)
 	if err := d.PingContext(ctx); err != nil {
 		d.Close()
-		return nil, fmt.Errorf("connect: %w", err)
+		return nil, scrub(conn, fmt.Errorf("connect: %w", err))
 	}
+	// SQL Server has no per-session statement timeout — the collect context
+	// bounds that instead. LOCK_TIMEOUT (ms) keeps a DMV read from queueing
+	// behind DDL. Best-effort, as with MySQL.
+	_, _ = d.ExecContext(ctx, "SET LOCK_TIMEOUT "+millis(lockTimeout))
 	return &msCollector{db: d, opts: opts, addr: mssqlAddr(conn)}, nil
 }
 
