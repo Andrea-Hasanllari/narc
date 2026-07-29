@@ -28,6 +28,7 @@ func Subnet(args []string) error {
 		noResolve   = fs.Bool("no-resolve", false, "skip hostname resolution (NetBIOS/mDNS/DNS)")
 		resolver    = fs.String("resolver", "", "DNS server for PTR lookups, e.g. 8.8.8.8 (bypass local/router DNS)")
 		jsonOut     = fs.Bool("json", false, "print JSON to stdout instead of the TUI")
+		maxHosts    = fs.Int("max-hosts", scan.DefaultMaxHosts, "refuse a prefix covering more than this many addresses")
 	)
 	fs.Usage = func() {
 		fmt.Fprintf(os.Stderr, "usage: narc subnet [flags] <CIDR|IP>\n\nflags:\n")
@@ -62,6 +63,7 @@ func Subnet(args []string) error {
 	}
 	opts.ResolveNames = !*noResolve
 	opts.Resolver = *resolver
+	opts.MaxHosts = *maxHosts
 	if *portsCsv != "" {
 		ports, err := parsePorts(*portsCsv)
 		if err != nil {

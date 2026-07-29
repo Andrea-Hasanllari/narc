@@ -5,6 +5,7 @@ package scan
 
 import (
 	"context"
+	"fmt"
 	"net"
 	"sort"
 	"strconv"
@@ -17,6 +18,13 @@ import (
 // DefaultPorts is the "is anything listening" probe set: ssh, http(s), smb,
 // rdp, mysql, postgres, mssql, http-alt, telnet.
 var DefaultPorts = []int{22, 80, 443, 445, 3389, 3306, 5432, 1433, 8080, 23}
+
+// DefaultMaxHosts bounds how many addresses one sweep will expand to. A
+// mistyped prefix is the likeliest way to hit it — /8 is 16.7M addresses and
+// any IPv6 prefix wider than /97 is beyond counting — so narc refuses up front
+// rather than allocating until the OOM killer steps in. 65536 is a /16, which
+// is already far more than a sweep at these timeouts can finish usefully.
+const DefaultMaxHosts = 65536
 
 // Host is one address's worth of findings for a single sweep.
 type Host struct {
@@ -41,6 +49,7 @@ type Options struct {
 	Privileged   bool   // raw-socket ICMP; narc runs as root so default true
 	ResolveNames bool   // NetBIOS + mDNS + forward-confirmed PTR
 	Resolver     string // DNS server for PTR (empty = system resolver)
+	MaxHosts     int    // refuse a prefix covering more than this (0 = DefaultMaxHosts)
 }
 
 // DefaultOptions returns sane field-use defaults.
@@ -52,6 +61,7 @@ func DefaultOptions() Options {
 		Timeout:      700 * time.Millisecond,
 		Privileged:   true,
 		ResolveNames: true,
+		MaxHosts:     DefaultMaxHosts,
 	}
 }
 
@@ -74,7 +84,15 @@ func (o Options) resolver() *net.Resolver {
 
 // ExpandCIDR turns "10.0.0.0/24" (or a single IP) into the list of host
 // addresses to probe, dropping network/broadcast for IPv4 blocks /30 or larger.
-func ExpandCIDR(cidr string) ([]net.IP, error) {
+//
+// maxHosts bounds the result (0 = DefaultMaxHosts). The size is derived from the
+// prefix length *before* anything is allocated, so a fat-fingered /8 or an IPv6
+// /64 is rejected instantly instead of being discovered by iterating into an
+// out-of-memory kill.
+func ExpandCIDR(cidr string, maxHosts int) ([]net.IP, error) {
+	if maxHosts <= 0 {
+		maxHosts = DefaultMaxHosts
+	}
 	ip, ipnet, err := net.ParseCIDR(cidr)
 	if err != nil {
 		if single := net.ParseIP(cidr); single != nil {
@@ -82,7 +100,13 @@ func ExpandCIDR(cidr string) ([]net.IP, error) {
 		}
 		return nil, err
 	}
-	var ips []net.IP
+
+	n, err := prefixHosts(ipnet, maxHosts)
+	if err != nil {
+		return nil, err
+	}
+
+	ips := make([]net.IP, 0, n)
 	for i := dupIP(ip.Mask(ipnet.Mask)); ipnet.Contains(i); incIP(i) {
 		ips = append(ips, dupIP(i))
 	}
@@ -90,6 +114,43 @@ func ExpandCIDR(cidr string) ([]net.IP, error) {
 		ips = ips[1 : len(ips)-1] // strip .0 network and broadcast
 	}
 	return ips, nil
+}
+
+// prefixHosts returns how many addresses a prefix covers, refusing anything
+// above maxHosts. It works from the mask alone and never counts, so rejecting a
+// /0 costs exactly as little as rejecting a /24.
+func prefixHosts(ipnet *net.IPNet, maxHosts int) (int, error) {
+	ones, bits := ipnet.Mask.Size()
+	if bits == 0 {
+		return 0, fmt.Errorf("%s: not a canonical CIDR mask", ipnet)
+	}
+	hostBits := bits - ones
+	// Bound the exponent before shifting: 1<<64 overflows, and anything past a
+	// /1 of IPv4 space is nonsense for a sweep either way.
+	if hostBits > 31 || 1<<uint(hostBits) > maxHosts {
+		return 0, fmt.Errorf(
+			"%s covers %s addresses, above the %d-host limit — narrow the prefix (a /%d fits) or raise --max-hosts",
+			ipnet, countStr(hostBits), maxHosts, bits-hostBitsFor(maxHosts))
+	}
+	return 1 << uint(hostBits), nil
+}
+
+// countStr renders 2^hostBits without overflowing for wide IPv6 prefixes.
+func countStr(hostBits int) string {
+	if hostBits >= 63 {
+		return "2^" + strconv.Itoa(hostBits)
+	}
+	return strconv.FormatUint(1<<uint(hostBits), 10)
+}
+
+// hostBitsFor is the widest host-bit count that still fits under maxHosts, used
+// to suggest a concrete prefix length in the error above.
+func hostBitsFor(maxHosts int) int {
+	n := 0
+	for n < 31 && 1<<uint(n+1) <= maxHosts {
+		n++
+	}
+	return n
 }
 
 func incIP(ip net.IP) {
@@ -113,9 +174,10 @@ type Scanner struct {
 	Opts Options
 }
 
-// New builds a Scanner for a CIDR/IP with the given options.
+// New builds a Scanner for a CIDR/IP with the given options. It fails fast on a
+// prefix wider than opts.MaxHosts, before allocating anything.
 func New(cidr string, opts Options) (*Scanner, error) {
-	ips, err := ExpandCIDR(cidr)
+	ips, err := ExpandCIDR(cidr, opts.MaxHosts)
 	if err != nil {
 		return nil, err
 	}

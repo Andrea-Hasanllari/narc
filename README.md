@@ -150,8 +150,14 @@ came back and what's still missing.
 | `--resolver` | system | DNS server for PTR lookups, e.g. `8.8.8.8` (bypass a lying router) |
 | `--no-resolve` | off | skip hostname resolution (NetBIOS/mDNS/DNS) entirely |
 | `--json` | off | print JSON to stdout instead of the TUI |
+| `--max-hosts` | 65536 | refuse a prefix covering more than this many addresses |
 
 ¹ default ports: `22, 80, 443, 445, 3389, 3306, 5432, 1433, 8080, 23`
+
+> `--max-hosts` is a fat-finger guard. `10.0.0.0/8` is 16.7M addresses and `::/64` is 2⁶⁴;
+> narc computes the size from the prefix and refuses instantly rather than allocating.
+> Raise it if you genuinely mean it — but note a sweep that large won't finish usefully at
+> these timeouts.
 
 ## Keys (TUI)
 
