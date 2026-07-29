@@ -19,6 +19,16 @@ lives in a throwaway image built from `Containerfile`.
 | `Containerfile` | the recording toolchain |
 | `doctor.tape` | the [vhs](https://github.com/charmbracelet/vhs) script: what gets typed, and the timing |
 | `leak.py` | creates a real socket leak for `narc doctor` to find |
+| `ptyhold.py` | runs any command under a pty and holds it open — not used by the recording, but the only way to observe narc's `--watch` panels |
+
+`ptyhold.py` earns its place next to the recording tooling for the same reason:
+narc's `--watch` panels are Bubble Tea programs that exit immediately without a
+controlling terminal, so backgrounding them with stdout redirected tells you
+nothing. Both of these exist to put narc into a *real* state worth measuring.
+
+```bash
+HOLD=9 docs/demo/ptyhold.py ./narc db pg --watch --interval 1s
+```
 
 ## The non-obvious parts
 
