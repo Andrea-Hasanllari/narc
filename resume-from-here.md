@@ -5,7 +5,7 @@ Handoff notes for picking narc back up cold. Everything here is either
 already made that shouldn't be relitigated**. Substance lives elsewhere — see the
 doc map below.
 
-Last session: **2026-07-30**. 6 commits on `main`, no remote, no tags.
+Last session: **2026-07-30**. 7 commits on `main`, no remote, no tags.
 
 ---
 
@@ -18,8 +18,10 @@ end, then hardened over one session. What changed:
   args, ranked verdict, a fix line on every finding.
 - **Linux is the declared target**, enforced by build-tagged file pairs and two CI
   lints, not just stated in a doc.
-- **9 of 19 review findings fixed** (①–⑥, ⑫–⑭), each verified against real state
-  rather than reasoned about.
+- **14 of 19 review findings fixed** (①–⑭), each verified against real state
+  rather than reasoned about. **Every P0 and P1 is closed.**
+- **`narc snapshots`** exists: the on-disk history is now bounded, listable and
+  purgeable, and the lifecycle is written down.
 - **Phase 0 acceptance met**: a stranger can clone, build, test, and knows the
   licence (MIT).
 - **Demo GIF recorded** and reproducible.
@@ -104,6 +106,17 @@ docs/demo/record.sh                # re-record the GIF (podman only)
 exit instantly without a TTY** — you cannot observe them by backgrounding with
 stdout redirected. Note `--interval` takes a Go duration: `1s`, not `1`.
 
+`ptyhold.py` also **answers the terminal queries Bubble Tea sends on startup**
+(OSC 11 background colour, CSI 6n cursor position). A bare pty is not an
+emulator, so nothing replied and every panel sat blocked for 5.02s before
+painting — which looks exactly like narc hanging on its 5s `--timeout`, and I
+spent a while believing it was. It isn't; the one-shot collect is 0.02s. Don't
+remove those replies, and don't re-diagnose that hang.
+
+The raw pty capture is also how to check TUI *colour*, which is otherwise
+untestable: dump the bytes and look for the selection background (`ESC[48;5;236m`)
+still carrying foreground codes on the same row.
+
 ## 4. Decisions made — don't relitigate these
 
 Each was argued out; reopening costs time and the reasoning is recorded.
@@ -118,29 +131,22 @@ Each was argued out; reopening costs time and the reasoning is recorded.
 | **No subnet sweep in `doctor` by default** | A /24 is 4.4s — most of the budget — and the diff needs a prior snapshot. Belongs behind `--sweep`. |
 | **Name unchanged** | I proposed Reconnaissance → **Remediation** (same acronym, and it turns the best feature into the name). Andrea hasn't decided; **do not rename unilaterally.** |
 | **Capability checks measure, don't infer** | `euid` and `ping_group_range` both lie in containers. This caused a false CRITICAL. Any new capability check must send a probe. |
+| **Honour a flag before refusing it** | ⑩'s brief said "error on ignored flag combos". Two of the three had an obvious meaning in the panel (`--flagged`, `--all`), so they seed its view instead. Only refuse what genuinely cannot be obeyed. |
+| **`CHANGED` means identity or exposure** | Ports, MAC, hostname — not reachability. ICMP flap is shown in the detail view but never counted, or a host dropping one ping under load flips `CHANGED` every sweep. |
 
 ## 5. Open findings, in the order I'd do them
 
-Numbering matches `analysis.md`. ①–⑥ and ⑫–⑭ are done (④ is fixed, recorded under ③).
+Numbering matches `analysis.md`. ①–⑭ are done (④ is fixed, recorded under ③).
+Everything left is performance or polish — no open finding produces a wrong answer.
 
-**Correctness first — these produce wrong answers:**
-- **⑦** `snapshot.Diff` reports false `CHANGED` whenever a MAC ages out of the ARP
-  cache. `HostDiff` in the same file already gets this right — unify them.
-- **⑩** Flags accepted then silently ignored: `--json` in `db --watch`, `--flagged`
-  in `conns --watch`; and `conns`' syn-sent/syn-recv/socket-hog thresholds have no
-  CLI flag at all.
-- **⑪** Snapshots grow forever, no prune, no `--no-snapshot`. Has a privacy edge:
-  they hold client hostnames/MACs with no documented lifecycle.
-
-**Then UX (both visible in the TUI every time):**
-- **⑧** Selecting a row strips its colour — `stripANSI` on the selected line kills
-  exactly the semantics you most want to see.
-- **⑨** `pad()` counts runes, not display width; CJK NetBIOS names break alignment.
-  `runewidth.StringWidth` is already a transitive dep.
-
-**Then performance:**
+**Performance — nothing above these is open any more:**
 - **⑮** `attributeProcesses` walks every fd on the box, re-run every 2s in `--watch`,
-  and ignores ctx. Real fix is netlink `sock_diag` (Phase 4).
+  and ignores ctx. Real fix is netlink `sock_diag` (Phase 4). **Measured on this
+  laptop: 0.02s** for a full `narc conns` over 103 sockets and 5,192 visible fds,
+  unprivileged. So it is not urgent *here* — but that is a desktop, and it was
+  measured as non-root, which hides every fd narc can't open. The case that
+  matters is a busy server as root, and I have not measured that. Don't cite the
+  0.02s as evidence the finding is closed.
 - **⑯** `visibleSockets()` allocates + sorts on every keypress.
 - **⑰** `runJSON` has no timeout and no signal handling — Ctrl-C mid-sweep gives
   zero output, bad for the flag whose purpose is piping.
@@ -159,9 +165,10 @@ Be honest about these; don't quietly upgrade them.
   ~1.5GB and needs 2GB RAM, so it was never run.
 - **macOS/Windows are compile-checked only.** They are not supported and the
   `_other.go` stubs deliberately refuse.
-- **`conns`, `hostdetail`, `tui` have no tests.** The riskiest untested code is the
+- **`conns` and `hostdetail` have no tests.** The riskiest untested code is the
   hand-rolled wire parsers (`parseNBStat`, `parsePTRAnswer`/`readName`,
-  `parseHexAddr`) — pure functions over bytes, no excuse.
+  `parseHexAddr`) — pure functions over bytes, no excuse. `tui` now has tests, but
+  only for `text.go` (width/highlight); the models and views are still uncovered.
 - **The ⑤ parallelisation win is argued, not measured.** A /24 went 4.22s → 4.38s
   because ② landed simultaneously and made ICMP do real work. The gain against
   genuinely silent (firewalled) hosts comes from timeout arithmetic; I could not
@@ -177,8 +184,12 @@ Be honest about these; don't quietly upgrade them.
 1. **The rename** — Reconnaissance → Remediation? Proposed, not decided.
 2. **Two podman images left behind**, both rebuildable on demand:
    `localhost/narc-vhs` (1.2GB) and `golang:1.26` (900MB). Reclaim or keep?
-3. **What's the MVP bar for publishing?** My read: ⑦⑩⑪ fixed, `narc why` shipped,
-   `CONTRIBUTING.md` written. Worth agreeing explicitly.
+3. **What's the MVP bar for publishing?** ⑦⑩⑪ are now done, so on my earlier read
+   what's left is `narc why` shipped and `CONTRIBUTING.md` written. Still worth
+   agreeing explicitly rather than inheriting my guess.
+4. **Snapshot retention default is 20 per CIDR.** Picked to cover a week of daily
+   sweeps or an afternoon of hourly ones. If you run narc on a schedule, that
+   number is the one to revisit.
 
 ## 8. How to work on this
 

@@ -157,11 +157,7 @@ func (m *ConnsModel) connsTable() string {
 	for vi := start; vi < end; vi++ {
 		line := m.connsRow(socks[vi])
 		if vi == m.selected {
-			if m.width > 2 {
-				line = cSelBg.Render(pad(stripANSI(line), m.width-1))
-			} else {
-				line = cSelBg.Render(stripANSI(line))
-			}
+			line = highlight(line, m.width-1)
 		}
 		b.WriteString(line)
 		b.WriteString("\n")

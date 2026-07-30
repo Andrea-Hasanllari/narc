@@ -49,6 +49,11 @@ func NewConnsModel(coll conns.Collector, interval, timeout time.Duration) *Conns
 	}
 }
 
+// SetFlaggedOnly seeds the flagged-only view, so `conns --watch --flagged`
+// opens where the user asked instead of dropping the flag on the floor (⑩).
+// The `a` key still toggles it.
+func (m *ConnsModel) SetFlaggedOnly(v bool) { m.flaggedOnly = v }
+
 func (m *ConnsModel) Init() tea.Cmd {
 	m.collecting = true
 	return m.collect()

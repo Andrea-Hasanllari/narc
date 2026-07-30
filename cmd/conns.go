@@ -24,14 +24,20 @@ import (
 // prints remediation commands — it never runs them.
 func Conns(args []string) error {
 	fs := flag.NewFlagSet("conns", flag.ContinueOnError)
+	// Defaults come from DefaultOptions so the flag help and the engine can't
+	// drift apart — they used to be typed out twice.
+	def := conns.DefaultOptions()
 	var (
 		jsonOut    = fs.Bool("json", false, "print JSON to stdout instead of a table")
 		flagged    = fs.Bool("flagged", false, "show only sockets narc flagged as anomalous")
 		listen     = fs.Bool("listen", false, "include LISTEN sockets")
 		udp        = fs.Bool("udp", false, "include UDP sockets")
 		timeout    = fs.Duration("timeout", 5*time.Second, "collect timeout")
-		cw         = fs.Int("close-wait", 10, "flag a process with at least this many CLOSE_WAIT sockets")
-		tw         = fs.Int("time-wait", 2000, "flag at least this many total TIME_WAIT sockets")
+		cw         = fs.Int("close-wait", def.CloseWait, "flag a process with at least this many CLOSE_WAIT sockets (socket leak)")
+		tw         = fs.Int("time-wait", def.TimeWait, "flag at least this many total TIME_WAIT sockets (ephemeral-port pressure)")
+		ss         = fs.Int("syn-sent", def.SynSent, "flag a process with at least this many SYN_SENT sockets (path to the peer broken)")
+		sr         = fs.Int("syn-recv", def.SynRecv, "flag at least this many total SYN_RECV sockets (accept backlog stall or SYN flood)")
+		hog        = fs.Int("socket-hog", def.SocketHog, "flag a process holding at least this many sockets (fd/pool leak)")
 		watch      = fs.Bool("watch", false, "live auto-refreshing TUI panel instead of a one-shot")
 		watchShort = fs.Bool("w", false, "alias for --watch")
 		interval   = fs.Duration("interval", 2*time.Second, "refresh interval in --watch mode")
@@ -46,11 +52,23 @@ func Conns(args []string) error {
 		return err
 	}
 
-	opts := conns.DefaultOptions()
+	for _, t := range []struct {
+		name string
+		v    int
+	}{{"close-wait", *cw}, {"time-wait", *tw}, {"syn-sent", *ss}, {"syn-recv", *sr}, {"socket-hog", *hog}} {
+		if err := atLeastOne(t.name, t.v); err != nil {
+			return err
+		}
+	}
+
+	opts := def
 	opts.IncludeListen = *listen
 	opts.IncludeUDP = *udp
 	opts.CloseWait = *cw
 	opts.TimeWait = *tw
+	opts.SynSent = *ss
+	opts.SynRecv = *sr
+	opts.SocketHog = *hog
 
 	c, err := conns.Local(opts)
 	if err != nil {
@@ -59,7 +77,15 @@ func Conns(args []string) error {
 	defer c.Close()
 
 	if *watch || *watchShort {
+		if err := rejectIgnoredFlags(fs, "--watch", map[string]string{
+			"json": "the panel is an interactive TUI; run `narc conns --json` for a one-shot report",
+		}); err != nil {
+			return err
+		}
 		model := tui.NewConnsModel(c, *interval, *timeout)
+		// --flagged has an obvious reading here: start on the panel's
+		// flagged-only view. `a` still toggles it.
+		model.SetFlaggedOnly(*flagged)
 		p := tea.NewProgram(model, tea.WithAltScreen())
 		_, err = p.Run()
 		return err

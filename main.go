@@ -33,6 +33,8 @@ func main() {
 		err = cmd.Conns(os.Args[2:])
 	case "caps":
 		err = cmd.Caps(os.Args[2:])
+	case "snapshots":
+		err = cmd.Snapshots(os.Args[2:])
 	case "version", "-v", "--version":
 		fmt.Printf("narc %s\n", version)
 		return
@@ -73,6 +75,8 @@ commands:
                      (CLOSE_WAIT pileups, port exhaustion, SYN storms) — read-only
                      (--watch for a live panel)
   caps               what this build can do on this host, and what it can't
+  snapshots          list, prune or purge the sweep history narc stores on disk
+                     (it holds hostnames and MACs — see 'narc snapshots')
   version            print version
   help               this help
 

@@ -148,11 +148,7 @@ func (m *DBModel) dbSessions() string {
 	for vi := start; vi < end; vi++ {
 		line := m.dbSessionRow(sessions[vi])
 		if vi == m.selected {
-			if m.width > 2 {
-				line = cSelBg.Render(pad(stripANSI(line), m.width-1))
-			} else {
-				line = cSelBg.Render(stripANSI(line))
-			}
+			line = highlight(line, m.width-1)
 		}
 		b.WriteString(line)
 		b.WriteString("\n")
@@ -190,7 +186,7 @@ func (m *DBModel) dbSessionRow(s db.Session) string {
 		pad(fmtDur(s.XactAge), wDXact),
 		pad(fmtDur(s.QueryAge), wDQuery),
 		pad(dashE(s.Wait), wDWait),
-		padAnsi(strings.Join(flags, ","), wDFlags),
+		pad(strings.Join(flags, ","), wDFlags),
 		dashE(s.Query),
 	}, " ")
 }
@@ -294,18 +290,6 @@ func dashE(s string) string {
 		return "—"
 	}
 	return s
-}
-
-func runeLen(s string) int { return len([]rune(s)) }
-
-// padAnsi right-pads an already-colored string to a visible width, ignoring the
-// ANSI escape codes when measuring.
-func padAnsi(s string, w int) string {
-	vis := runeLen(stripANSI(s))
-	if vis >= w {
-		return s
-	}
-	return s + strings.Repeat(" ", w-vis)
 }
 
 func bytesShort(b int64) string {

@@ -68,6 +68,16 @@ func DB(args []string) error {
 	if err != nil {
 		return err
 	}
+	// Before resolving a DSN or opening anything: a command line that can't be
+	// honoured should fail on the command line, not after it has read a
+	// credential file and dialled a database.
+	if *watch || *watchShort {
+		if err := rejectIgnoredFlags(fs, "--watch", map[string]string{
+			"json": "the panel is an interactive TUI; run `narc db " + positional[0] + " --json` for a one-shot report",
+		}); err != nil {
+			return err
+		}
+	}
 	conn, err := resolveDSN(positional, *dsnFile)
 	if err != nil {
 		return err
@@ -79,7 +89,9 @@ func DB(args []string) error {
 	opts.ReplLagThreshold = *replLag
 
 	if *watch || *watchShort {
-		return runDBLive(engine, conn, opts, *interval, *timeout)
+		// --all has an obvious reading here: start on the panel's show-every-
+		// session view rather than flagged-only. `a` still toggles it.
+		return runDBLive(engine, conn, opts, *interval, *timeout, *allSession)
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
@@ -139,7 +151,7 @@ func resolveDSN(positional []string, dsnFile string) (string, error) {
 
 // runDBLive opens the collector once and drives the live Bubble Tea panel,
 // which re-collects on its own interval until the user quits.
-func runDBLive(engine db.Engine, conn string, opts db.Options, interval, timeout time.Duration) error {
+func runDBLive(engine db.Engine, conn string, opts db.Options, interval, timeout time.Duration, showAll bool) error {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	c, err := db.Open(ctx, engine, conn, opts)
 	cancel() // the connect timeout shouldn't outlive Open; collects carry their own.
@@ -149,6 +161,7 @@ func runDBLive(engine db.Engine, conn string, opts db.Options, interval, timeout
 	defer c.Close()
 
 	model := tui.NewDBModel(engine, c, interval, timeout)
+	model.SetShowAll(showAll)
 	p := tea.NewProgram(model, tea.WithAltScreen())
 	_, err = p.Run()
 	return err

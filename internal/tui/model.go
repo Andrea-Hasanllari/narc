@@ -68,8 +68,10 @@ type Model struct {
 	scanning bool
 	start    time.Time
 
-	prev *snapshot.Snapshot
-	diff map[string]snapshot.Change
+	prev       *snapshot.Snapshot
+	diff       map[string]snapshot.Change
+	noSnapshot bool  // don't record this sweep to disk
+	snapErr    error // why the last save failed, if it did
 
 	sortBy    sortMode
 	filter    string
@@ -232,8 +234,17 @@ func (m *Model) finishScan() {
 			}
 		}
 	}
-	_ = snapshot.Save(m.cidr, aliveOnly(m.hosts))
+	if !m.noSnapshot {
+		// Reported in the header rather than discarded: a full disk used to
+		// mean no snapshot, no diff next time, and no way to know why.
+		m.snapErr = snapshot.Save(m.cidr, aliveOnly(m.hosts))
+	}
 }
+
+// SetNoSnapshot suppresses writing this sweep to disk. The previous snapshot is
+// still loaded, so the NEW/GONE/CHANGED diff survives — what's suppressed is
+// adding another file of client hostnames and MACs to this machine (⑪).
+func (m *Model) SetNoSnapshot(v bool) { m.noSnapshot = v }
 
 func aliveOnly(hosts []scan.Host) []scan.Host {
 	out := make([]scan.Host, 0, len(hosts))

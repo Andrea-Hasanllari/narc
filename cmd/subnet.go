@@ -29,6 +29,7 @@ func Subnet(args []string) error {
 		resolver    = fs.String("resolver", "", "DNS server for PTR lookups, e.g. 8.8.8.8 (bypass local/router DNS)")
 		jsonOut     = fs.Bool("json", false, "print JSON to stdout instead of the TUI")
 		maxHosts    = fs.Int("max-hosts", scan.DefaultMaxHosts, "refuse a prefix covering more than this many addresses")
+		noSnapshot  = fs.Bool("no-snapshot", false, "don't record this sweep to disk (see `narc snapshots`)")
 	)
 	fs.Usage = func() {
 		fmt.Fprintf(os.Stderr, "usage: narc subnet [flags] <CIDR|IP>\n\nflags:\n")
@@ -77,6 +78,11 @@ func Subnet(args []string) error {
 	}
 
 	if *jsonOut {
+		if err := rejectIgnoredFlags(fs, "--json", map[string]string{
+			"no-snapshot": "--json never writes one; it prints the sweep and touches no state",
+		}); err != nil {
+			return err
+		}
 		return runJSON(cidr, opts)
 	}
 
@@ -84,6 +90,10 @@ func Subnet(args []string) error {
 	if err != nil {
 		return err
 	}
+	// --no-snapshot suppresses the *write* only. The previous snapshot is still
+	// read, so you keep the NEW/GONE/CHANGED diff — you just don't add to the
+	// history of client hostnames and MACs sitting on this disk.
+	model.SetNoSnapshot(*noSnapshot)
 	p := tea.NewProgram(model, tea.WithAltScreen())
 	_, err = p.Run()
 	return err

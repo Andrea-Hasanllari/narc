@@ -91,22 +91,16 @@ func (m *Model) header() string {
 		diffStr = "  ·  " + strings.Join(parts, " ")
 	}
 
-	title := cTitle.Render("narc") + cDim.Render(" · subnet ") + cCyan.Render(m.cidr)
-	return title + "   " + status + diffStr
-}
+	note := ""
+	switch {
+	case m.snapErr != nil:
+		note = "  ·  " + cRed.Render("snapshot not saved: "+m.snapErr.Error())
+	case m.noSnapshot && !m.scanning:
+		note = "  ·  " + cDim.Render("not recorded (--no-snapshot)")
+	}
 
-func pad(s string, w int) string {
-	if w <= 0 {
-		return ""
-	}
-	r := []rune(s)
-	if len(r) > w {
-		if w <= 1 {
-			return string(r[:w])
-		}
-		return string(r[:w-1]) + "…"
-	}
-	return s + strings.Repeat(" ", w-len(r))
+	title := cTitle.Render("narc") + cDim.Render(" · subnet ") + cCyan.Render(m.cidr)
+	return title + "   " + status + diffStr + note
 }
 
 func (m *Model) table() string {
@@ -147,11 +141,7 @@ func (m *Model) table() string {
 		i := rows[vi]
 		line := m.rowString(i)
 		if vi == m.selected {
-			if m.width > 2 {
-				line = cSelBg.Render(pad(stripANSI(line), m.width-1))
-			} else {
-				line = cSelBg.Render(stripANSI(line))
-			}
+			line = highlight(line, m.width-1)
 		}
 		b.WriteString(line)
 		b.WriteString("\n")
@@ -294,7 +284,7 @@ func (m *Model) watchView() string {
 	for vi := start; vi < end; vi++ {
 		line := m.watchRow(m.watchHosts[vi], heatW)
 		if vi == m.selected {
-			line = cSelBg.Render(stripANSI(line))
+			line = highlight(line, m.width-1)
 		}
 		b.WriteString(line)
 		b.WriteString("\n")
@@ -392,24 +382,4 @@ func heatCell(s scan.Sample) string {
 	default:
 		return cOrange.Render("▇")
 	}
-}
-
-// stripANSI removes color codes so a selected-row background fills cleanly.
-func stripANSI(s string) string {
-	var b strings.Builder
-	inEsc := false
-	for _, r := range s {
-		if r == '\x1b' {
-			inEsc = true
-			continue
-		}
-		if inEsc {
-			if r == 'm' {
-				inEsc = false
-			}
-			continue
-		}
-		b.WriteRune(r)
-	}
-	return b.String()
 }

@@ -50,6 +50,11 @@ func NewDBModel(engine db.Engine, coll db.Collector, interval, timeout time.Dura
 	}
 }
 
+// SetShowAll seeds the show-every-session view, so `db --watch --all` opens
+// where the user asked instead of dropping the flag on the floor (⑩). The `a`
+// key still toggles it.
+func (m *DBModel) SetShowAll(v bool) { m.showAll = v }
+
 func (m *DBModel) Init() tea.Cmd {
 	m.collecting = true
 	return m.collect()

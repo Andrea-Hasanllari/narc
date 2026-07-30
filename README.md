@@ -76,6 +76,11 @@ Run this first if a column looks empty. The two most common gaps aren't about th
 OS at all: **not running as root** (no raw-socket ICMP, so far fewer hosts appear)
 and **nmap not installed** (service detection falls back to a banner grab).
 
+narc's only on-disk state is the subnet sweep history, which exists so it can
+answer "what changed since I was last here?". It holds hostnames and MACs of the
+networks you swept — `narc snapshots` lists it and `narc snapshots purge --yes`
+removes it. See [What narc stores](#what-narc-stores-and-how-to-get-rid-of-it).
+
 ---
 
 ## `doctor` — start here
@@ -258,8 +263,9 @@ came back and what's still missing.
 | `--no-ping` | off | skip ICMP entirely, TCP-only liveness |
 | `--resolver` | system | DNS server for PTR lookups, e.g. `8.8.8.8` (bypass a lying router) |
 | `--no-resolve` | off | skip hostname resolution (NetBIOS/mDNS/DNS) entirely |
-| `--json` | off | print JSON to stdout instead of the TUI |
+| `--json` | off | print JSON to stdout instead of the TUI (never writes a snapshot) |
 | `--max-hosts` | 65536 | refuse a prefix covering more than this many addresses |
+| `--no-snapshot` | off | don't record this sweep to disk — you still get the diff |
 
 ¹ default ports: `22, 80, 443, 445, 3389, 3306, 5432, 1433, 8080, 23`
 
@@ -392,7 +398,7 @@ narc db pg "$DSN" --all
 |---|---|---|
 | `--json` | off | print JSON instead of a table |
 | `--dsn-file` | — | read the connection string from a file (`-` for stdin) |
-| `--all` | off | show every session, not just flagged ones |
+| `--all` | off | show every session, not just flagged ones — with `--watch`, opens the panel on that view |
 | `--watch` / `-w` | off | live auto-refreshing TUI panel |
 | `--interval` | 2s | refresh interval in `--watch` mode |
 | `--timeout` | 10s | connect + collect timeout |
@@ -462,14 +468,24 @@ sudo narc conns --json | jq '.pressure'
 | Flag | Default | Meaning |
 |---|---|---|
 | `--json` | off | print JSON instead of a table |
-| `--flagged` | off | show only sockets narc flagged as anomalous |
+| `--flagged` | off | show only sockets narc flagged as anomalous — with `--watch`, opens the panel on that view |
 | `--watch` / `-w` | off | live auto-refreshing TUI panel |
 | `--interval` | 2s | refresh interval in `--watch` mode |
 | `--listen` | off | include `LISTEN` sockets |
 | `--udp` | off | include UDP sockets |
 | `--timeout` | 5s | collect timeout |
-| `--close-wait` | 10 | flag a process with ≥ this many `CLOSE_WAIT` sockets |
-| `--time-wait` | 2000 | flag ≥ this many total `TIME_WAIT` sockets |
+| `--close-wait` | 10 | flag a process with ≥ this many `CLOSE_WAIT` sockets (socket leak) |
+| `--time-wait` | 2000 | flag ≥ this many total `TIME_WAIT` sockets (ephemeral-port pressure) |
+| `--syn-sent` | 20 | flag a process with ≥ this many `SYN_SENT` sockets (path to the peer broken) |
+| `--syn-recv` | 100 | flag ≥ this many total `SYN_RECV` sockets (accept backlog stall or SYN flood) |
+| `--socket-hog` | 200 | flag a process holding ≥ this many sockets (fd / connection-pool leak) |
+
+All six thresholds are a count to flag *at or above*, so the minimum is 1 — `0`
+would flag every process and narc says so rather than producing a report where
+everything is an anomaly.
+
+`--json` and `--watch` are mutually exclusive and narc errors rather than
+quietly picking one: the panel is interactive, so there is nothing to pipe.
 
 > **Backends:** local native Linux (`/proc/net/*`) today. Agentless SSH/WinRM
 > remote and an SNMP fallback are on the roadmap.
@@ -504,6 +520,39 @@ since you were last here** — frequently the actual answer.
   10.10.0.0_24-20260627T181550.json
   10.10.0.0_24-latest.json
 ```
+
+A host is reported `CHANGED` when its **identity or exposure** moved: a port
+opened or closed, or the MAC or hostname is genuinely different. An *absent*
+MAC or hostname is never a change — both come from opportunistic sources (the
+ARP cache ages out, a NetBIOS probe times out), so "not seen this sweep" says
+nothing about the host. ICMP going quiet is shown in the host detail view but
+doesn't count as `CHANGED`, or a host that drops one ping under load would flip
+back and forth every sweep and drown the signal.
+
+### What narc stores, and how to get rid of it
+
+These files contain **hostnames and MAC addresses of the network that was
+swept**. If you carry narc between customer sites, that matters.
+
+```bash
+narc snapshots                      # what's stored, how old, how much space
+narc snapshots path                 # where (honours $XDG_DATA_HOME)
+narc snapshots prune --dry-run      # what retention would remove
+narc snapshots prune --keep 5       # tighter than the default
+narc snapshots prune --older-than 720h
+narc snapshots purge --cidr 10.10.0.0/24 --yes   # one network, gone
+narc snapshots purge --yes          # everything, including the latest pointers
+```
+
+- **Retention is automatic**: every sweep keeps the newest 20 snapshots *per
+  CIDR* and deletes the rest. Sweeping one network never ages out another's.
+- **Files are written `0600`**, and the directory `0700`.
+- **`narc subnet --no-snapshot`** runs without recording anything. You still get
+  the diff against the previous snapshot — only the write is suppressed.
+- **`narc subnet --json` never writes a snapshot**, so it leaves no trace.
+- `purge` also deletes the `-latest` pointers, so the next sweep of those
+  networks has nothing to diff against and reports every host as `NEW`. That's
+  why it insists on `--yes`.
 
 ---
 

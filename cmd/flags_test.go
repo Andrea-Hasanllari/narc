@@ -1,0 +1,73 @@
+package cmd
+
+import (
+	"flag"
+	"io"
+	"strings"
+	"testing"
+)
+
+// ⑩ A flag that was typed and then dropped is worse than one that errors: the
+// user believes they got what they asked for. Only flags the mode genuinely
+// cannot honour belong in the ignored set — a default value must never trip it.
+func TestRejectIgnoredFlags(t *testing.T) {
+	ignored := map[string]string{"json": "run it without --watch"}
+
+	tests := []struct {
+		name    string
+		args    []string
+		wantErr string // substring; "" = expect no error
+	}{
+		{name: "nothing typed", args: []string{"--watch"}},
+		{name: "an honoured flag", args: []string{"--watch", "--flagged"}},
+		{name: "the ignored flag", args: []string{"--watch", "--json"}, wantErr: "--json does nothing with --watch"},
+		{name: "carries the advice", args: []string{"--json"}, wantErr: "run it without --watch"},
+		// The default is false, so an unmentioned --json must stay silent even
+		// though its value is readable.
+		{name: "default value is not 'typed'", args: []string{}},
+		// ...and an explicit false still counts as typed: the user said it.
+		{name: "explicit false is still typed", args: []string{"--json=false"}, wantErr: "--json does nothing"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			fs := flag.NewFlagSet("test", flag.ContinueOnError)
+			fs.SetOutput(io.Discard)
+			fs.Bool("json", false, "")
+			fs.Bool("watch", false, "")
+			fs.Bool("flagged", false, "")
+			if err := fs.Parse(tc.args); err != nil {
+				t.Fatalf("parse: %v", err)
+			}
+
+			err := rejectIgnoredFlags(fs, "--watch", ignored)
+			if tc.wantErr == "" {
+				if err != nil {
+					t.Fatalf("got error %v, want none", err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatalf("got no error, want one containing %q", tc.wantErr)
+			}
+			if !strings.Contains(err.Error(), tc.wantErr) {
+				t.Errorf("error = %q, want it to contain %q", err, tc.wantErr)
+			}
+		})
+	}
+}
+
+func TestAtLeastOne(t *testing.T) {
+	if err := atLeastOne("close-wait", 1); err != nil {
+		t.Errorf("1 should be accepted: %v", err)
+	}
+	for _, v := range []int{0, -1} {
+		err := atLeastOne("close-wait", v)
+		if err == nil {
+			t.Errorf("atLeastOne(%d) = nil, want an error", v)
+			continue
+		}
+		if !strings.Contains(err.Error(), "--close-wait") {
+			t.Errorf("error %q should name the flag", err)
+		}
+	}
+}
