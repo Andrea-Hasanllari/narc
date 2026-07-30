@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"narc/internal/db"
+	"narc/internal/path"
 )
 
 func TestParseTarget(t *testing.T) {
@@ -432,5 +433,77 @@ func TestExitCode(t *testing.T) {
 				t.Errorf("ExitCode() = %d, want %d", got, tc.want)
 			}
 		})
+	}
+}
+
+// A PMTU blackhole is the one failure a successful handshake cannot rule out:
+// the three-way handshake and even a TCP reset travel in packets small enough
+// to survive it, so every other signal reports health while the connection
+// hangs. It must therefore override an otherwise-healthy L3, whatever produced
+// that healthy verdict.
+func TestClassifyBlackholeOverridesAHealthyL3(t *testing.T) {
+	hole := path.MTU{Probed: true, Interface: 1500, Measured: 1284, Blackhole: true}
+
+	tests := []struct {
+		name string
+		ev   evidence
+	}{
+		{
+			name: "the handshake succeeded — small packets always do",
+			ev:   evidence{icmpOK: true, icmpAvailable: true, tcpOpen: true, mtu: hole, mtuProbed: true},
+		},
+		{
+			name: "ICMP is filtered but TCP connected",
+			ev:   evidence{icmpAvailable: true, tcpOpen: true, mtu: hole, mtuProbed: true},
+		},
+		{
+			name: "the port refused — that answer is small too",
+			ev:   evidence{icmpOK: true, icmpAvailable: true, tcpRefused: true, mtu: hole, mtuProbed: true},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			l3, _ := classify(tc.ev, 8080)
+			if l3.Status != Broken {
+				t.Fatalf("L3 = %v, want Broken (%s)", l3.Status, layerText(l3))
+			}
+			if l3.Finding == nil || !strings.Contains(l3.Finding.Title, "1284") {
+				t.Errorf("L3 finding should name the measured size: %+v", l3.Finding)
+			}
+			if !strings.Contains(l3.Verdict, "MTU blackhole") {
+				t.Errorf("verdict %q should name the blackhole", l3.Verdict)
+			}
+			if l3.Finding != nil && !strings.Contains(l3.Finding.Remedy, "TCPMSS") {
+				t.Errorf("remedy should clamp MSS, got %q", l3.Finding.Remedy)
+			}
+		})
+	}
+}
+
+// ...but it must never invent one. An unprobed or clean MTU leaves L3 alone,
+// and a genuinely broken L3 keeps its own, more immediate verdict.
+func TestClassifyDoesNotInventBlackholes(t *testing.T) {
+	clean := path.MTU{Probed: true, Interface: 1500, Measured: 1500}
+
+	l3, _ := classify(evidence{icmpOK: true, icmpAvailable: true, tcpOpen: true, mtu: clean, mtuProbed: true}, 443)
+	if l3.Status != OK {
+		t.Errorf("a clean MTU must leave L3 healthy, got %v (%s)", l3.Status, layerText(l3))
+	}
+
+	// Probe never ran: the zero value must not read as "measured 0, blackhole".
+	l3, _ = classify(evidence{icmpOK: true, icmpAvailable: true, tcpOpen: true}, 443)
+	if l3.Status != OK {
+		t.Errorf("an unprobed MTU must leave L3 healthy, got %v (%s)", l3.Status, layerText(l3))
+	}
+
+	// Host unreachable *and* a stale blackhole reading: unreachable wins, since
+	// the blackhole override only applies to an otherwise-healthy L3.
+	hole := path.MTU{Probed: true, Interface: 1500, Measured: 1284, Blackhole: true}
+	l3, l4 := classify(evidence{icmpAvailable: true, mtu: hole, mtuProbed: true}, 443)
+	if l3.Status != Broken || strings.Contains(l3.Verdict, "blackhole") {
+		t.Errorf("an unreachable host must keep its own verdict, got %s", layerText(l3))
+	}
+	if l4.Status != Unreached {
+		t.Errorf("L4 = %v, want Unreached", l4.Status)
 	}
 }

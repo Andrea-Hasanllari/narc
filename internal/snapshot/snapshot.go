@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"sort"
@@ -160,6 +161,14 @@ func List() ([]Entry, error) {
 			if json.Unmarshal(data, &s) == nil {
 				e.CIDR = s.CIDR
 				e.Hosts = len(s.Hosts)
+				// The body's timestamp wins over the filename's. Save derives one
+				// from the other so they normally agree, but a copied or renamed
+				// file makes them disagree — and then a listing that sorts and
+				// matches on the filename while *printing* the body's time is
+				// quietly lying about which sweep you selected.
+				if !s.Time.IsZero() {
+					e.Time = s.Time
+				}
 			}
 		}
 		out = append(out, e)
@@ -483,4 +492,206 @@ func portsKey(p []int) string {
 		parts[i] = strconv.Itoa(v)
 	}
 	return strings.Join(parts, ",")
+}
+
+// ---- timeline ---------------------------------------------------------------
+//
+// Snapshots were only ever read as "the previous one", which wasted the history
+// narc was already keeping. The functions below make it addressable: a list per
+// CIDR, a way to name a point in it, and a diff between any two points.
+
+// History returns the stored snapshots for one CIDR, newest first.
+func History(cidr string) ([]Entry, error) {
+	all, err := List()
+	if err != nil {
+		return nil, err
+	}
+	want := slug(cidr)
+	out := make([]Entry, 0, len(all))
+	for _, e := range all {
+		// Match on the filename slug rather than the recorded CIDR: the slug is
+		// what Save grouped by, and a file whose body failed to parse still
+		// belongs to its CIDR's history.
+		if sl, _, ok := parseName(filepath.Base(e.Path)); ok && sl == want {
+			out = append(out, e)
+		}
+	}
+	return out, nil
+}
+
+// Load reads one snapshot file.
+func Load(path string) (*Snapshot, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var s Snapshot
+	if err := json.Unmarshal(data, &s); err != nil {
+		return nil, fmt.Errorf("%s: %w", filepath.Base(path), err)
+	}
+	return &s, nil
+}
+
+// Resolve turns a human selector into one stored snapshot for a CIDR:
+//
+//	latest | now         the most recent sweep
+//	prev | previous      the one before that
+//	<n>                  n sweeps back (0 is latest)
+//	<duration>           the newest sweep at least this old, e.g. 24h
+//	<timestamp prefix>   2026-07-30, 2026-07-30T10, 20260730T101500
+//
+// Anything ambiguous errors rather than guessing, and the error lists what is
+// actually stored — being told "no snapshot from 2026-07-29" is far less useful
+// than being shown the three dates that do exist.
+func Resolve(cidr, sel string) (Entry, error) {
+	hist, err := History(cidr)
+	if err != nil {
+		return Entry{}, err
+	}
+	if len(hist) == 0 {
+		return Entry{}, fmt.Errorf("no snapshots stored for %s — run `narc subnet %s` first", cidr, cidr)
+	}
+
+	sel = strings.TrimSpace(strings.ToLower(sel))
+	switch sel {
+	case "", "latest", "now":
+		return hist[0], nil
+	case "prev", "previous":
+		if len(hist) < 2 {
+			return Entry{}, fmt.Errorf("only one snapshot stored for %s, so there is no previous one", cidr)
+		}
+		return hist[1], nil
+	}
+
+	// A bare integer is an index into the history.
+	if n, err := strconv.Atoi(sel); err == nil {
+		if n < 0 || n >= len(hist) {
+			return Entry{}, fmt.Errorf("%s has %d snapshot%s, so index %d doesn't exist (0 is the newest)",
+				cidr, len(hist), plural(len(hist)), n)
+		}
+		return hist[n], nil
+	}
+
+	// A duration means "as it was this long ago": the newest snapshot at least
+	// that old, which is what someone asking for 24h actually wants.
+	if d, err := time.ParseDuration(sel); err == nil && d > 0 {
+		cutoff := time.Now().Add(-d)
+		for _, e := range hist {
+			if !e.Time.After(cutoff) {
+				return e, nil
+			}
+		}
+		return Entry{}, fmt.Errorf("no snapshot of %s is %s or older; the oldest is from %s",
+			cidr, sel, hist[len(hist)-1].Time.Format("2006-01-02 15:04:05"))
+	}
+
+	// Otherwise a timestamp prefix, in either the stored or the readable form.
+	norm := func(t time.Time) string { return t.Format(stamp) }
+	probe := strings.ToUpper(strings.NewReplacer("-", "", ":", "", " ", "T").Replace(sel))
+	for _, e := range hist {
+		if strings.HasPrefix(norm(e.Time), probe) {
+			return e, nil
+		}
+	}
+	return Entry{}, fmt.Errorf("no snapshot of %s matches %q — stored: %s",
+		cidr, sel, strings.Join(stampList(hist, 5), ", "))
+}
+
+func stampList(hist []Entry, max int) []string {
+	var out []string
+	for i, e := range hist {
+		if i >= max {
+			out = append(out, fmt.Sprintf("… and %d older", len(hist)-max))
+			break
+		}
+		out = append(out, e.Time.Format("2006-01-02 15:04:05"))
+	}
+	return out
+}
+
+func plural(n int) string {
+	if n == 1 {
+		return ""
+	}
+	return "s"
+}
+
+// Delta is one host's difference between two snapshots.
+type Delta struct {
+	IP     string   `json:"ip"`
+	Change Change   `json:"change"`
+	Lines  []string `json:"lines,omitempty"` // plain English; empty for NEW and GONE
+}
+
+// Compare produces the full per-host difference between two stored snapshots,
+// sorted by IP. It is the same comparison the live sweep uses — hostChanges —
+// so `narc diff` and the CHANGED badge in the dashboard can never disagree.
+func Compare(a, b *Snapshot) []Delta {
+	if a == nil || b == nil {
+		return nil
+	}
+	prev := map[string]scan.Host{}
+	for _, h := range a.Hosts {
+		if h.Alive {
+			prev[h.IP] = h
+		}
+	}
+	cur := map[string]scan.Host{}
+	for _, h := range b.Hosts {
+		if h.Alive {
+			cur[h.IP] = h
+		}
+	}
+
+	var out []Delta
+	for ip, ch := range cur {
+		ph, existed := prev[ip]
+		if !existed {
+			out = append(out, Delta{IP: ip, Change: New})
+			continue
+		}
+		if lines, material := hostChanges(ph, ch); material {
+			out = append(out, Delta{IP: ip, Change: Changed, Lines: lines})
+		}
+	}
+	for ip := range prev {
+		if _, ok := cur[ip]; !ok {
+			out = append(out, Delta{IP: ip, Change: Gone})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return ipLess(out[i].IP, out[j].IP) })
+	return out
+}
+
+// ipLess orders addresses numerically so a listing reads like a subnet rather
+// than like a string sort (.10 before .9).
+func ipLess(a, b string) bool {
+	ia, ib := net.ParseIP(a), net.ParseIP(b)
+	if ia == nil || ib == nil {
+		return a < b
+	}
+	if a4, b4 := ia.To4(), ib.To4(); a4 != nil && b4 != nil {
+		for i := 0; i < 4; i++ {
+			if a4[i] != b4[i] {
+				return a4[i] < b4[i]
+			}
+		}
+		return false
+	}
+	return a < b
+}
+
+// Counts summarises a delta list the way a header line wants it.
+func Counts(ds []Delta) (added, gone, changed int) {
+	for _, d := range ds {
+		switch d.Change {
+		case New:
+			added++
+		case Gone:
+			gone++
+		case Changed:
+			changed++
+		}
+	}
+	return added, gone, changed
 }

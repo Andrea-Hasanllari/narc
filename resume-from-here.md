@@ -5,7 +5,7 @@ Handoff notes for picking narc back up cold. Everything here is either
 already made that shouldn't be relitigated**. Substance lives elsewhere — see the
 doc map below.
 
-Last session: **2026-07-30**. 8 commits on `main`, no remote, no tags.
+Last session: **2026-07-30**. 9 commits on `main`, no remote, no tags.
 
 ---
 
@@ -25,6 +25,10 @@ end, then hardened over one session. What changed:
 - **`narc why <host[:port]>` shipped** — the Phase 3 moat feature. Walks
   DNS → L3 → L4 → TLS → APP → DEP plus SELF, and ends in one sentence naming the
   layer that broke.
+- **Phase 3 is complete.** `narc path` (hops, MTU blackhole, resolver
+  disagreement — all unprivileged) and `narc log` / `narc diff` (the snapshot
+  history, addressable) shipped. **All five staged-failure acceptance cases now
+  pass**, blackhole included.
 - **Phase 0 acceptance met**: a stranger can clone, build, test, and knows the
   licence (MIT).
 - **Demo GIF recorded** and reproducible.
@@ -99,6 +103,21 @@ cost me two false diagnoses.
 
 ### Driving narc for verification
 
+`docs/demo/mtuhole.sh` stages a **real** PMTU blackhole with no root. The
+topology is load-bearing and the first version got it wrong: two namespaces with
+mismatched veth MTUs made the *sender's* kernel refuse the oversized sends
+(ENOBUFS), so nothing reached the network and narc detected a purely local fact.
+A real blackhole is remote, so it is now three namespaces —
+`A ──1500── R ──1500── B(1280 on receive)` — where A has no idea and the drop is
+out of sight. If you change that script, re-check with `ping -M do` that large
+packets are *silently dropped* rather than locally refused.
+
+Traps in there worth not rediscovering: `ping_group_range` inside a user
+namespace only accepts gids actually mapped into it (`0 0`, not the usual wide
+range); a backgrounded `sleep` holding a namespace needs its stdout redirected or
+`$(...)` capturing its pid blocks until it exits; and the far end needs something
+listening before `narc why` reaches past L4.
+
 ```bash
 docs/demo/leak.py 15 30 &          # real CLOSE_WAIT pileup → doctor CRITICAL, exit 2
 HOLD=9 docs/demo/ptyhold.py ./narc db pg --watch --interval 1s
@@ -138,6 +157,8 @@ Each was argued out; reopening costs time and the reasoning is recorded.
 | **`CHANGED` means identity or exposure** | Ports, MAC, hostname — not reachability. ICMP flap is shown in the detail view but never counted, or a host dropping one ping under load flips `CHANGED` every sweep. |
 | **`why` blames the *first* broken layer** | Everything after it is a symptom; later rows read `not reached`. A dead route must not also be reported as a database problem. `SELF` is judged last because it isn't downstream of anything. |
 | **`why` refuses a DSN aimed elsewhere** | Checked on host *and* port. Reporting another server's health as the target's would be a confident, precise, wrong answer — the worst failure this command can have. |
+| **"Blackhole" means *silent* loss only** | A smaller path MTU that a hop signals with frag-needed is normal (tunnels, PPPoE) and is reported as such. Calling that a blackhole would fire the warning across a large fraction of the internet. |
+| **SQL drivers stay compiled in** | `analysis.md` recommendation 3 (build-tag them) predates `doctor`/`why`, which need `db` for their verdict. Andrea: size isn't worth the trade. Reopen only for *dependency surface*, and then invert the default (`-tags narc_slim`). |
 
 ## 5. Open findings, in the order I'd do them
 
@@ -158,10 +179,10 @@ Everything left is performance or polish — no open finding produces a wrong an
 - **⑱** `collectBlocking` ignores ctx and only sees client-backend blockers.
 - **⑲** `bannerScan` reports `closed` for ports that were merely filtered.
 
-**`narc why` is shipped.** What's left of Phase 3: `narc log <CIDR>` /
-`narc diff <CIDR> <t1> <t2>` to promote snapshots from a header line to a
-first-class timeline, and `narc path` (M4) — which `why` needs before it can
-detect an MTU blackhole, currently its one unmet acceptance case.
+**Phase 3 is done.** Next is Phase 4 (depth, not reach): netlink `sock_diag` to
+replace the `/proc/<pid>/fd` walk (⑮), `tcp_info` for the half-open dead-peer
+flag, and agentless SSH remote — `narc doctor user@host`. That last one is the
+real answer to "reach", and worth far more than a macOS port.
 
 ## 6. Known gaps and unverified claims
 
@@ -173,10 +194,15 @@ Be honest about these; don't quietly upgrade them.
   `_other.go` stubs deliberately refuse.
 - **`narc why`'s cert-expiry path is untested.** Implemented, and it shares
   `hostdetail.ScanCerts` with `doctor`'s tested expiry logic, but no expired
-  certificate was ever staged against it. Don't upgrade it to "verified".
-- **`narc why` cannot see an MTU blackhole**, its one unmet acceptance case.
-  There is no row that would detect one; a blackholed path currently reads as a
-  filtered port. Needs `narc path` (M4).
+  certificate was ever staged against it. Don't upgrade it to "verified". It is
+  now the *only* unverified acceptance case.
+- **`internal/path` is 9.7% covered.** The bulk of it is the Linux syscall layer,
+  which unit tests can't reach; that half is covered by the staged scenarios
+  (`docs/demo/mtuhole.sh`, a live traceroute) instead. The judgement half —
+  `classifyMTU`, `resolversDisagree` — is unit-tested. Don't read the number as
+  "path is untested", and don't read it as "path is fine" either.
+- **`narc path` is IPv4 only.** IPv6 needs ICMPv6 and a second code path;
+  `newProber` says so explicitly rather than producing an empty walk.
 - **`conns` and `hostdetail` have no tests.** The riskiest untested code is the
   hand-rolled wire parsers (`parseNBStat`, `parsePTRAnswer`/`readName`,
   `parseHexAddr`) — pure functions over bytes, no excuse. `tui` now has tests, but

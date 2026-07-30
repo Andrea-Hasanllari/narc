@@ -200,7 +200,7 @@ after it is a symptom, so narc marks those `not reached` rather than piling on.
 | Layer | Answers |
 |---|---|
 | `DNS` | does the name resolve, and to what — including when it resolves to several addresses |
-| `L3` | is the host reachable at all |
+| `L3` | is the host reachable at all — and does the path silently eat large packets ([MTU blackhole](#the-mtu-blackhole)) |
 | `L4` | is the port open, **refused**, or **filtered** — three different teams |
 | `TLS` | is there a certificate, and is it about to end your week |
 | `APP` | is something actually answering, or is the listener wedged behind an open socket |
@@ -249,6 +249,7 @@ gets a `DEP` row.
 | `--json` | off | machine-readable report; `.culprit` is always present |
 | `--timeout` | 10s | whole-walk budget |
 | `--no-self` | off | skip the local socket correlation |
+| `--no-path` | off | skip the path-MTU probe and the hop walk |
 | `--dsn-file` | — | read the database connection string from a file (`-` for stdin) |
 
 Exit status: **0** healthy · **1** degraded · **2** broken — same contract as
@@ -257,6 +258,135 @@ Exit status: **0** healthy · **1** degraded · **2** broken — same contract a
 ```bash
 narc why db-prod:5432 --json | jq -r '.culprit'   # DEP
 ```
+
+---
+
+## `path` — what's between here and there
+
+```bash
+narc path db-prod.corp.lan
+```
+
+Three things no other narc command can see: where packets actually go, the
+**real** path MTU, and whether the resolvers agree about where the target is.
+No root — narc uses Linux's unprivileged ICMP socket.
+
+```console
+$ narc path 8.8.8.8
+narc · path · 8.8.8.8   0.9s
+
+  1 _gateway (192.168.1.254)  970µs
+  2 198.51.100.38  4.51ms
+  3 *
+  4 172.253.72.111  6.73ms
+  5 108.170.233.57  5.43ms
+  6 ✓ dns.google (8.8.8.8)  4.46ms
+
+✓ MTU   carries the full 1500-byte interface MTU
+```
+
+### The MTU blackhole
+
+This is why the command exists. A link with a smaller MTU whose ICMP
+"fragmentation needed" is filtered lets the TCP handshake complete and then
+swallows every full-size segment. **The connection opens and then hangs**, while
+every other layer — ping, port, TLS, the application — reports perfect health.
+
+```console
+$ narc path 10.99.1.2
+  1   10.99.0.2  60µs
+  2 ✓ 10.99.1.2  40µs
+
+✗ MTU   packets above 1284 bytes vanish and nothing reports why (interface MTU
+        is 1500) — an ICMP 'fragmentation needed' is being filtered
+      → clamp MSS to the path: iptables -t mangle -A FORWARD -p tcp --syn
+        -j TCPMSS --set-mss 1244   (or fix the filter dropping ICMP type 3 code 4)
+```
+
+narc is careful about that word, because a false blackhole would send you hunting
+a firewall that doesn't exist. Two things are ruled out before it uses the label:
+
+- **A signalled smaller MTU is not a blackhole.** If a hop sends "fragmentation
+  needed", PMTU discovery is working — normal on tunnels and PPPoE — and narc
+  reports the smaller MTU as a fact rather than a fault.
+- **A local refusal is not path loss.** If this host's own kernel declines to
+  send a probe, narc never tested the path and says so instead of blaming it.
+  (Loopback advertises a 65536 MTU — one byte more than an IP packet can hold —
+  which made an earlier version call every loopback target a blackhole.)
+
+Reproduce the real thing with [`docs/demo/mtuhole.sh`](docs/demo/), which stages
+one in a private namespace with no root.
+
+`narc why` runs this probe too, so a blackholed path is named as one instead of
+being mistaken for a filtered port.
+
+### Resolver disagreement
+
+Every configured nameserver is asked where the target is, in parallel. When they
+answer differently — split-horizon DNS, a stale cache — everything is up and
+half your clients still can't find the service. Resolvers that don't answer are
+excluded rather than counted as disagreement.
+
+### `path` flags
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--json` | off | machine-readable report |
+| `--max-hops` | 30 | stop after this many hops |
+| `--probe-timeout` | 800ms | per-hop wait |
+| `--no-resolve` | off | don't reverse-DNS the hops |
+| `--no-mtu` | off | skip the path-MTU probe |
+| `--no-hops` | off | probe MTU only |
+
+Exit status: **0** clean · **1** worth knowing · **2** the path is broken.
+
+---
+
+## `log` / `diff` — what changed, and when
+
+narc has recorded every sweep since the first release. These make that history
+addressable instead of a badge in a header.
+
+```console
+$ narc log 192.168.1.0/24
+narc · log · 192.168.1.0/24   3 sweeps stored
+
+2026-07-30 23:47:12 (26s ago)  3 hosts  no change
+2026-07-30 23:46:58 (40s ago)  3 hosts  +3 new  ·  -1 gone
+2026-07-29 09:15:00 (1d ago)   1 host   · oldest stored sweep, nothing to compare against
+```
+
+```console
+$ narc diff 192.168.1.0/24 2026-07-29 latest
++2 new  ·  ~1 changed
+
++ NEW      192.168.1.169
++ NEW      192.168.1.171
+~ CHANGED  192.168.1.254
+
+~ 192.168.1.254
+    + ports opened: 443,445
+    MAC changed: aa:bb:cc:dd:ee:ff → 00:00:5e:00:53:01
+    hostname changed: "oldname" → "router.lan"
+```
+
+A sweep is named by any of:
+
+| Selector | Means |
+|---|---|
+| `latest`, `now` | the most recent sweep |
+| `prev`, `previous` | the one before that |
+| `<n>` | n sweeps back (`0` is the newest) |
+| `<duration>` | the newest sweep at least this old — `24h`, `168h` for a week |
+| `<timestamp prefix>` | `2026-07-29`, `2026-07-30T10`, `20260730T101500` |
+
+`narc diff <CIDR>` with no selectors compares the two most recent. Selectors are
+ordered oldest → newest before diffing, so `NEW` and `GONE` always mean what they
+say, and naming the same sweep twice is an error rather than a silent "no
+changes". Both commands take `--json`; `narc log --full` lists every changed host
+inline.
+
+Retention still applies — see [What narc stores](#what-narc-stores-and-how-to-get-rid-of-it).
 
 ---
 
@@ -680,5 +810,6 @@ rollbacks/2PC, replication lag) — Postgres/MySQL/MSSQL ✅, table + `--json` +
 `--watch` panel · M2.5 `conns` socket inspector ✅ (local Linux; SSH/WinRM/SNMP
 remote to come) · M3 host detail ✅ (service/version ID, TLS cert expiry, OS
 fingerprint, latency sparkline, per-host diff) · `doctor` triage ✅ · `why`
-layer-walking root cause ✅ · M4 path/reachability · M5 L2 topology (SNMP/LLDP,
+layer-walking root cause ✅ · M4 `path` — hops, MTU blackholes, resolver
+disagreement ✅ · snapshot timeline (`log`/`diff`) ✅ · M5 L2 topology (SNMP/LLDP,
 switch-port mapping). Full detail in [ROADMAP.md](ROADMAP.md).

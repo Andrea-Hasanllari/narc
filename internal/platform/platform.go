@@ -14,6 +14,7 @@ import (
 	"sync"
 
 	"narc/internal/conns"
+	"narc/internal/path"
 	"narc/internal/scan"
 )
 
@@ -32,7 +33,7 @@ func Supported() bool { return runtime.GOOS == "linux" }
 // Capabilities probes every OS- and dependency-gated facility narc uses. Cheap
 // enough to call on startup: two syscalls and a PATH lookup.
 func Capabilities() []Capability {
-	return []Capability{icmpCap(), neighborCap(), socketCap(), nmapCap()}
+	return []Capability{icmpCap(), pathCap(), neighborCap(), socketCap(), nmapCap()}
 }
 
 // Missing returns only the capabilities that aren't available, for callers that
@@ -76,6 +77,21 @@ var (
 	icmpOnce   sync.Once
 	icmpCached Capability
 )
+
+// pathCap covers the hop walk and the path-MTU probe. Separate from icmp
+// because they need strictly more than an echo request: IP_RECVERR to read ICMP
+// errors off the socket's error queue. A kernel can permit one and not the
+// other, and silently losing blackhole detection is exactly the kind of gap
+// rule 3 exists to prevent.
+func pathCap() Capability {
+	ok, detail := path.Support()
+	return Capability{
+		Name:      "path-walk",
+		Available: ok,
+		Detail:    detail,
+		Impact:    "narc path is unavailable: no hop list, and no detection of an MTU blackhole silently eating traffic",
+	}
+}
 
 func neighborCap() Capability {
 	ok, detail := scan.NeighborSupport()

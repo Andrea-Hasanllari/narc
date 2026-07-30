@@ -444,3 +444,194 @@ func TestSaveIsBoundedAndReadable(t *testing.T) {
 		t.Errorf("LoadLatest returned %+v, want the sweep just saved", got.Hosts)
 	}
 }
+
+// The timeline turns a pile of files into something addressable. Resolve is
+// where a wrong answer would be silent and confusing — picking the wrong sweep
+// produces a diff that is entirely plausible and entirely wrong.
+func TestResolve(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	now := time.Now().Truncate(time.Second)
+	// newest → oldest
+	times := []time.Time{now, now.Add(-2 * time.Hour), now.Add(-30 * time.Hour), now.Add(-72 * time.Hour)}
+	for _, ts := range times {
+		writeSnap(t, "10.0.0.0/24", ts, "10.0.0.1")
+	}
+	// A second CIDR that must never be selected by these lookups.
+	writeSnap(t, "192.168.0.0/24", now.Add(-time.Minute), "192.168.0.1")
+
+	tests := []struct {
+		sel     string
+		want    time.Time
+		wantErr string // substring
+	}{
+		{sel: "", want: times[0]},
+		{sel: "latest", want: times[0]},
+		{sel: "now", want: times[0]},
+		{sel: "prev", want: times[1]},
+		{sel: "previous", want: times[1]},
+		{sel: "LATEST", want: times[0]}, // case-insensitive
+		{sel: "0", want: times[0]},
+		{sel: "2", want: times[2]},
+		{sel: "3", want: times[3]},
+		// A duration means "as it was this long ago": the newest sweep at least
+		// that old, not the nearest one either side.
+		{sel: "1h", want: times[1]},
+		{sel: "24h", want: times[2]},
+		{sel: "48h", want: times[3]},
+		{sel: "168h", wantErr: "the oldest is from"},
+		// Timestamp prefixes, in either spelling.
+		{sel: now.Format("2006-01-02"), want: times[0]},
+		{sel: now.Format("20060102T150405"), want: times[0]},
+		{sel: now.Format("2006-01-02T15:04:05"), want: times[0]},
+		// Failures must show what *is* stored rather than just saying no.
+		{sel: "99", wantErr: "index 99 doesn't exist"},
+		{sel: "1999-01-01", wantErr: "stored:"},
+		{sel: "nonsense", wantErr: "stored:"},
+	}
+	for _, tc := range tests {
+		name := tc.sel
+		if name == "" {
+			name = "(empty)"
+		}
+		t.Run(name, func(t *testing.T) {
+			got, err := Resolve("10.0.0.0/24", tc.sel)
+			if tc.wantErr != "" {
+				if err == nil {
+					t.Fatalf("Resolve(%q) = %v, want an error", tc.sel, got.Time)
+				}
+				if !strings.Contains(err.Error(), tc.wantErr) {
+					t.Errorf("error %q should contain %q", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Resolve(%q): %v", tc.sel, err)
+			}
+			if !got.Time.Equal(tc.want) {
+				t.Errorf("Resolve(%q) = %s, want %s", tc.sel, got.Time, tc.want)
+			}
+			if got.CIDR != "10.0.0.0/24" {
+				t.Errorf("Resolve(%q) crossed into %s", tc.sel, got.CIDR)
+			}
+		})
+	}
+}
+
+func TestResolveWithNothingStored(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	if _, err := Resolve("10.0.0.0/24", "latest"); err == nil {
+		t.Fatal("want an error when nothing is stored")
+	} else if !strings.Contains(err.Error(), "narc subnet") {
+		t.Errorf("error %q should say how to create one", err)
+	}
+
+	writeSnap(t, "10.0.0.0/24", time.Now(), "10.0.0.1")
+	if _, err := Resolve("10.0.0.0/24", "prev"); err == nil {
+		t.Error("want an error asking for 'prev' with only one sweep stored")
+	}
+}
+
+// History must scope to one CIDR: diffing a network against another network's
+// history would be a confidently wrong answer.
+func TestHistoryIsScopedToOneCIDR(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	now := time.Now().Truncate(time.Second)
+	writeSnap(t, "10.0.0.0/24", now)
+	writeSnap(t, "10.0.0.0/24", now.Add(-time.Hour))
+	writeSnap(t, "192.168.0.0/24", now)
+
+	h, err := History("10.0.0.0/24")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(h) != 2 {
+		t.Fatalf("History = %d entries, want 2", len(h))
+	}
+	if !h[0].Time.After(h[1].Time) {
+		t.Error("History must be newest-first")
+	}
+	for _, e := range h {
+		if e.CIDR != "10.0.0.0/24" {
+			t.Errorf("History returned %s", e.CIDR)
+		}
+	}
+}
+
+func TestCompare(t *testing.T) {
+	a := &Snapshot{CIDR: "10.0.0.0/24", Time: time.Now().Add(-time.Hour), Hosts: []scan.Host{
+		{IP: "10.0.0.1", Alive: true, OpenPorts: []int{22}},
+		{IP: "10.0.0.2", Alive: true, MAC: "aa:bb:cc:dd:ee:ff"},
+		{IP: "10.0.0.3", Alive: true},
+		{IP: "10.0.0.9", Alive: false}, // never alive: invisible to both sides
+	}}
+	b := &Snapshot{CIDR: "10.0.0.0/24", Time: time.Now(), Hosts: []scan.Host{
+		{IP: "10.0.0.1", Alive: true, OpenPorts: []int{22, 443}}, // changed
+		{IP: "10.0.0.2", Alive: true, MAC: ""},                   // ARP aged out: NOT a change
+		{IP: "10.0.0.4", Alive: true},                            // new
+		// 10.0.0.3 is gone
+	}}
+
+	got := Compare(a, b)
+	want := map[string]Change{"10.0.0.1": Changed, "10.0.0.3": Gone, "10.0.0.4": New}
+	if len(got) != len(want) {
+		t.Fatalf("Compare = %+v, want %d deltas", got, len(want))
+	}
+	for _, d := range got {
+		if want[d.IP] != d.Change {
+			t.Errorf("%s = %q, want %q", d.IP, d.Change, want[d.IP])
+		}
+	}
+	// Sorted numerically, not lexically.
+	for i := 1; i < len(got); i++ {
+		if !ipLess(got[i-1].IP, got[i].IP) {
+			t.Errorf("Compare is not IP-ordered: %s before %s", got[i-1].IP, got[i].IP)
+		}
+	}
+	// The CHANGED entry must explain itself; NEW and GONE need no explanation.
+	for _, d := range got {
+		switch d.Change {
+		case Changed:
+			if len(d.Lines) == 0 {
+				t.Errorf("%s is CHANGED with no explanation", d.IP)
+			}
+		default:
+			if len(d.Lines) != 0 {
+				t.Errorf("%s is %s but carries lines %v", d.IP, d.Change, d.Lines)
+			}
+		}
+	}
+
+	added, gone, changed := Counts(got)
+	if added != 1 || gone != 1 || changed != 1 {
+		t.Errorf("Counts = (%d,%d,%d), want (1,1,1)", added, gone, changed)
+	}
+
+	if Compare(nil, b) != nil || Compare(a, nil) != nil {
+		t.Error("Compare with a nil side must return nothing")
+	}
+}
+
+// Compare and the live sweep's Diff must never disagree — they share
+// hostChanges precisely so that `narc diff` and the dashboard's CHANGED badge
+// tell the same story.
+func TestCompareAgreesWithDiff(t *testing.T) {
+	a := &Snapshot{Hosts: []scan.Host{
+		{IP: "10.0.0.1", Alive: true, OpenPorts: []int{22}},
+		{IP: "10.0.0.2", Alive: true, MAC: "aa:bb:cc:dd:ee:ff"},
+	}}
+	cur := []scan.Host{
+		{IP: "10.0.0.1", Alive: true, OpenPorts: []int{22, 443}},
+		{IP: "10.0.0.2", Alive: true, MAC: ""},
+	}
+	b := &Snapshot{Hosts: cur}
+
+	fromDiff := Diff(a, cur)
+	for _, d := range Compare(a, b) {
+		if fromDiff[d.IP] != d.Change {
+			t.Errorf("%s: Compare says %q, Diff says %q", d.IP, d.Change, fromDiff[d.IP])
+		}
+	}
+	if len(fromDiff) != len(Compare(a, b)) {
+		t.Errorf("Diff has %d entries, Compare has %d", len(fromDiff), len(Compare(a, b)))
+	}
+}

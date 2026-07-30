@@ -17,6 +17,7 @@ import (
 	"narc/internal/db"
 	"narc/internal/doctor"
 	"narc/internal/hostdetail"
+	"narc/internal/path"
 	"narc/internal/platform"
 	"narc/internal/scan"
 )
@@ -58,6 +59,12 @@ func (w *walk) run(ctx context.Context) {
 
 	ev := w.gather(ctx, ip)
 	l3, l4 := classify(ev, w.target.Port)
+	// "Unreachable" is a much more useful answer when it says *where*. Only walk
+	// the path once L3 has actually failed — on a working path it would be pure
+	// cost, and the hop list belongs in `narc path` anyway.
+	if l3.Status == Broken && l3.Verdict == "" && !w.opts.NoPath {
+		w.addLastHop(ctx, ip, &l3)
+	}
 	w.add(l3)
 	w.add(l4)
 	if l3.Status == Broken || l4.Status == Broken || l4.Status == Unreached {
@@ -87,6 +94,38 @@ func (w *walk) run(ctx context.Context) {
 		return
 	}
 	w.add(w.probeDep(ctx, ip, det))
+}
+
+// addLastHop names the final router that answered, so an unreachable target
+// becomes "packets stop after 198.51.100.38" instead of a shrug. That single
+// address is usually enough to know whose problem it is.
+func (w *walk) addLastHop(ctx context.Context, ip string, l *Layer) {
+	defer func() { recover() }() // a probe failure must not lose the L3 verdict
+
+	o := path.DefaultOptions()
+	o.SkipMTU, o.ResolveNames = true, false
+	o.ProbeTimeout = 500 * time.Millisecond
+	o.MaxSilent = 3
+	hops, err := path.Trace(ctx, ip, o)
+	if err != nil || len(hops) == 0 {
+		return
+	}
+	r := &path.Report{Hops: hops}
+	last, ok := r.LastHop()
+	if !ok {
+		l.Verdict = fmt.Sprintf("%s isn't reachable, and nothing on the path answered either — "+
+			"the break is on this side, at the first hop.", w.target.String())
+		return
+	}
+	if last.Unreach != "" {
+		l.Finding.Detail = fmt.Sprintf("%s reports %q", last.IP, last.Unreach)
+		l.Verdict = fmt.Sprintf("%s isn't reachable: %s is actively rejecting it (%s). "+
+			"that router is where to look, not the target.", w.target.String(), last.IP, last.Unreach)
+		return
+	}
+	l.Finding.Detail = fmt.Sprintf("packets get as far as %s (hop %d), then stop", last.IP, last.TTL)
+	l.Verdict = fmt.Sprintf("%s isn't reachable. packets get as far as %s and stop there — "+
+		"this is the network, and that hop is where to start.", w.target.String(), last.IP)
 }
 
 // unreachedFrom marks every layer from name onward as never probed, so a broken
@@ -166,6 +205,14 @@ type evidence struct {
 	tcpErr      error
 	openPorts   []int // when no port was named: which of the common set answered
 	portScanned bool
+
+	// mtu is the path-MTU measurement. It is the only evidence here that a
+	// successful handshake cannot vouch for: a blackholed path completes the
+	// three-way handshake (small packets) and then swallows every full-size
+	// segment, so every other signal in this struct says "healthy" while the
+	// connection hangs.
+	mtu       path.MTU
+	mtuProbed bool
 }
 
 func (w *walk) gather(ctx context.Context, ip string) evidence {
@@ -191,6 +238,21 @@ func (w *walk) gather(ctx context.Context, ip string) evidence {
 		}
 		ev.tcpOpen, ev.tcpRefused, ev.tcpElapsed, ev.tcpErr = dialTCP(ctx, ip, w.target.Port)
 	}()
+
+	if !w.opts.NoPath {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer func() { recover() }() // a probe failure must not take the walk down
+			o := path.DefaultOptions()
+			o.SkipHops = true // hops are only walked if L3 turns out to be broken
+			o.ProbeTimeout = 700 * time.Millisecond
+			m, err := path.ProbeMTU(ctx, ip, o)
+			if err == nil {
+				ev.mtu, ev.mtuProbed = m, m.Probed
+			}
+		}()
+	}
 	wg.Wait()
 	return ev
 }
@@ -354,7 +416,35 @@ func classify(ev evidence, port int) (l3, l4 Layer) {
 		l3.Status, l3.Finding = Broken, &f
 		l4.Status = Unreached
 	}
+
+	// A blackhole is an L3 fact that no amount of successful small-packet
+	// traffic can rule out — a completed handshake and even a refusal both
+	// travel in packets small enough to survive it. So it overrides an
+	// otherwise-healthy L3, wherever that healthy verdict came from.
+	if ev.mtuProbed && ev.mtu.Blackhole && l3.Status == OK {
+		l3 = blackholeLayer(l3, ev.mtu)
+	}
 	return l3, l4
+}
+
+// blackholeLayer turns a measured PMTU blackhole into the L3 verdict.
+//
+// Broken rather than Degraded, deliberately. The handshake works and small
+// requests work, so it is tempting to call this "degraded" — but any response
+// larger than the path MTU hangs forever, which is an outage with an unusually
+// baffling presentation. Naming it is the entire reason `narc path` exists.
+func blackholeLayer(l Layer, m path.MTU) Layer {
+	f := doctor.NewFinding(doctor.Critical, "route",
+		fmt.Sprintf("the path silently drops packets over %d bytes", m.Measured),
+		fmt.Sprintf("clamp MSS to the path: iptables -t mangle -A FORWARD -p tcp --syn "+
+			"-j TCPMSS --set-mss %d   (or find the hop filtering ICMP type 3 code 4)", m.Measured-40),
+	).WithDetail("%s", m.Detail)
+	l.Status, l.Finding = Broken, &f
+	l.Detail = ""
+	l.Verdict = fmt.Sprintf("the host is up and the port accepts connections, but the path between "+
+		"here and there silently drops anything over %d bytes. small requests work and large ones "+
+		"hang forever — this is an MTU blackhole, not the service.", m.Measured)
+	return l
 }
 
 func portSubject(port int) string {

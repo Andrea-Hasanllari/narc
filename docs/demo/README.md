@@ -20,6 +20,7 @@ lives in a throwaway image built from `Containerfile`.
 | `doctor.tape` | the [vhs](https://github.com/charmbracelet/vhs) script: what gets typed, and the timing |
 | `leak.py` | creates a real socket leak — **server side** — for `narc doctor` and `narc conns` to find |
 | `leakto.py` | creates a real socket leak — **client side**, toward a peer — for `narc why`'s `SELF` row |
+| `mtuhole.sh` | stages a real PMTU blackhole in a private namespace and runs a command inside it |
 | `ptyhold.py` | runs any command under a pty and holds it open — not used by the recording, but the only way to observe narc's `--watch` panels |
 
 These exist to put narc into a *real* state worth measuring, rather than a mock.
@@ -35,8 +36,38 @@ the far end perfectly healthy, this host still broken against it.
 ```bash
 docs/demo/leak.py 15 30 &            # → narc doctor: CRITICAL, exit 2
 docs/demo/leakto.py 30 30            # prints a port; → narc why 127.0.0.1:<port>
+docs/demo/mtuhole.sh ./narc path 10.99.1.2        # → blackhole, exit 2
+docs/demo/mtuhole.sh ./narc why 10.99.1.2:8080    # → L3 broken, MTU blackhole
 HOLD=9 docs/demo/ptyhold.py ./narc db pg --watch --interval 1s
 ```
+
+`mtuhole.sh` is the reproduction for the failure `narc path` exists to find, and
+the **topology is the whole point**. The first attempt used two namespaces joined
+by a veth pair with mismatched MTUs. It looked right and was wrong: the sender's
+kernel knows its peer's MTU, so it refused the oversized sends locally with
+`ENOBUFS`, nothing ever reached the network, and the "blackhole" was a purely
+local fact. narc detected it — for the wrong reason.
+
+A genuine blackhole is **remote**: the sending host has no idea, its packets
+leave happily, and they die out of sight. So the staging is three namespaces with
+the constriction one hop away:
+
+```
+A (10.99.0.1) ──1500── R ──1500── B (10.99.1.2, receives on a 1280 link)
+```
+
+A sends full-size packets without complaint, R forwards them, and B's kernel
+drops anything over its MTU **on receive** — which generates no ICMP at all.
+Nothing anywhere tells A. Verified by `ping -M do`: 1284-byte packets arrive,
+1285-byte packets vanish, and no size is refused locally.
+
+`unshare -Urn` supplies a user namespace owning a fresh network namespace, so
+none of this needs root. Three traps worth not rediscovering: `ping_group_range`
+inside a user namespace only accepts gids actually mapped into it, so it must be
+`0 0` and not the usual wide range; a backgrounded `sleep` holding a namespace
+must have its stdout redirected or the command substitution capturing its pid
+blocks until it exits; and the far end needs something listening before
+`narc why` will reach past L4.
 
 `ptyhold.py` earns its place next to the recording tooling because narc's
 `--watch` panels are Bubble Tea programs that exit immediately without a

@@ -126,6 +126,7 @@ type Options struct {
 	Timeout time.Duration // whole-run budget
 	DSN     string        // dependency health, when the target is that database
 	NoSelf  bool          // skip the local socket correlation
+	NoPath  bool          // skip the path-MTU probe and the hop walk
 }
 
 // DefaultOptions returns field-sane defaults. Ten seconds is chosen so the whole

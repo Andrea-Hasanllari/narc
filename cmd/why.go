@@ -28,6 +28,7 @@ func Why(args []string) error {
 		jsonOut = fs.Bool("json", false, "print JSON instead of the walk")
 		timeout = fs.Duration("timeout", 10*time.Second, "whole-walk budget")
 		noSelf  = fs.Bool("no-self", false, "skip the local socket correlation")
+		noPath  = fs.Bool("no-path", false, "skip the path-MTU probe and the hop walk")
 		dsnFile = fs.String("dsn-file", "", "read the database connection string from this file (\"-\" for stdin)")
 	)
 	fs.Usage = func() {
@@ -88,6 +89,7 @@ flags:
 	opts := why.DefaultOptions()
 	opts.Timeout = *timeout
 	opts.NoSelf = *noSelf
+	opts.NoPath = *noPath
 	opts.DSN, err = whyDSN(*dsnFile)
 	if err != nil {
 		return err

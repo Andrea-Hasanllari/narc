@@ -27,6 +27,8 @@ func main() {
 		err = cmd.Doctor(os.Args[2:])
 	case "why":
 		err = cmd.Why(os.Args[2:])
+	case "path":
+		err = cmd.Path(os.Args[2:])
 	case "subnet":
 		err = cmd.Subnet(os.Args[2:])
 	case "db":
@@ -37,6 +39,10 @@ func main() {
 		err = cmd.Caps(os.Args[2:])
 	case "snapshots":
 		err = cmd.Snapshots(os.Args[2:])
+	case "log":
+		err = cmd.Log(os.Args[2:])
+	case "diff":
+		err = cmd.Diff(os.Args[2:])
 	case "version", "-v", "--version":
 		fmt.Printf("narc %s\n", version)
 		return
@@ -72,6 +78,8 @@ commands:
                      (start here) — exit 0 clean · 1 warnings · 2 critical
   why <host[:port]>  walk every layer to one destination — name, route, port,
                      TLS, app, dependency — and name the one that broke
+  path <host>        hops, real path MTU (incl. silent blackholes), and whether
+                     the resolvers agree — no root needed
   subnet <CIDR|IP>   live L2/L3 sweep dashboard (ICMP + TCP + DNS + ARP)
   db <engine> <conn> database-health report (sessions, locks, repl) — read-only
                      engines: pg · mysql · mssql   (--watch for a live panel)
@@ -79,6 +87,8 @@ commands:
                      (CLOSE_WAIT pileups, port exhaustion, SYN storms) — read-only
                      (--watch for a live panel)
   caps               what this build can do on this host, and what it can't
+  log <CIDR>         the stored sweeps for a network, and what changed at each
+  diff <CIDR> [a b]  the full difference between two stored sweeps
   snapshots          list, prune or purge the sweep history narc stores on disk
                      (it holds hostnames and MACs — see 'narc snapshots')
   version            print version
@@ -89,6 +99,9 @@ examples:
   narc doctor --json | jq '.findings[] | select(.severity=="critical")'
   narc why db-prod.corp.lan:5432
   narc why 10.0.0.5
+  narc path db-prod.corp.lan
+  narc log 192.168.1.0/24
+  narc diff 192.168.1.0/24 24h latest
   sudo narc subnet 192.168.1.0/24
   sudo narc subnet 10.0.0.0/24 --ports 22,443,3306
   narc subnet 10.0.0.5 --json
