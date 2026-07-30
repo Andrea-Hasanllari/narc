@@ -5,7 +5,7 @@ Handoff notes for picking narc back up cold. Everything here is either
 already made that shouldn't be relitigated**. Substance lives elsewhere — see the
 doc map below.
 
-Last session: **2026-07-30**. 7 commits on `main`, no remote, no tags.
+Last session: **2026-07-30**. 8 commits on `main`, no remote, no tags.
 
 ---
 
@@ -22,6 +22,9 @@ end, then hardened over one session. What changed:
   rather than reasoned about. **Every P0 and P1 is closed.**
 - **`narc snapshots`** exists: the on-disk history is now bounded, listable and
   purgeable, and the lifecycle is written down.
+- **`narc why <host[:port]>` shipped** — the Phase 3 moat feature. Walks
+  DNS → L3 → L4 → TLS → APP → DEP plus SELF, and ends in one sentence naming the
+  layer that broke.
 - **Phase 0 acceptance met**: a stranger can clone, build, test, and knows the
   licence (MIT).
 - **Demo GIF recorded** and reproducible.
@@ -133,6 +136,8 @@ Each was argued out; reopening costs time and the reasoning is recorded.
 | **Capability checks measure, don't infer** | `euid` and `ping_group_range` both lie in containers. This caused a false CRITICAL. Any new capability check must send a probe. |
 | **Honour a flag before refusing it** | ⑩'s brief said "error on ignored flag combos". Two of the three had an obvious meaning in the panel (`--flagged`, `--all`), so they seed its view instead. Only refuse what genuinely cannot be obeyed. |
 | **`CHANGED` means identity or exposure** | Ports, MAC, hostname — not reachability. ICMP flap is shown in the detail view but never counted, or a host dropping one ping under load flips `CHANGED` every sweep. |
+| **`why` blames the *first* broken layer** | Everything after it is a symptom; later rows read `not reached`. A dead route must not also be reported as a database problem. `SELF` is judged last because it isn't downstream of anything. |
+| **`why` refuses a DSN aimed elsewhere** | Checked on host *and* port. Reporting another server's health as the target's would be a confident, precise, wrong answer — the worst failure this command can have. |
 
 ## 5. Open findings, in the order I'd do them
 
@@ -153,9 +158,10 @@ Everything left is performance or polish — no open finding produces a wrong an
 - **⑱** `collectBlocking` ignores ctx and only sees client-backend blockers.
 - **⑲** `bannerScan` reports `closed` for ports that were merely filtered.
 
-**Bigger, and more valuable than any of the above:** Phase 3 `narc why <target>` —
-walk L3 → L4 → TLS → app → dependency and name the layer that broke, ending in a
-single verdict line. That's the moat feature and the thing nobody else does.
+**`narc why` is shipped.** What's left of Phase 3: `narc log <CIDR>` /
+`narc diff <CIDR> <t1> <t2>` to promote snapshots from a header line to a
+first-class timeline, and `narc path` (M4) — which `why` needs before it can
+detect an MTU blackhole, currently its one unmet acceptance case.
 
 ## 6. Known gaps and unverified claims
 
@@ -165,6 +171,12 @@ Be honest about these; don't quietly upgrade them.
   ~1.5GB and needs 2GB RAM, so it was never run.
 - **macOS/Windows are compile-checked only.** They are not supported and the
   `_other.go` stubs deliberately refuse.
+- **`narc why`'s cert-expiry path is untested.** Implemented, and it shares
+  `hostdetail.ScanCerts` with `doctor`'s tested expiry logic, but no expired
+  certificate was ever staged against it. Don't upgrade it to "verified".
+- **`narc why` cannot see an MTU blackhole**, its one unmet acceptance case.
+  There is no row that would detect one; a blackholed path currently reads as a
+  filtered port. Needs `narc path` (M4).
 - **`conns` and `hostdetail` have no tests.** The riskiest untested code is the
   hand-rolled wire parsers (`parseNBStat`, `parsePTRAnswer`/`readName`,
   `parseHexAddr`) — pure functions over bytes, no excuse. `tui` now has tests, but

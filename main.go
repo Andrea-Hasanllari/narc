@@ -25,6 +25,8 @@ func main() {
 	switch os.Args[1] {
 	case "doctor":
 		err = cmd.Doctor(os.Args[2:])
+	case "why":
+		err = cmd.Why(os.Args[2:])
 	case "subnet":
 		err = cmd.Subnet(os.Args[2:])
 	case "db":
@@ -68,6 +70,8 @@ usage: narc <command> [args]
 commands:
   doctor             triage this host + network: what's wrong, and the fix for each
                      (start here) — exit 0 clean · 1 warnings · 2 critical
+  why <host[:port]>  walk every layer to one destination — name, route, port,
+                     TLS, app, dependency — and name the one that broke
   subnet <CIDR|IP>   live L2/L3 sweep dashboard (ICMP + TCP + DNS + ARP)
   db <engine> <conn> database-health report (sessions, locks, repl) — read-only
                      engines: pg · mysql · mssql   (--watch for a live panel)
@@ -83,6 +87,8 @@ commands:
 examples:
   sudo narc doctor
   narc doctor --json | jq '.findings[] | select(.severity=="critical")'
+  narc why db-prod.corp.lan:5432
+  narc why 10.0.0.5
   sudo narc subnet 192.168.1.0/24
   sudo narc subnet 10.0.0.0/24 --ports 22,443,3306
   narc subnet 10.0.0.5 --json

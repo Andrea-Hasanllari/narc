@@ -18,17 +18,34 @@ lives in a throwaway image built from `Containerfile`.
 | `record.sh` | builds the image and runs the recording |
 | `Containerfile` | the recording toolchain |
 | `doctor.tape` | the [vhs](https://github.com/charmbracelet/vhs) script: what gets typed, and the timing |
-| `leak.py` | creates a real socket leak for `narc doctor` to find |
+| `leak.py` | creates a real socket leak — **server side** — for `narc doctor` and `narc conns` to find |
+| `leakto.py` | creates a real socket leak — **client side**, toward a peer — for `narc why`'s `SELF` row |
 | `ptyhold.py` | runs any command under a pty and holds it open — not used by the recording, but the only way to observe narc's `--watch` panels |
 
-`ptyhold.py` earns its place next to the recording tooling for the same reason:
-narc's `--watch` panels are Bubble Tea programs that exit immediately without a
-controlling terminal, so backgrounding them with stdout redirected tells you
-nothing. Both of these exist to put narc into a *real* state worth measuring.
+These exist to put narc into a *real* state worth measuring, rather than a mock.
+
+The two leak generators are mirrors of each other, and which one you want depends
+on which side of the connection the bug is. `leak.py` never `close()`s accepted
+sockets, so the pile-up is on the *server*: that's what `conns` and `doctor`
+report. `leakto.py` has the server close immediately and the clients hold on, so
+the stuck sockets carry the peer as their **remote** address — which is what
+`narc why <host:port>` correlates on, and the failure its `SELF` row exists for:
+the far end perfectly healthy, this host still broken against it.
 
 ```bash
+docs/demo/leak.py 15 30 &            # → narc doctor: CRITICAL, exit 2
+docs/demo/leakto.py 30 30            # prints a port; → narc why 127.0.0.1:<port>
 HOLD=9 docs/demo/ptyhold.py ./narc db pg --watch --interval 1s
 ```
+
+`ptyhold.py` earns its place next to the recording tooling because narc's
+`--watch` panels are Bubble Tea programs that exit immediately without a
+controlling terminal, so backgrounding them with stdout redirected tells you
+nothing. It also **answers the terminal queries Bubble Tea sends on startup**
+(OSC 11 background colour, CSI 6n cursor position): a bare pty is not an
+emulator, nothing replies, and every panel blocked for five seconds before
+painting — which looks exactly like narc hanging on a timeout. First frame:
+5.02s → 0.02s. Don't remove those replies.
 
 ## The non-obvious parts
 

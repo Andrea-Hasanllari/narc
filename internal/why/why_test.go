@@ -1,0 +1,436 @@
+package why
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"narc/internal/db"
+)
+
+func TestParseTarget(t *testing.T) {
+	tests := []struct {
+		in       string
+		wantHost string
+		wantPort int
+		wantAddr bool
+		wantErr  bool
+	}{
+		{in: "db-prod.corp.lan:5432", wantHost: "db-prod.corp.lan", wantPort: 5432},
+		{in: "db-prod", wantHost: "db-prod"},
+		{in: "10.0.0.5", wantHost: "10.0.0.5", wantAddr: true},
+		{in: "10.0.0.5:443", wantHost: "10.0.0.5", wantPort: 443, wantAddr: true},
+		{in: "[::1]:443", wantHost: "::1", wantPort: 443, wantAddr: true},
+		{in: "::1", wantHost: "::1", wantAddr: true},
+		{in: "  host:22  ", wantHost: "host", wantPort: 22},
+
+		// A pasted URL should work rather than being read as host "https".
+		{in: "https://api.internal", wantHost: "api.internal", wantPort: 443},
+		{in: "http://api.internal", wantHost: "api.internal", wantPort: 80},
+		{in: "postgres://db-prod", wantHost: "db-prod", wantPort: 5432},
+		{in: "https://api.internal:8443", wantHost: "api.internal", wantPort: 8443},
+		{in: "https://api.internal/", wantHost: "api.internal", wantPort: 443},
+		// An unknown scheme leaves the port unset rather than guessing.
+		{in: "gopher://host", wantHost: "host"},
+
+		{in: "", wantErr: true},
+		{in: "host:0", wantErr: true},
+		{in: "host:70000", wantErr: true},
+		{in: "host:notaport", wantErr: true},
+		{in: "some host", wantErr: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.in, func(t *testing.T) {
+			got, err := ParseTarget(tc.in)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("ParseTarget(%q) = %+v, want an error", tc.in, got)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("ParseTarget(%q): %v", tc.in, err)
+			}
+			if got.Host != tc.wantHost || got.Port != tc.wantPort || got.IsAddr != tc.wantAddr {
+				t.Errorf("ParseTarget(%q) = %+v, want host=%q port=%d addr=%v",
+					tc.in, got, tc.wantHost, tc.wantPort, tc.wantAddr)
+			}
+		})
+	}
+}
+
+// classify is the diagnostic core: it decides which of L3 and L4 is the culprit
+// from the same evidence a human would weigh. Every row here is a real
+// situation, and getting one wrong sends someone to the wrong team.
+func TestClassify(t *testing.T) {
+	const port = 5432
+	tests := []struct {
+		name    string
+		ev      evidence
+		wantL3  Status
+		wantL4  Status
+		l3Match string // substring the L3 detail/title must contain
+		l4Match string
+	}{
+		{
+			name:    "everything answers",
+			ev:      evidence{icmpOK: true, icmpAvailable: true, rtt: 800 * time.Microsecond, tcpOpen: true},
+			wantL3:  OK,
+			wantL4:  OK,
+			l4Match: "open",
+		},
+		{
+			// A completed handshake proves the path, so filtered ICMP must not be
+			// reported as a network problem.
+			name:    "ICMP filtered but TCP connects — L3 is proven fine",
+			ev:      evidence{icmpAvailable: true, tcpOpen: true},
+			wantL3:  OK,
+			wantL4:  OK,
+			l3Match: "TCP handshake completed",
+		},
+		{
+			// A refusal is an answer: the host is up. This is the service's fault.
+			name:    "connection refused — host up, nothing listening",
+			ev:      evidence{icmpAvailable: true, tcpRefused: true},
+			wantL3:  OK,
+			wantL4:  Broken,
+			l3Match: "refused",
+			l4Match: "nothing is listening",
+		},
+		{
+			name:    "refused while ICMP also answers",
+			ev:      evidence{icmpOK: true, icmpAvailable: true, tcpRefused: true},
+			wantL3:  OK,
+			wantL4:  Broken,
+			l3Match: "the host is up",
+			l4Match: "nothing is listening",
+		},
+		{
+			// Silence on the port but a live host: that's a firewall.
+			name:    "port silent, host pings — filtered",
+			ev:      evidence{icmpOK: true, icmpAvailable: true},
+			wantL3:  OK,
+			wantL4:  Broken,
+			l4Match: "filtered",
+		},
+		{
+			name:   "nothing answers at all — the host is unreachable",
+			ev:     evidence{icmpAvailable: true},
+			wantL3: Broken,
+			wantL4: Unreached,
+		},
+		{
+			// The trap. narc could not send ICMP, so it cannot tell "host down"
+			// from "port blocked" and must not pretend otherwise.
+			name:    "no ICMP capability and a silent port — narc must not guess",
+			ev:      evidence{icmpAvailable: false},
+			wantL3:  Skipped,
+			wantL4:  Broken,
+			l3Match: "can't send ICMP",
+			l4Match: "can't tell filtered from unreachable",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			l3, l4 := classify(tc.ev, port)
+			if l3.Status != tc.wantL3 {
+				t.Errorf("L3 = %v, want %v (%s)", l3.Status, tc.wantL3, layerText(l3))
+			}
+			if l4.Status != tc.wantL4 {
+				t.Errorf("L4 = %v, want %v (%s)", l4.Status, tc.wantL4, layerText(l4))
+			}
+			if tc.l3Match != "" && !strings.Contains(layerText(l3), tc.l3Match) {
+				t.Errorf("L3 text %q should contain %q", layerText(l3), tc.l3Match)
+			}
+			if tc.l4Match != "" && !strings.Contains(layerText(l4), tc.l4Match) {
+				t.Errorf("L4 text %q should contain %q", layerText(l4), tc.l4Match)
+			}
+		})
+	}
+}
+
+// A broken layer must always carry a remedy — the invariant inherited from
+// doctor. A row that says "this is broken" and nothing else is what this whole
+// design exists to avoid.
+func TestBrokenLayersAlwaysCarryARemedy(t *testing.T) {
+	cases := []evidence{
+		{icmpAvailable: true, tcpRefused: true},
+		{icmpOK: true, icmpAvailable: true},
+		{icmpAvailable: true},
+		{icmpAvailable: false},
+	}
+	for _, ev := range cases {
+		l3, l4 := classify(ev, 443)
+		for _, l := range []Layer{l3, l4} {
+			if l.Status != Broken {
+				continue
+			}
+			if l.Finding == nil {
+				t.Errorf("%s is Broken with no finding (evidence %+v)", l.Name, ev)
+				continue
+			}
+			if strings.TrimSpace(l.Finding.Remedy) == "" {
+				t.Errorf("%s is Broken with an empty remedy (evidence %+v)", l.Name, ev)
+			}
+		}
+	}
+}
+
+func layerText(l Layer) string {
+	s := l.Detail
+	if l.Finding != nil {
+		s += " " + l.Finding.Title + " " + l.Finding.Remedy
+	}
+	return s + " " + l.Verdict
+}
+
+// rootBlocker must name the session at the head of the lock graph, not whichever
+// edge happened to come first. Real pile-ups serialise into a chain, and the
+// naive "count direct edges" answer reports the root as holding one session when
+// it is holding the whole queue.
+func TestRootBlocker(t *testing.T) {
+	tests := []struct {
+		name        string
+		chains      []db.BlockingChain
+		wantPID     int
+		wantHolding int
+		wantCyclic  bool
+	}{
+		{
+			name:   "no blocking",
+			chains: nil,
+		},
+		{
+			name:        "one edge",
+			chains:      []db.BlockingChain{{BlockerPID: 10, BlockedPID: 11}},
+			wantPID:     10,
+			wantHolding: 1,
+		},
+		{
+			// The shape a real Postgres pile-up produced: 99 → 101 → {103,105},
+			// 103 → 105. Counting direct edges would say 99 holds 1; it holds 3.
+			name: "serialised chain — the root holds the whole queue",
+			chains: []db.BlockingChain{
+				{BlockerPID: 99, BlockedPID: 101},
+				{BlockerPID: 101, BlockedPID: 103},
+				{BlockerPID: 101, BlockedPID: 105},
+				{BlockerPID: 103, BlockedPID: 105},
+			},
+			wantPID:     99,
+			wantHolding: 3,
+		},
+		{
+			name: "star — one blocker, several waiters",
+			chains: []db.BlockingChain{
+				{BlockerPID: 7, BlockedPID: 8},
+				{BlockerPID: 7, BlockedPID: 9},
+				{BlockerPID: 7, BlockedPID: 10},
+			},
+			wantPID:     7,
+			wantHolding: 3,
+		},
+		{
+			name: "two independent roots — the wider one wins",
+			chains: []db.BlockingChain{
+				{BlockerPID: 1, BlockedPID: 2},
+				{BlockerPID: 5, BlockedPID: 6},
+				{BlockerPID: 5, BlockedPID: 7},
+			},
+			wantPID:     5,
+			wantHolding: 2,
+		},
+		{
+			// Every blocker is itself blocked: a deadlock, with no innocent root
+			// to spare. Must terminate, and must say what it is.
+			name: "cycle — deadlock, no root",
+			chains: []db.BlockingChain{
+				{BlockerPID: 1, BlockedPID: 2},
+				{BlockerPID: 2, BlockedPID: 3},
+				{BlockerPID: 3, BlockedPID: 1},
+			},
+			wantPID:     1,
+			wantHolding: 3,
+			wantCyclic:  true,
+		},
+		{
+			name: "self-block is still a cycle and must not hang",
+			chains: []db.BlockingChain{
+				{BlockerPID: 4, BlockedPID: 4},
+			},
+			wantPID:     4,
+			wantHolding: 1,
+			wantCyclic:  true,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			done := make(chan struct{})
+			var pid, holding int
+			var cyclic bool
+			go func() {
+				defer close(done)
+				pid, holding, cyclic = rootBlocker(tc.chains)
+			}()
+			select {
+			case <-done:
+			case <-time.After(2 * time.Second):
+				t.Fatal("rootBlocker did not terminate — a cycle was walked forever")
+			}
+			if pid != tc.wantPID || holding != tc.wantHolding || cyclic != tc.wantCyclic {
+				t.Errorf("rootBlocker = (pid %d, holding %d, cyclic %v), want (%d, %d, %v)",
+					pid, holding, cyclic, tc.wantPID, tc.wantHolding, tc.wantCyclic)
+			}
+		})
+	}
+}
+
+// Reporting a different server's health as the target's would be the worst bug
+// this command can have: confident, precise and wrong. The guard depends on
+// pulling the address out of all three DSN grammars narc accepts.
+func TestDSNHostPort(t *testing.T) {
+	tests := []struct {
+		name     string
+		dsn      string
+		wantHost string
+		wantPort int
+		wantOK   bool
+	}{
+		{name: "url", dsn: "postgres://user:pass@db-prod:5432/app?sslmode=require", wantHost: "db-prod", wantPort: 5432, wantOK: true},
+		{name: "url without port", dsn: "postgres://user:pass@db-prod/app", wantHost: "db-prod", wantOK: true},
+		// A password containing '@' must not be mistaken for the host separator.
+		{name: "password with an at-sign", dsn: "postgres://user:p@ss@db-prod:5432/app", wantHost: "db-prod", wantPort: 5432, wantOK: true},
+		{name: "mysql native", dsn: "user:pass@tcp(mysql-1:3306)/app", wantHost: "mysql-1", wantPort: 3306, wantOK: true},
+		{name: "mssql ado", dsn: "server=sqlbox;user id=sa;password=x;port=1433", wantHost: "sqlbox", wantPort: 1433, wantOK: true},
+		{name: "mssql host,port", dsn: "server=sqlbox,1433;user id=sa", wantHost: "sqlbox", wantPort: 1433, wantOK: true},
+		{name: "libpq keyvalue", dsn: "host=pg1 port=5432 user=narc", wantHost: "pg1", wantPort: 5432, wantOK: true},
+		{name: "ipv6 url", dsn: "postgres://user@[::1]:5432/app", wantHost: "::1", wantPort: 5432, wantOK: true},
+		{name: "nonsense", dsn: "not-a-dsn", wantOK: false},
+		{name: "empty", dsn: "", wantOK: false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			host, port, ok := dsnHostPort(tc.dsn)
+			if ok != tc.wantOK {
+				t.Fatalf("ok = %v, want %v (host %q port %d)", ok, tc.wantOK, host, port)
+			}
+			if !ok {
+				return
+			}
+			if host != tc.wantHost || port != tc.wantPort {
+				t.Errorf("= (%q, %d), want (%q, %d)", host, port, tc.wantHost, tc.wantPort)
+			}
+		})
+	}
+}
+
+func TestSameHost(t *testing.T) {
+	tests := []struct {
+		dsnHost, target, targetIP string
+		want                      bool
+	}{
+		{"db-prod", "db-prod", "10.0.0.5", true},
+		{"10.0.0.5", "db-prod", "10.0.0.5", true},         // DSN by address, target by name
+		{"localhost", "127.0.0.1", "127.0.0.1", true},     // the same server, spelled differently
+		{"127.0.0.1", "localhost", "127.0.0.1", true},     //
+		{"::1", "localhost", "::1", true},                 //
+		{"db-prod.corp.lan", "db-prod", "10.0.0.5", true}, // FQDN vs short name
+		{"db-prod", "db-prod.corp.lan", "10.0.0.5", true}, //
+		{"DB-PROD", "db-prod", "10.0.0.5", true},          // case
+		{"db-replica", "db-prod", "10.0.0.5", false},      // a different server
+		{"10.0.0.6", "db-prod", "10.0.0.5", false},        //
+		{"localhost", "db-prod", "10.0.0.5", false},       //
+	}
+	for _, tc := range tests {
+		got := sameHost(tc.dsnHost, tc.target, tc.targetIP)
+		if got != tc.want {
+			t.Errorf("sameHost(%q, %q, %q) = %v, want %v", tc.dsnHost, tc.target, tc.targetIP, got, tc.want)
+		}
+	}
+}
+
+// The verdict must name the *first* broken layer, because everything after it is
+// a symptom. Reporting the deepest one would blame the database for a dead route.
+func TestVerdictNamesTheFirstBrokenLayer(t *testing.T) {
+	broken := func(name string) Layer { return Layer{Name: name, Status: Broken} }
+
+	r := &Report{Target: "db:5432", Layers: []Layer{
+		{Name: LayerDNS, Status: OK},
+		broken(LayerL3),
+		broken(LayerL4), // a symptom of L3, not a second problem
+		{Name: LayerTLS, Status: Unreached},
+	}}
+	culprit, sentence := verdict(r)
+	if culprit != LayerL3 {
+		t.Errorf("culprit = %q, want %q", culprit, LayerL3)
+	}
+	if !strings.Contains(sentence, "the network") {
+		t.Errorf("verdict %q should blame the network", sentence)
+	}
+
+	// A layer's own sentence wins over the generic one for its name, because only
+	// the probe knows which failure of that layer happened.
+	r = &Report{Target: "db:5432", Layers: []Layer{
+		{Name: LayerL3, Status: OK},
+		{Name: LayerL4, Status: Broken, Verdict: "a firewall is dropping it."},
+	}}
+	if _, s := verdict(r); s != "a firewall is dropping it." {
+		t.Errorf("verdict = %q, want the layer's own sentence", s)
+	}
+
+	// SELF is judged last: it is not downstream of anything, so a healthy far end
+	// with a broken near end must still be named.
+	r = &Report{Target: "db:5432", Layers: []Layer{
+		{Name: LayerL3, Status: OK},
+		{Name: LayerL4, Status: OK},
+		{Name: LayerSelf, Status: Broken},
+	}}
+	if c, _ := verdict(r); c != LayerSelf {
+		t.Errorf("culprit = %q, want %q", c, LayerSelf)
+	}
+}
+
+// "narc couldn't look" must never be reported as "everything is fine".
+func TestVerdictAdmitsWhatItCouldNotCheck(t *testing.T) {
+	r := &Report{Target: "db:5432", Layers: []Layer{
+		{Name: LayerL3, Status: OK},
+		{Name: LayerL4, Status: OK},
+		{Name: LayerDep, Status: Skipped},
+	}}
+	culprit, sentence := verdict(r)
+	if culprit != "" {
+		t.Errorf("culprit = %q, want none", culprit)
+	}
+	if !strings.Contains(sentence, "could not check") {
+		t.Errorf("verdict %q must admit the gap rather than claim health", sentence)
+	}
+
+	clean := &Report{Target: "db:5432", Layers: []Layer{
+		{Name: LayerL3, Status: OK},
+		{Name: LayerL4, Status: OK},
+		{Name: LayerDep, Status: NA},
+	}}
+	if _, s := verdict(clean); !strings.Contains(s, "healthy") {
+		t.Errorf("verdict = %q, want a clean bill", s)
+	}
+}
+
+func TestExitCode(t *testing.T) {
+	tests := []struct {
+		name   string
+		layers []Layer
+		want   int
+	}{
+		{name: "healthy", layers: []Layer{{Status: OK}, {Status: NA}}, want: 0},
+		{name: "skipped is not a failure", layers: []Layer{{Status: OK}, {Status: Skipped}}, want: 0},
+		{name: "degraded", layers: []Layer{{Status: OK}, {Status: Degraded}}, want: 1},
+		{name: "broken", layers: []Layer{{Status: Degraded}, {Status: Broken}}, want: 2},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			r := &Report{Layers: tc.layers}
+			if got := r.ExitCode(); got != tc.want {
+				t.Errorf("ExitCode() = %d, want %d", got, tc.want)
+			}
+		})
+	}
+}

@@ -1,0 +1,223 @@
+package cmd
+
+import (
+	"context"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
+
+	"narc/internal/why"
+)
+
+var (
+	wLayer   = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("250"))
+	wVerdict = lipgloss.NewStyle().Bold(true)
+)
+
+// Why implements `narc why <target>`: walk every layer between here and one
+// destination, and name the one that broke.
+func Why(args []string) error {
+	fs := flag.NewFlagSet("why", flag.ContinueOnError)
+	var (
+		jsonOut = fs.Bool("json", false, "print JSON instead of the walk")
+		timeout = fs.Duration("timeout", 10*time.Second, "whole-walk budget")
+		noSelf  = fs.Bool("no-self", false, "skip the local socket correlation")
+		dsnFile = fs.String("dsn-file", "", "read the database connection string from this file (\"-\" for stdin)")
+	)
+	fs.Usage = func() {
+		fmt.Fprintf(os.Stderr, `usage: narc why <host[:port]>
+
+Walks one destination layer by layer — name, route, port, TLS, application,
+dependency — and ends in a single sentence naming the layer that broke. Also
+reports what this host is doing to that peer, which is the failure the layers
+above cannot express.
+
+Read-only: narc diagnoses, you remediate.
+
+The port is optional. Without one, narc answers "can I reach this host at all"
+and lists what is listening.
+
+Set $NARC_DSN (or --dsn-file) to fold the target database's own health into the
+verdict. narc refuses to use it if it points somewhere other than the target.
+
+exit status: 0 healthy · 1 degraded · 2 broken
+
+examples:
+  narc why db-prod.corp.lan:5432
+  narc why 10.0.0.5
+  narc why https://api.internal
+  narc why db-prod:5432 --json | jq '.culprit'
+
+flags:
+`)
+		fs.PrintDefaults()
+	}
+
+	// Flags may appear before or after the target.
+	var positional []string
+	rest := args
+	for {
+		if err := fs.Parse(rest); err != nil {
+			return err
+		}
+		if fs.NArg() == 0 {
+			break
+		}
+		positional = append(positional, fs.Arg(0))
+		rest = fs.Args()[1:]
+	}
+	if len(positional) < 1 {
+		fs.Usage()
+		return fmt.Errorf("need a target, e.g. `narc why db-prod:5432`")
+	}
+	if len(positional) > 1 {
+		return fmt.Errorf("one target at a time (got %d: %s)", len(positional), strings.Join(positional, " "))
+	}
+
+	target, err := why.ParseTarget(positional[0])
+	if err != nil {
+		return err
+	}
+
+	opts := why.DefaultOptions()
+	opts.Timeout = *timeout
+	opts.NoSelf = *noSelf
+	opts.DSN, err = whyDSN(*dsnFile)
+	if err != nil {
+		return err
+	}
+
+	rep := why.Run(context.Background(), target, opts)
+
+	if *jsonOut {
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(rep); err != nil {
+			return err
+		}
+	} else {
+		printWhy(rep)
+	}
+
+	if code := rep.ExitCode(); code != 0 {
+		return ExitError{Code: code}
+	}
+	return nil
+}
+
+// whyDSN reuses the credential-handling rules from `narc db` — a file or stdin
+// first, then the environment — so a connection string still never has to reach
+// argv. `why` has no positional DSN at all, which is why this is a thin wrapper.
+func whyDSN(dsnFile string) (string, error) {
+	if dsnFile == "" {
+		return os.Getenv("NARC_DSN"), nil
+	}
+	return resolveDSN(nil, dsnFile)
+}
+
+func printWhy(r *why.Report) {
+	fmt.Printf("%s %s %s   %s\n",
+		dTitle.Render("narc"), dDim.Render("· why ·"), dCyan.Render(r.Target),
+		dDim.Render(r.Elapsed.Round(100*time.Millisecond).String()))
+	if r.IP != "" && r.IP != r.Host {
+		fmt.Printf("%s\n", dDim.Render("  "+r.Host+" → "+r.IP))
+	}
+	fmt.Println()
+
+	for _, l := range r.Layers {
+		mark, subject := whyMark(l.Status), l.Subject
+		if subject == "" {
+			subject = "—"
+		}
+		// Layer, what was probed, the mark, then the measurement. The mark sits
+		// in the middle so the ✓/✗ column scans vertically.
+		fmt.Printf("%s %s  %s %s\n",
+			wLayer.Render(pad3(l.Name)), dDim.Render(padRight(subject, 34)), mark, whyDetail(l))
+
+		if l.Finding != nil {
+			fmt.Printf("        %s %s\n", dRemedy.Render("→"), dRemedy.Render(l.Finding.Remedy))
+		}
+		for _, f := range l.Extra {
+			fmt.Printf("        %s %s\n", dDim.Render("·"), dDim.Render(f.Title))
+		}
+	}
+
+	fmt.Println()
+	lead, style := dGreen.Render("✓"), dGreen
+	switch {
+	case r.Culprit != "":
+		lead, style = dRed.Render("✗"), dRed
+	case r.ExitCode() == 1:
+		lead, style = dYellow.Render("⚠"), dYellow
+	}
+	fmt.Printf("%s %s %s\n", lead, dDim.Render("verdict:"), style.Render(wVerdict.Render(r.Verdict)))
+}
+
+// whyDetail is the right-hand column: the finding's title when something is
+// wrong, the measurement when it isn't.
+func whyDetail(l why.Layer) string {
+	if l.Finding != nil {
+		switch l.Status {
+		case why.Broken:
+			return dRed.Render(l.Finding.Title)
+		case why.Degraded:
+			return dYellow.Render(l.Finding.Title)
+		}
+	}
+	switch l.Status {
+	case why.Skipped:
+		return dYellow.Render(orDash(l.Detail, "narc couldn't check this"))
+	case why.Unreached:
+		return dDim.Render(orDash(l.Detail, "not reached — an earlier layer broke"))
+	case why.NA:
+		return dDim.Render(orDash(l.Detail, "does not apply"))
+	default:
+		return dDim.Render(l.Detail)
+	}
+}
+
+func orDash(s, fallback string) string {
+	if s == "" {
+		return fallback
+	}
+	return s
+}
+
+// whyMark is the status column. Skipped and Unreached deliberately do not get a
+// ✓: narc not looking must never read the same as narc finding nothing wrong.
+func whyMark(s why.Status) string {
+	switch s {
+	case why.Broken:
+		return dRed.Render("✗")
+	case why.Degraded:
+		return dYellow.Render("⚠")
+	case why.Skipped:
+		return dYellow.Render("?")
+	case why.Unreached, why.NA:
+		return dDim.Render("·")
+	default:
+		return dGreen.Render("✓")
+	}
+}
+
+func pad3(s string) string { return padRight(s, 4) }
+
+// padRight fits s to w terminal cells. Measured with ansi.StringWidth rather
+// than len() or a rune count for the same reason as ⑨: a cert subject or an
+// internal hostname can carry two-cell characters, and counting runes would
+// misalign every column to its right.
+func padRight(s string, w int) string {
+	if ansi.StringWidth(s) > w {
+		s = ansi.Truncate(s, w, "…")
+	}
+	if n := w - ansi.StringWidth(s); n > 0 {
+		s += strings.Repeat(" ", n)
+	}
+	return s
+}

@@ -1,0 +1,903 @@
+package why
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"narc/internal/conns"
+	"narc/internal/db"
+	"narc/internal/doctor"
+	"narc/internal/hostdetail"
+	"narc/internal/platform"
+	"narc/internal/scan"
+)
+
+// walk carries the state of one traversal.
+type walk struct {
+	report *Report
+	target Target
+	opts   Options
+}
+
+func (w *walk) add(l Layer) { w.report.Layers = append(w.report.Layers, l) }
+
+func (w *walk) run(ctx context.Context) {
+	// SELF is about this host and needs nothing from the target, so it runs
+	// alongside the walk rather than after it.
+	selfCh := make(chan Layer, 1)
+	go func() {
+		defer func() {
+			if p := recover(); p != nil {
+				selfCh <- Layer{Name: LayerSelf, Status: Skipped,
+					Detail: fmt.Sprintf("socket inspection failed internally: %v", p)}
+			}
+		}()
+		if w.opts.NoSelf {
+			selfCh <- Layer{Name: LayerSelf, Status: NA, Detail: "not checked (--no-self)"}
+			return
+		}
+		selfCh <- w.probeSelf(ctx)
+	}()
+	defer func() { w.add(<-selfCh) }()
+
+	ip, ok := w.probeDNS(ctx)
+	if !ok {
+		w.unreachedFrom(LayerL3)
+		return
+	}
+	w.report.IP = ip
+
+	ev := w.gather(ctx, ip)
+	l3, l4 := classify(ev, w.target.Port)
+	w.add(l3)
+	w.add(l4)
+	if l3.Status == Broken || l4.Status == Broken || l4.Status == Unreached {
+		w.unreachedFrom(LayerTLS)
+		return
+	}
+	if w.target.Port == 0 {
+		// Without a port there is no single service to interrogate. Say so once
+		// rather than printing three rows of "n/a".
+		w.add(Layer{Name: LayerTLS, Status: NA, Detail: "name a port for the service layers, e.g. " + w.target.Host + ":443"})
+		w.add(Layer{Name: LayerApp, Status: NA})
+		w.add(Layer{Name: LayerDep, Status: NA})
+		return
+	}
+
+	// One probe feeds both TLS and APP: a blind TLS handshake and a service/
+	// version identification on the same port, which is exactly what hostdetail
+	// already does for the host-detail drilldown.
+	det := hostdetail.Probe(ctx, ip, []int{w.target.Port}, hostdetail.Options{Timeout: 2 * time.Second})
+	tlsLayer := w.probeTLS(det)
+	w.add(tlsLayer)
+	appLayer := w.probeApp(det)
+	w.add(appLayer)
+
+	if tlsLayer.Status == Broken || appLayer.Status == Broken {
+		w.add(Layer{Name: LayerDep, Status: Unreached})
+		return
+	}
+	w.add(w.probeDep(ctx, ip, det))
+}
+
+// unreachedFrom marks every layer from name onward as never probed, so a broken
+// early layer doesn't leave later rows silently missing.
+func (w *walk) unreachedFrom(name string) {
+	order := []string{LayerDNS, LayerL3, LayerL4, LayerTLS, LayerApp, LayerDep}
+	start := 0
+	for i, n := range order {
+		if n == name {
+			start = i
+			break
+		}
+	}
+	for _, n := range order[start:] {
+		if w.report.layer(n) == nil {
+			w.add(Layer{Name: n, Status: Unreached})
+		}
+	}
+}
+
+// ---- DNS -------------------------------------------------------------------
+
+// probeDNS resolves the target and returns the address the rest of the walk uses.
+func (w *walk) probeDNS(ctx context.Context) (string, bool) {
+	if w.target.IsAddr {
+		w.add(Layer{Name: LayerDNS, Subject: w.target.Host, Status: NA, Detail: "literal address, nothing to resolve"})
+		return w.target.Host, true
+	}
+
+	cctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	addrs, err := net.DefaultResolver.LookupHost(cctx, w.target.Host)
+	if err != nil || len(addrs) == 0 {
+		f := doctor.NewFinding(doctor.Critical, "dns",
+			fmt.Sprintf("%s does not resolve", w.target.Host),
+			"check the name, then the resolvers: narc doctor; cat /etc/resolv.conf",
+		)
+		if err != nil {
+			f = f.WithDetail("%v", err)
+		}
+		w.add(Layer{Name: LayerDNS, Subject: w.target.Host, Status: Broken, Finding: &f})
+		return "", false
+	}
+
+	// Prefer IPv4: it is what the rest of the walk (ICMP via pro-bing, the ARP
+	// table, most remedies) is best at, and picking silently would make a
+	// dual-stacked target's result depend on resolver ordering.
+	pick := addrs[0]
+	for _, a := range addrs {
+		if ip := net.ParseIP(a); ip != nil && ip.To4() != nil {
+			pick = a
+			break
+		}
+	}
+	detail := pick
+	if len(addrs) > 1 {
+		detail = fmt.Sprintf("%s (%d addresses: %s)", pick, len(addrs), strings.Join(addrs, ", "))
+	}
+	w.add(Layer{Name: LayerDNS, Subject: w.target.Host, Status: OK, Detail: detail})
+	return pick, true
+}
+
+// ---- L3 / L4 ---------------------------------------------------------------
+
+// evidence is everything measured about getting to the target, before any of it
+// is interpreted. Gathering and judging are kept apart because the judging is
+// the part that has to be right, and it is worth testing on its own.
+type evidence struct {
+	icmpOK        bool
+	icmpAvailable bool
+	rtt           time.Duration
+	loss          float64
+
+	tcpOpen     bool
+	tcpRefused  bool // a refusal is an *answer*: the host is up, nothing is listening
+	tcpElapsed  time.Duration
+	tcpErr      error
+	openPorts   []int // when no port was named: which of the common set answered
+	portScanned bool
+}
+
+func (w *walk) gather(ctx context.Context, ip string) evidence {
+	var (
+		ev evidence
+		wg sync.WaitGroup
+	)
+	ev.icmpAvailable = platform.ICMPAvailable()
+
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		ev.icmpOK, ev.rtt, ev.loss = pingOnce(ctx, ip)
+	}()
+
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		if w.target.Port == 0 {
+			ev.openPorts = commonPorts(ctx, ip)
+			ev.portScanned = true
+			return
+		}
+		ev.tcpOpen, ev.tcpRefused, ev.tcpElapsed, ev.tcpErr = dialTCP(ctx, ip, w.target.Port)
+	}()
+	wg.Wait()
+	return ev
+}
+
+// pingOnce reuses the sweep engine against a single address so ICMP behaves
+// exactly as it does in `narc subnet` — same privilege handling, same interval
+// arithmetic, same cancellation.
+func pingOnce(ctx context.Context, ip string) (bool, time.Duration, float64) {
+	o := scan.DefaultOptions()
+	o.Ports = nil // liveness only; the TCP half is measured separately
+	o.ResolveNames = false
+	o.Timeout = 1500 * time.Millisecond
+	o.Privileged = os.Geteuid() == 0
+
+	sc, err := scan.New(ip, o)
+	if err != nil {
+		return false, 0, 100
+	}
+	var h scan.Host
+	for got := range sc.Run(ctx) {
+		h = got
+	}
+	return h.ICMP, h.RTT, h.Loss
+}
+
+// dialTCP makes one connection attempt and times it. The distinction that
+// matters is refused-vs-timeout: a refusal proves the host is up and reachable
+// and that nothing is listening, which is a different incident from a packet
+// that vanished.
+func dialTCP(ctx context.Context, ip string, port int) (open, refused bool, elapsed time.Duration, err error) {
+	d := net.Dialer{Timeout: 3 * time.Second}
+	start := time.Now()
+	c, err := d.DialContext(ctx, "tcp", net.JoinHostPort(ip, strconv.Itoa(port)))
+	elapsed = time.Since(start)
+	if err == nil {
+		_ = c.Close()
+		return true, false, elapsed, nil
+	}
+	return false, errors.Is(err, syscall.ECONNREFUSED), elapsed, err
+}
+
+func commonPorts(ctx context.Context, ip string) []int {
+	o := scan.DefaultOptions()
+	o.Ping = false
+	o.ResolveNames = false
+	sc, err := scan.New(ip, o)
+	if err != nil {
+		return nil
+	}
+	var open []int
+	for h := range sc.Run(ctx) {
+		open = append(open, h.OpenPorts...)
+	}
+	sort.Ints(open)
+	return open
+}
+
+// classify turns evidence into the L3 and L4 rows. This is the diagnostic core,
+// and the whole reason `why` can claim to name a layer:
+//
+//   - A completed TCP handshake *proves* L3, whatever ICMP did. Packets went
+//     there and came back.
+//   - A refusal proves it too, and additionally proves the host is up — so the
+//     problem is the service, not the network.
+//   - A silent port with ICMP answering means the host is fine and the port is
+//     filtered — a firewall, not a dead box.
+//   - A silent port with silent ICMP means the host is unreachable, *but only if
+//     narc could send ICMP at all*. If it couldn't, narc cannot tell "filtered"
+//     from "down" and must say so instead of guessing. Guessing here is exactly
+//     the false CRITICAL that gets a diagnostic tool uninstalled.
+func classify(ev evidence, port int) (l3, l4 Layer) {
+	l3 = Layer{Name: LayerL3, Subject: "reachability"}
+	l4 = Layer{Name: LayerL4, Subject: portSubject(port)}
+
+	rttDetail := func() string {
+		return fmt.Sprintf("%s, %.0f%% loss", ev.rtt.Round(100*time.Microsecond), ev.loss)
+	}
+
+	// No port named: L3 stands alone and L4 reports what is listening.
+	if ev.portScanned {
+		switch {
+		case ev.icmpOK:
+			l3.Status, l3.Detail = OK, rttDetail()
+		case len(ev.openPorts) > 0:
+			l3.Status, l3.Detail = OK, "no ICMP reply, but TCP got through — pings are filtered, the host is not"
+		case !ev.icmpAvailable:
+			l3.Status = Skipped
+			l3.Detail = "narc can't send ICMP here and no common port answered, so silence proves nothing (`narc caps`)"
+		default:
+			f := doctor.NewFinding(doctor.Critical, "route",
+				"host is not answering ICMP or any common TCP port",
+				"check the address, then the path: ip route get <ip>; narc doctor")
+			l3.Status, l3.Finding = Broken, &f
+		}
+		if l3.Status == Broken || l3.Status == Skipped {
+			l4.Status = Unreached
+			return l3, l4
+		}
+		if len(ev.openPorts) == 0 {
+			l4.Status = OK
+			l4.Detail = "no common port is open — name the one you care about for the service layers"
+			return l3, l4
+		}
+		l4.Status = OK
+		l4.Detail = "open: " + intsCSV(ev.openPorts)
+		return l3, l4
+	}
+
+	switch {
+	case ev.tcpOpen:
+		l4.Status = OK
+		l4.Detail = fmt.Sprintf("open, %s handshake", ev.tcpElapsed.Round(100*time.Microsecond))
+		if ev.icmpOK {
+			l3.Status, l3.Detail = OK, rttDetail()
+		} else {
+			l3.Status = OK
+			l3.Detail = "no ICMP reply, but the TCP handshake completed — pings are filtered, the path is not"
+		}
+
+	case ev.tcpRefused:
+		// The host answered, in the most definitive way available.
+		l3.Status = OK
+		l3.Detail = "connection refused — the host is up and reachable"
+		if ev.icmpOK {
+			l3.Detail = rttDetail() + ", and the port refused — the host is up"
+		}
+		f := doctor.NewFinding(doctor.Critical, "port",
+			fmt.Sprintf("nothing is listening on %s", portSubject(port)),
+			fmt.Sprintf("start the service, or check it bound the port you expect: ss -lntp | grep :%d", port))
+		l4.Status, l4.Finding = Broken, &f
+		l4.Verdict = fmt.Sprintf("the host is up and answering, but nothing is listening on %s. "+
+			"this is the service, not the network and not a firewall — a firewall would have dropped the packet, "+
+			"and this one was refused.", portSubject(port))
+
+	case ev.icmpOK:
+		l3.Status, l3.Detail = OK, rttDetail()
+		f := doctor.NewFinding(doctor.Critical, "port",
+			fmt.Sprintf("%s is filtered — the host answers ICMP but the port never replies", portSubject(port)),
+			fmt.Sprintf("this is a firewall between here and there, or on the host: check it allows %d inbound", port))
+		l4.Status, l4.Finding = Broken, &f
+		l4.Verdict = fmt.Sprintf("the host is up and answering pings, but %s is being dropped. "+
+			"this is a firewall, not the service — a stopped service would have refused the connection, "+
+			"not swallowed it.", portSubject(port))
+
+	case !ev.icmpAvailable:
+		// narc could not ask the one question that separates the two cases.
+		l3.Status = Skipped
+		l3.Detail = "narc can't send ICMP here, so an unanswered probe means nothing (`narc caps`)"
+		f := doctor.NewFinding(doctor.Warning, "port",
+			fmt.Sprintf("%s did not answer, and narc can't tell filtered from unreachable", portSubject(port)),
+			"re-run with sudo so narc can use ICMP to separate 'host down' from 'port blocked'")
+		l4.Status, l4.Finding = Broken, &f
+		l4.Verdict = fmt.Sprintf("%s didn't answer — but narc couldn't send ICMP here, "+
+			"so it cannot tell you whether the host is down or the port is blocked. "+
+			"re-run with sudo and it will.", portSubject(port))
+
+	default:
+		f := doctor.NewFinding(doctor.Critical, "route",
+			"host is not answering ICMP, and the port is silent too",
+			"check the address, then the path: ip route get <ip>; narc doctor")
+		l3.Status, l3.Finding = Broken, &f
+		l4.Status = Unreached
+	}
+	return l3, l4
+}
+
+func portSubject(port int) string {
+	if port == 0 {
+		return "common ports"
+	}
+	return "tcp/" + strconv.Itoa(port)
+}
+
+func intsCSV(v []int) string {
+	s := make([]string, len(v))
+	for i, n := range v {
+		s[i] = strconv.Itoa(n)
+	}
+	return strings.Join(s, ",")
+}
+
+// ---- TLS -------------------------------------------------------------------
+
+// probeTLS reads the certificate hostdetail already fetched. A port that isn't
+// TLS simply produced no cert, which is n/a rather than a failure — narc probes
+// blind precisely so it finds TLS on non-standard ports.
+func (w *walk) probeTLS(det *hostdetail.Report) Layer {
+	l := Layer{Name: LayerTLS, Subject: portSubject(w.target.Port)}
+	if len(det.Certs) == 0 {
+		l.Status, l.Subject, l.Detail = NA, "—", "not TLS"
+		return l
+	}
+	c := det.Certs[0]
+	days := c.DaysLeft()
+	l.Subject = c.Subject
+	if l.Subject == "" {
+		l.Subject = "certificate"
+	}
+
+	switch {
+	case days < 0:
+		f := doctor.NewFinding(doctor.Critical, "tls",
+			fmt.Sprintf("the certificate expired %d days ago", -days),
+			"renew it — every verifying client is already failing").
+			WithDetail("issuer %q, expired %s", c.Issuer, c.NotAfter.Format("2006-01-02"))
+		l.Status, l.Finding = Broken, &f
+	case days < 7:
+		f := doctor.NewFinding(doctor.Critical, "tls",
+			fmt.Sprintf("the certificate expires in %d days", days),
+			"renew now — this becomes an outage on "+c.NotAfter.Format("2006-01-02"))
+		l.Status, l.Finding = Degraded, &f
+	case days < 30:
+		f := doctor.NewFinding(doctor.Warning, "tls",
+			fmt.Sprintf("the certificate expires in %d days", days),
+			"schedule renewal before "+c.NotAfter.Format("2006-01-02"))
+		l.Status, l.Finding = Degraded, &f
+	default:
+		l.Status = OK
+		l.Detail = fmt.Sprintf("valid %d more days, issuer %q", days, c.Issuer)
+	}
+	if c.SelfSigned && l.Status == OK {
+		l.Detail += " · self-signed"
+	}
+	return l
+}
+
+// ---- APP -------------------------------------------------------------------
+
+// probeApp reports what is actually answering on the port. An open socket with
+// nothing behind it — a wedged listener whose accept loop has stopped — looks
+// identical to a healthy service from L4, and is a real and confusing failure.
+func (w *walk) probeApp(det *hostdetail.Report) Layer {
+	l := Layer{Name: LayerApp, Subject: "—"}
+	if len(det.Services) == 0 {
+		l.Status = Skipped
+		l.Detail = "narc couldn't identify the service"
+		return l
+	}
+	s := det.Services[0]
+	name := strings.TrimSpace(strings.Join([]string{s.Product, s.Version}, " "))
+	if name == "" {
+		name = s.Name
+	}
+	if name == "" || name == "unknown" {
+		name = "unidentified service"
+	}
+	l.Subject = name
+
+	switch {
+	case s.State == "open" && s.Banner != "":
+		l.Status, l.Detail = OK, "answering: "+truncate(s.Banner, 60)
+	case s.State == "open":
+		l.Status, l.Detail = OK, "accepting connections"
+	case det.NmapAvailable && s.State != "open":
+		// nmap disagreeing with our own successful handshake is worth surfacing
+		// rather than silently trusting one of them.
+		l.Status = Skipped
+		l.Detail = fmt.Sprintf("nmap reports the port %s though narc's own connect succeeded", s.State)
+	default:
+		l.Status, l.Detail = OK, "accepting connections"
+	}
+	if !det.NmapAvailable && l.Status == OK {
+		l.Detail += " · install nmap for version detection"
+	}
+	return l
+}
+
+func truncate(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return s[:n-1] + "…"
+}
+
+// ---- DEP -------------------------------------------------------------------
+
+// probeDep folds the target's own health in, when the target *is* a database and
+// narc was given credentials for it. This is where `db` earns its place inside
+// one binary: "the network is fine, the database is blocked" cannot be said by a
+// tool that only knows one of those layers.
+func (w *walk) probeDep(ctx context.Context, ip string, det *hostdetail.Report) Layer {
+	l := Layer{Name: LayerDep}
+
+	dsnH, dsnP, haveDSN := dsnHostPort(w.opts.DSN)
+	// The DSN pointing at exactly this host and port is the user saying "this is
+	// that database", and it beats every heuristic — which is what makes a
+	// Postgres on 6432 (pgbouncer) or a forwarded 55432 work at all.
+	pointedHere := haveDSN && dsnP == w.target.Port && sameHost(dsnH, w.target.Host, ip)
+
+	engine, isDB := databaseEngine(w.target.Port, det)
+	if !isDB && pointedHere {
+		if e, err := db.ParseEngine(engineFromDSN(w.opts.DSN)); err == nil {
+			engine, isDB = e, true
+		}
+	}
+	if !isDB {
+		l.Status, l.Subject, l.Detail = NA, "—", "not a database port"
+		if w.opts.DSN != "" && haveDSN {
+			l.Detail = fmt.Sprintf("not a database port ($NARC_DSN points at %s)", net.JoinHostPort(dsnH, strconv.Itoa(dsnP)))
+		}
+		return l
+	}
+	l.Subject = string(engine) + " @ " + w.target.Host
+
+	if w.opts.DSN == "" {
+		l.Status = Skipped
+		l.Detail = "set $NARC_DSN (or --dsn-file) to include database health in the verdict"
+		return l
+	}
+	// Refuse to report a *different* server's health as this target's. Getting
+	// this wrong would be the worst class of bug this command can have: a
+	// confident, precise, wrong answer. The port is checked as well as the host,
+	// because two engines on one box is normal.
+	if haveDSN && !sameHost(dsnH, w.target.Host, ip) {
+		l.Status = Skipped
+		l.Detail = fmt.Sprintf("$NARC_DSN points at %s, not %s — narc won't report another server's health here", dsnH, w.target.Host)
+		return l
+	}
+	if haveDSN && dsnP != 0 && dsnP != w.target.Port {
+		l.Status = Skipped
+		l.Detail = fmt.Sprintf("$NARC_DSN points at port %d, not %d — same host, different server", dsnP, w.target.Port)
+		return l
+	}
+
+	c, err := db.Open(ctx, engine, w.opts.DSN, db.DefaultOptions())
+	if err != nil {
+		f := doctor.NewFinding(doctor.Critical, "database",
+			"the port accepts TCP but the database refuses the connection",
+			"check credentials, the database name, and whether it's in recovery: narc db "+string(engine)).
+			WithDetail("%v", err) // already redacted by internal/db
+		l.Status, l.Finding = Broken, &f
+		return l
+	}
+	defer c.Close()
+
+	rep, err := c.Collect(ctx)
+	if err != nil {
+		l.Status = Skipped
+		l.Detail = fmt.Sprintf("connected, but the health query failed: %v", err)
+		return l
+	}
+	if len(rep.Flags) == 0 {
+		l.Status = OK
+		l.Detail = fmt.Sprintf("%s, %d sessions, no blocking", rep.Server, len(rep.Sessions))
+		return l
+	}
+
+	for _, flag := range rep.Flags {
+		sev := doctor.Warning
+		if strings.Contains(flag, "blocking") {
+			sev = doctor.Critical
+			l.Status = Broken
+		} else if l.Status != Broken {
+			l.Status = Degraded
+		}
+		f := doctor.NewFinding(sev, "database", flag,
+			"inspect and pick a victim: narc db "+string(engine)+" --watch")
+		if l.Finding == nil && sev == doctor.Critical {
+			l.Finding = &f
+		} else {
+			l.Extra = append(l.Extra, f)
+		}
+	}
+	if l.Finding == nil && len(l.Extra) > 0 {
+		l.Finding, l.Extra = &l.Extra[0], l.Extra[1:]
+	}
+	// Name the root of the lock graph outright — that's the line worth copying
+	// out of the report, and it's the whole point of walking to this layer.
+	if root, holding, cyclic := rootBlocker(rep.Blocking); root != 0 && l.Finding != nil {
+		l.Finding.Remedy = fmt.Sprintf("pid %d is the root — inspect it first, then SELECT pg_cancel_backend(%d)", root, root)
+		if engine != db.Postgres {
+			l.Finding.Remedy = fmt.Sprintf("session %d is the root — inspect it before killing it: narc db %s --watch", root, engine)
+		}
+		l.Verdict = fmt.Sprintf("the network is fine and %s is accepting connections. "+
+			"the database is blocked: pid %d is holding up %d session%s.",
+			w.target.String(), root, holding, plural(holding))
+		if cyclic {
+			l.Finding.Remedy = fmt.Sprintf("sessions are blocking each other in a cycle (%d is one of them) — "+
+				"this is a deadlock the engine hasn't broken; inspect before killing: narc db %s --watch", root, engine)
+			l.Verdict = fmt.Sprintf("the network is fine and %s is accepting connections. "+
+				"the database is deadlocked: %d sessions are waiting on each other in a cycle.",
+				w.target.String(), holding)
+		}
+	}
+	return l
+}
+
+// rootBlocker finds the session at the head of the lock graph and how many
+// sessions it is ultimately holding up.
+//
+// The naive answer — count the edges whose blocker is X — is wrong, and wrong in
+// the direction that makes the report useless. A real pile-up serialises: 71
+// blocks 73, 73 blocks 75 and 77, 75 blocks 77. Counting direct edges says 71 is
+// "holding 1 session" when it is holding up all three and is the only one worth
+// cancelling. So walk transitively from the pids nothing blocks.
+//
+// cyclic reports a graph with no root at all: every blocker is itself blocked.
+// That is a deadlock the engine has not broken, which is a different remedy —
+// there is no innocent root to spare.
+func rootBlocker(chains []db.BlockingChain) (pid, holding int, cyclic bool) {
+	if len(chains) == 0 {
+		return 0, 0, false
+	}
+	blocks := map[int][]int{}
+	isBlocked := map[int]bool{}
+	for _, c := range chains {
+		blocks[c.BlockerPID] = append(blocks[c.BlockerPID], c.BlockedPID)
+		isBlocked[c.BlockedPID] = true
+	}
+
+	// reach counts distinct sessions downstream of start, guarding against the
+	// cycles a deadlock produces.
+	reach := func(start int) int {
+		seen := map[int]bool{start: true}
+		stack := []int{start}
+		n := 0
+		for len(stack) > 0 {
+			cur := stack[len(stack)-1]
+			stack = stack[:len(stack)-1]
+			for _, next := range blocks[cur] {
+				if seen[next] {
+					continue
+				}
+				seen[next] = true
+				n++
+				stack = append(stack, next)
+			}
+		}
+		return n
+	}
+
+	best, bestN := 0, -1
+	for blocker := range blocks {
+		if isBlocked[blocker] {
+			continue // not a root: something is holding this one up too
+		}
+		if n := reach(blocker); n > bestN || (n == bestN && blocker < best) {
+			best, bestN = blocker, n
+		}
+	}
+	if best != 0 {
+		return best, bestN, false
+	}
+
+	// No root: every blocker is blocked. Report the widest participant and say
+	// what it really is.
+	participants := map[int]bool{}
+	for _, c := range chains {
+		participants[c.BlockerPID] = true
+		participants[c.BlockedPID] = true
+	}
+	for blocker := range blocks {
+		if n := reach(blocker); n > bestN || (n == bestN && blocker < best) {
+			best, bestN = blocker, n
+		}
+	}
+	return best, len(participants), true
+}
+
+// dbPorts maps the well-known database ports to their engine.
+var dbPorts = map[int]db.Engine{
+	5432: db.Postgres, 3306: db.MySQL, 1433: db.MSSQL, 1521: db.Oracle,
+}
+
+// databaseEngine decides whether the target is a database, preferring what the
+// service scan actually saw over the port number — a Postgres on 6432 (pgbouncer)
+// or a MySQL on 3307 is common enough that the port alone is a poor witness.
+func databaseEngine(port int, det *hostdetail.Report) (db.Engine, bool) {
+	for _, s := range det.Services {
+		hay := strings.ToLower(s.Name + " " + s.Product)
+		switch {
+		case strings.Contains(hay, "postgres"):
+			return db.Postgres, true
+		case strings.Contains(hay, "mysql"), strings.Contains(hay, "mariadb"):
+			return db.MySQL, true
+		case strings.Contains(hay, "ms-sql"), strings.Contains(hay, "sql server"):
+			return db.MSSQL, true
+		case strings.Contains(hay, "oracle"):
+			return db.Oracle, true
+		}
+	}
+	e, ok := dbPorts[port]
+	return e, ok
+}
+
+// dsnHostPort pulls the server address out of any of the three DSN grammars narc
+// accepts, so the target-mismatch guard works regardless of which was used. The
+// password is never touched, only skipped past.
+//
+// port is 0 when the DSN relies on the engine default; callers treat that as
+// "unknown", not as a mismatch.
+func dsnHostPort(dsn string) (host string, port int, ok bool) {
+	split := func(hostport string) (string, int, bool) {
+		hostport = strings.TrimSpace(hostport)
+		if hostport == "" {
+			return "", 0, false
+		}
+		if h, p, err := net.SplitHostPort(hostport); err == nil {
+			n, _ := strconv.Atoi(p)
+			return h, n, true
+		}
+		// MSSQL's "server=host,1433" spelling.
+		if h, p, found := strings.Cut(hostport, ","); found {
+			if n, err := strconv.Atoi(strings.TrimSpace(p)); err == nil {
+				return strings.TrimSpace(h), n, true
+			}
+		}
+		return strings.Trim(hostport, "[]"), 0, true
+	}
+
+	if _, rest, found := strings.Cut(dsn, "://"); found {
+		if at := strings.LastIndex(rest, "@"); at >= 0 {
+			rest = rest[at+1:] // skip userinfo, password included
+		}
+		hostport, _, _ := strings.Cut(rest, "/")
+		hostport, _, _ = strings.Cut(hostport, "?")
+		return split(hostport)
+	}
+	// MySQL native: user:pass@tcp(host:port)/db
+	if _, rest, found := strings.Cut(dsn, "@tcp("); found {
+		if hostport, _, closed := strings.Cut(rest, ")"); closed {
+			return split(hostport)
+		}
+	}
+	// ADO / libpq key=value
+	var kvHost string
+	var kvPort int
+	for _, field := range strings.FieldsFunc(dsn, func(r rune) bool { return r == ';' || r == ' ' }) {
+		k, v, found := strings.Cut(field, "=")
+		if !found {
+			continue
+		}
+		switch strings.ToLower(strings.TrimSpace(k)) {
+		case "server", "host", "data source", "addr":
+			h, p, gotIt := split(v)
+			if gotIt {
+				kvHost = h
+				if p != 0 {
+					kvPort = p
+				}
+			}
+		case "port":
+			if n, err := strconv.Atoi(strings.TrimSpace(v)); err == nil {
+				kvPort = n
+			}
+		}
+	}
+	if kvHost != "" {
+		return kvHost, kvPort, true
+	}
+	return "", 0, false
+}
+
+// engineFromDSN reads the engine off a connection string's scheme or grammar, so
+// a DSN aimed squarely at the target can name the engine when the port can't.
+func engineFromDSN(dsn string) string {
+	if scheme, _, ok := strings.Cut(dsn, "://"); ok {
+		return scheme
+	}
+	if strings.Contains(dsn, "@tcp(") {
+		return "mysql"
+	}
+	if strings.Contains(strings.ToLower(dsn), "server=") {
+		return "mssql"
+	}
+	return ""
+}
+
+// sameHost is deliberately generous: a DSN saying "localhost" while the target
+// was typed as "127.0.0.1" is the same server, and refusing that would make the
+// guard more annoying than useful.
+func sameHost(dsnHost, targetHost, targetIP string) bool {
+	norm := func(s string) string { return strings.ToLower(strings.Trim(strings.TrimSpace(s), "[]")) }
+	d, t := norm(dsnHost), norm(targetHost)
+	if d == t || d == norm(targetIP) {
+		return true
+	}
+	loopback := func(s string) bool {
+		if s == "localhost" {
+			return true
+		}
+		ip := net.ParseIP(s)
+		return ip != nil && ip.IsLoopback()
+	}
+	if loopback(d) && (loopback(t) || loopback(norm(targetIP))) {
+		return true
+	}
+	// A short name against its own FQDN, in either direction.
+	dShort, _, _ := strings.Cut(d, ".")
+	tShort, _, _ := strings.Cut(t, ".")
+	return dShort != "" && dShort == tShort
+}
+
+// ---- SELF ------------------------------------------------------------------
+
+// probeSelf counts what *this* host currently holds toward the target. It is the
+// row no other single command produces: the far end can be perfectly healthy
+// while this side has hundreds of sockets stuck against it, and that is a
+// completely different fix from anything the layers above suggest.
+func (w *walk) probeSelf(ctx context.Context) Layer {
+	l := Layer{Name: LayerSelf, Subject: "sockets from here"}
+
+	c, err := conns.Local(conns.DefaultOptions())
+	if err != nil {
+		l.Status, l.Detail = Skipped, fmt.Sprintf("socket inspection: %v", err)
+		return l
+	}
+	defer c.Close()
+	rep, err := c.Collect(ctx)
+	if err != nil {
+		l.Status, l.Detail = Skipped, fmt.Sprintf("socket inspection: %v", err)
+		return l
+	}
+
+	// Match on the resolved IP when we have it; otherwise the walk hasn't got
+	// that far and there is nothing to correlate against.
+	ip := w.report.IP
+	if ip == "" {
+		l.Status, l.Detail = Skipped, "target never resolved, nothing to correlate"
+		return l
+	}
+
+	byState := map[string]int{}
+	procs := map[string]int{}
+	total := 0
+	for _, s := range rep.Sockets {
+		if s.RemoteAddr != ip {
+			continue
+		}
+		if w.target.Port != 0 && s.RemotePort != w.target.Port {
+			continue
+		}
+		total++
+		byState[s.State]++
+		if s.Process != "" {
+			procs[fmt.Sprintf("%s(%d)", s.Process, s.PID)]++
+		}
+	}
+
+	if total == 0 {
+		l.Status, l.Detail = OK, "no open sockets from this host to the target"
+		return l
+	}
+	l.Detail = fmt.Sprintf("%d socket%s — %s", total, plural(total), statesCSV(byState))
+	if who := topProc(procs); who != "" {
+		l.Detail += " · mostly " + who
+	}
+
+	o := conns.DefaultOptions()
+	switch {
+	case byState["CLOSE_WAIT"] >= o.CloseWait:
+		f := doctor.NewFinding(doctor.Critical, "sockets",
+			fmt.Sprintf("this host has %d sockets to the target stuck in CLOSE_WAIT", byState["CLOSE_WAIT"]),
+			"the far end closed and this side never called close() — restart the local client: "+
+				restartHint(procs))
+		l.Status, l.Finding = Broken, &f
+		l.Verdict = fmt.Sprintf("the far end is healthy. this host is leaking sockets to it — "+
+			"%d stuck in CLOSE_WAIT. the bug is on this side.", byState["CLOSE_WAIT"])
+	case byState["SYN_SENT"] >= o.SynSent:
+		f := doctor.NewFinding(doctor.Critical, "sockets",
+			fmt.Sprintf("%d connections to the target are stuck in SYN_SENT", byState["SYN_SENT"]),
+			"this host's SYNs are not being answered — check the path and any firewall between here and there")
+		l.Status, l.Finding = Broken, &f
+	default:
+		l.Status = OK
+	}
+	return l
+}
+
+func statesCSV(byState map[string]int) string {
+	keys := make([]string, 0, len(byState))
+	for k := range byState {
+		keys = append(keys, k)
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		if byState[keys[i]] != byState[keys[j]] {
+			return byState[keys[i]] > byState[keys[j]]
+		}
+		return keys[i] < keys[j]
+	})
+	parts := make([]string, len(keys))
+	for i, k := range keys {
+		parts[i] = fmt.Sprintf("%d %s", byState[k], k)
+	}
+	return strings.Join(parts, ", ")
+}
+
+func topProc(procs map[string]int) string {
+	best, bestN := "", 0
+	for p, n := range procs {
+		if n > bestN || (n == bestN && p < best) {
+			best, bestN = p, n
+		}
+	}
+	return best
+}
+
+func restartHint(procs map[string]int) string {
+	if who := topProc(procs); who != "" {
+		return "restart " + who
+	}
+	return "restart the process holding them (`narc conns --flagged` names it)"
+}
+
+func plural(n int) string {
+	if n == 1 {
+		return ""
+	}
+	return "s"
+}

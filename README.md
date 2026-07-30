@@ -32,6 +32,20 @@ No daemon, no database, no install — one static Go binary you carry on a USB s
 Every finding comes with a fix, and **narc never runs it for you**: it diagnoses,
 you remediate.
 
+When you already know *what* is broken and need to know *which layer*:
+
+```console
+$ narc why db-prod.corp.lan:5432
+...
+✗ verdict: the network is fine and db-prod.corp.lan:5432 is accepting connections.
+           the database is blocked: pid 4021 is holding up 3 sessions.
+```
+
+[`narc why`](#why--which-layer-broke) walks name → route → port → TLS → app →
+dependency, plus what this host is doing to that peer, and names the layer that
+broke. Most of an incident is spent ruling out the layers that turn out to be
+fine.
+
 **Platform: Linux (amd64 / arm64).** By decision, not omission — narc's depth comes
 from Linux kernel surface (socket→PID attribution, netlink, the remediation catalog)
 that has no portable equivalent. Rationale and the full port surface:
@@ -140,6 +154,109 @@ $ NARC_DSN="$PROD_DSN" narc doctor
 | `--json` | off | machine-readable report; severities are stable names |
 | `--timeout` | 15s | whole-run budget |
 | `--quiet` | off | findings only — omit the passed-check summary |
+
+---
+
+## `why` — which layer broke
+
+`doctor` asks "is anything wrong here?". `why` is for when you already know
+something is broken and can name it:
+
+```bash
+narc why db-prod.corp.lan:5432
+```
+
+It walks every layer between this host and that destination — name resolution,
+route, port, TLS, application, the dependency's own health — plus what *this*
+host is doing to that peer, and ends in one sentence naming the layer that broke.
+
+```console
+$ narc why db-prod.corp.lan:5432
+narc · why · db-prod.corp.lan:5432   1.2s
+  db-prod.corp.lan → 10.0.0.5
+
+DNS  db-prod.corp.lan                    ✓ 10.0.0.5
+L3   reachability                        ✓ 0.8ms, 0% loss
+L4   tcp/5432                            ✓ open, 1.2ms handshake
+TLS  —                                   · not TLS
+APP  PostgreSQL DB 16.3                  ✓ accepting connections
+DEP  postgres @ db-prod.corp.lan         ✗ 4 blocking edges (3 sessions waiting)
+        → pid 4021 is the root — inspect it first, then SELECT pg_cancel_backend(4021)
+SELF sockets from here                   ✓ 6 sockets — 6 ESTABLISHED
+
+✗ verdict: the network is fine and db-prod.corp.lan:5432 is accepting connections.
+           the database is blocked: pid 4021 is holding up 3 sessions.
+```
+
+**That last line is the point.** Most of an incident is spent eliminating layers
+that turn out to be fine; "is it the network?" is the question that costs the
+most time. This answers it in one command.
+
+### What each layer rules in or out
+
+The walk is ordered, and the *first* broken layer is the culprit — everything
+after it is a symptom, so narc marks those `not reached` rather than piling on.
+
+| Layer | Answers |
+|---|---|
+| `DNS` | does the name resolve, and to what — including when it resolves to several addresses |
+| `L3` | is the host reachable at all |
+| `L4` | is the port open, **refused**, or **filtered** — three different teams |
+| `TLS` | is there a certificate, and is it about to end your week |
+| `APP` | is something actually answering, or is the listener wedged behind an open socket |
+| `DEP` | if the target is a database narc has credentials for: is *it* the problem |
+| `SELF` | what this host holds toward that peer — the far end can be healthy while you leak sockets at it |
+
+Two distinctions do most of the work:
+
+- **Refused vs. filtered.** A refusal proves the host is up and nothing is
+  listening — that's the service. Silence with the host answering pings is a
+  firewall. narc says which, and the verdict names the right one.
+- **A completed TCP handshake proves L3**, whatever ICMP did. A host that filters
+  pings but serves traffic is healthy, and narc reports it that way instead of
+  calling the network broken.
+
+And the rule inherited from `doctor`: **if narc couldn't send ICMP, it says so
+rather than guessing.** An unanswered probe from a tool that was never able to
+ask is not evidence of anything.
+
+### Without a port
+
+```bash
+narc why 10.0.0.5
+```
+
+Answers "can I reach this box at all" and lists what's listening. Useful as the
+step before you know which port you care about.
+
+### Folding in the database
+
+Set `$NARC_DSN` (or `--dsn-file`) and the `DEP` row becomes the target
+database's own health, in the same verdict as the network layers. This is where
+`db` earns its place inside one binary — no tool that knows only one of those
+layers can say "the network is fine, the database is blocked".
+
+narc **refuses to use a DSN pointing somewhere other than the target**, and says
+so, rather than reporting another server's health as this one's. A DSN aimed at
+exactly the target host and port also tells narc the engine, which is how a
+database on a non-standard port (pgbouncer on 6432, a forwarded 55432) still
+gets a `DEP` row.
+
+### `why` flags
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--json` | off | machine-readable report; `.culprit` is always present |
+| `--timeout` | 10s | whole-walk budget |
+| `--no-self` | off | skip the local socket correlation |
+| `--dsn-file` | — | read the database connection string from a file (`-` for stdin) |
+
+Exit status: **0** healthy · **1** degraded · **2** broken — same contract as
+`doctor`, so both work from cron and CI.
+
+```bash
+narc why db-prod:5432 --json | jq -r '.culprit'   # DEP
+```
 
 ---
 
@@ -562,5 +679,6 @@ M1 subnet dashboard ✅ · M2 DB health (open/idle txns, blocking chains, orphan
 rollbacks/2PC, replication lag) — Postgres/MySQL/MSSQL ✅, table + `--json` + live
 `--watch` panel · M2.5 `conns` socket inspector ✅ (local Linux; SSH/WinRM/SNMP
 remote to come) · M3 host detail ✅ (service/version ID, TLS cert expiry, OS
-fingerprint, latency sparkline, per-host diff) · M4 path/reachability · M5 L2
-topology (SNMP/LLDP, switch-port mapping). Full detail in [ROADMAP.md](ROADMAP.md).
+fingerprint, latency sparkline, per-host diff) · `doctor` triage ✅ · `why`
+layer-walking root cause ✅ · M4 path/reachability · M5 L2 topology (SNMP/LLDP,
+switch-port mapping). Full detail in [ROADMAP.md](ROADMAP.md).
