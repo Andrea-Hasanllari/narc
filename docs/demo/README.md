@@ -20,10 +20,16 @@ lives in a throwaway image built from `Containerfile`.
 | `doctor.tape` | the [vhs](https://github.com/charmbracelet/vhs) script: what gets typed, and the timing |
 | `leak.py` | creates a real socket leak — **server side** — for `narc doctor` and `narc conns` to find |
 | `leakto.py` | creates a real socket leak — **client side**, toward a peer — for `narc why`'s `SELF` row |
+| `lab.sh` | **the whole lab** — databases, expired certificates, leaks; see [LAB.md](LAB.md) |
+| `tlsserve.py` | serves TLS with a given certificate, so narc has a real handshake to inspect |
 | `mtuhole.sh` | stages a real PMTU blackhole in a private namespace and runs a command inside it |
 | `ptyhold.py` | runs any command under a pty and holds it open — not used by the recording, but the only way to observe narc's `--watch` panels |
 
 These exist to put narc into a *real* state worth measuring, rather than a mock.
+
+**Start with [LAB.md](LAB.md)** — `lab.sh up` stages everything at once and
+`lab.sh scenarios` prints the tour. The individual generators below are what it
+drives, and are worth knowing about if you want one failure on its own.
 
 The two leak generators are mirrors of each other, and which one you want depends
 on which side of the connection the bug is. `leak.py` never `close()`s accepted

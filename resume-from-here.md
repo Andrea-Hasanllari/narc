@@ -103,6 +103,12 @@ cost me two false diagnoses.
 
 ### Driving narc for verification
 
+**`docs/demo/lab.sh up` stages everything at once** — Postgres, MySQL, three TLS
+certificates (expired / expiring / healthy), and generators for lock queues and
+socket leaks. `lab.sh scenarios` prints the tour; the walkthrough is
+`docs/demo/LAB.md`. Use it before hand-rolling any of the individual pieces
+below.
+
 `docs/demo/mtuhole.sh` stages a **real** PMTU blackhole with no root. The
 topology is load-bearing and the first version got it wrong: two namespaces with
 mismatched veth MTUs made the *sender's* kernel refuse the oversized sends
@@ -192,10 +198,10 @@ Be honest about these; don't quietly upgrade them.
   ~1.5GB and needs 2GB RAM, so it was never run.
 - **macOS/Windows are compile-checked only.** They are not supported and the
   `_other.go` stubs deliberately refuse.
-- **`narc why`'s cert-expiry path is untested.** Implemented, and it shares
-  `hostdetail.ScanCerts` with `doctor`'s tested expiry logic, but no expired
-  certificate was ever staged against it. Don't upgrade it to "verified". It is
-  now the *only* unverified acceptance case.
+- ~~`narc why`'s cert-expiry path is untested.~~ **Closed 2026-07-31** — the lab
+  stages a genuinely expired certificate (OpenSSL `-not_before`/`-not_after`) and
+  narc reports it correctly, as does `doctor`. All five acceptance failures are
+  now staged against real software.
 - **`internal/path` is 9.7% covered.** The bulk of it is the Linux syscall layer,
   which unit tests can't reach; that half is covered by the staged scenarios
   (`docs/demo/mtuhole.sh`, a live traceroute) instead. The judgement half —

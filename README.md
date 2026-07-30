@@ -90,6 +90,20 @@ Run this first if a column looks empty. The two most common gaps aren't about th
 OS at all: **not running as root** (no raw-socket ICMP, so far fewer hosts appear)
 and **nmap not installed** (service detection falls back to a banner grab).
 
+### See it working
+
+A scripted lab stages every failure narc diagnoses — a real Postgres lock queue,
+real expired certificates, real leaked sockets, a real MTU blackhole — all
+rootless:
+
+```bash
+docs/demo/lab.sh up          # ~30s
+docs/demo/lab.sh scenarios   # the tour, with what each command should show
+docs/demo/lab.sh down
+```
+
+Full walkthrough: [docs/demo/LAB.md](docs/demo/LAB.md).
+
 narc's only on-disk state is the subnet sweep history, which exists so it can
 answer "what changed since I was last here?". It holds hostnames and MACs of the
 networks you swept — `narc snapshots` lists it and `narc snapshots purge --yes`
