@@ -6,7 +6,7 @@
 # Nothing is mocked, because a diagnostic tool demoed against mocks tells you
 # nothing about whether it works.
 #
-#   docs/demo/lab.sh up          start the lab
+#   docs/demo/lab.sh up          start the lab (builds narc if needed)
 #   docs/demo/lab.sh scenarios   the commands to run, and what each should show
 #   docs/demo/lab.sh block       put the database into a real blocking chain
 #   docs/demo/lab.sh leak        leak sockets *to* a peer (narc why → SELF)
@@ -32,6 +32,15 @@ ROOT=$(here)
 c_ok()   { printf '\033[32m%s\033[0m\n' "$*"; }
 c_dim()  { printf '\033[2m%s\033[0m\n' "$*"; }
 c_head() { printf '\n\033[1;36m%s\033[0m\n' "$*"; }
+
+# ensure_narc builds the binary if it isn't there. build.sh containerises itself
+# when there's no local Go, so this works on a machine with no toolchain — which
+# is the machine narc is developed on.
+ensure_narc() {
+  [ -x "$ROOT/narc" ] && return 0
+  c_head "narc binary"
+  ( cd "$ROOT" && ./build.sh --dev )
+}
 
 # ---- certificates -----------------------------------------------------------
 # Three certs: one already expired, one expiring inside narc's warning window,
@@ -61,6 +70,7 @@ gen_certs() {
 # ---- lifecycle --------------------------------------------------------------
 up() {
   mkdir -p "$STATE"
+  ensure_narc
   c_head "certificates"
   gen_certs
   c_ok "  expired (30 days ago), expiring (10 days), healthy (400 days)"
@@ -272,6 +282,7 @@ TOUR
 
 case "${1:-}" in
   up)         up ;;
+  build)      ensure_narc || ( cd "$ROOT" && ./build.sh --dev ) ;;
   down)       down ;;
   status)     c_head "narc lab"; status ;;
   scenarios)  scenarios ;;

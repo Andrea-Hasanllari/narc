@@ -59,18 +59,17 @@ See [ROADMAP.md](ROADMAP.md) for the design and milestones, and
 ## Install / build
 
 ```bash
-go build -o narc .   # local binary
+./build.sh --dev     # ./narc for this machine
 ./build.sh           # static release builds → dist/ (linux amd64 + arm64, SHA256SUMS)
 ```
 
-No Go toolchain? Build in a container instead — nothing to install:
+**No Go toolchain needed.** If `go` isn't on your PATH, `build.sh` re-runs itself
+inside a `golang:1.26` container via podman or docker — nothing to install, and
+the output is owned by you, not by container root. With a local Go it just uses
+that instead. Either way it's a few seconds after the first run, which warms a
+module cache in `~/.cache/narc-go`.
 
-```bash
-podman run --rm --userns=keep-id -v "$PWD":/src:z -w /src \
-  docker.io/library/golang:1.26 ./build.sh
-```
-
-(`--userns=keep-id` keeps `dist/` owned by you rather than by container root.)
+If you'd rather use Go directly: `go build -o narc .`
 
 Drop the binary anywhere on `PATH` (e.g. `sudo cp narc /usr/local/bin/`).
 
@@ -97,7 +96,7 @@ real expired certificates, real leaked sockets, a real MTU blackhole — all
 rootless:
 
 ```bash
-docs/demo/lab.sh up          # ~30s
+docs/demo/lab.sh up          # ~15s; builds narc first if you haven't
 docs/demo/lab.sh scenarios   # the tour, with what each command should show
 docs/demo/lab.sh down
 ```

@@ -11,12 +11,14 @@ diagnostic tool demoed against mocks tells you nothing about whether it works.
 Rootless throughout: containers via podman, everything else as your own user.
 
 ```bash
-go build -o narc .            # or: podman run --rm -v "$PWD":/src:z -w /src \
-                              #       docker.io/library/golang:1.26 go build -o narc .
-docs/demo/lab.sh up           # ~30s, mostly waiting for mysql
+docs/demo/lab.sh up           # ~15s, mostly waiting for mysql
 docs/demo/lab.sh scenarios    # the tour, with what each command should show
 docs/demo/lab.sh down         # when you're done
 ```
+
+`up` builds `./narc` first if it isn't there. That needs **no Go toolchain** —
+`build.sh` re-runs itself in a `golang:1.26` container when `go` isn't on PATH.
+To build it on its own: `./build.sh --dev`.
 
 What `up` starts:
 
