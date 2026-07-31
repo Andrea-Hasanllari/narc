@@ -9,6 +9,8 @@
 #   docs/demo/lab.sh up          start the lab (builds narc if needed)
 #   docs/demo/lab.sh scenarios   the commands to run, and what each should show
 #   docs/demo/lab.sh block       put the database into a real blocking chain
+#   docs/demo/lab.sh avblock     block behind an autovacuum worker (⑱: the
+#                                holder is not a client backend)
 #   docs/demo/lab.sh leak        leak sockets *to* a peer (narc why → SELF)
 #   docs/demo/lab.sh hostleak    leak sockets on this host (narc doctor/conns)
 #   docs/demo/lab.sh status      what's running
@@ -170,15 +172,63 @@ block() {
   podman container exists narc-lab-pg 2>/dev/null || { echo "postgres isn't up — run 'lab.sh up'"; exit 1; }
   local hold=${1:-120}
   podman exec -d narc-lab-pg psql -U narc -d narc -q \
-    -c "BEGIN; UPDATE acct SET bal=bal-1 WHERE id=1; SELECT pg_sleep($hold);"
+    -c "BEGIN; UPDATE acct SET bal=bal-1 WHERE id=1; SELECT pg_sleep($hold);" >/dev/null
   sleep 2
   for _ in 1 2 3; do
     podman exec -d narc-lab-pg psql -U narc -d narc -q \
-      -c "BEGIN; UPDATE acct SET bal=bal+1 WHERE id=1; COMMIT;"
+      -c "BEGIN; UPDATE acct SET bal=bal+1 WHERE id=1; COMMIT;" >/dev/null
   done
   sleep 3
   c_ok "blocking chain live for ~${hold}s"
   c_dim "  NARC_DSN=\"\$(docs/demo/lab.sh dsn)\" narc why 127.0.0.1:$PG_PORT"
+}
+
+# avblock stages the ⑱ case: the thing holding the lock is *not* a client
+# backend, so it never appears in pg_stat_activity's client-backend list and
+# narc used to name its PID with nothing to say about it.
+#
+# Two details make this work at all. Autovacuum normally yields the moment it
+# blocks somebody — the waiter signals it to cancel once deadlock_timeout
+# expires — so the waiter sets deadlock_timeout high, which holds the window
+# open instead of racing it. And the vacuum has to still be running when narc
+# looks, hence the deliberately crippled cost limit: it crawls rather than
+# finishing in the gap between staging and measuring.
+avblock() {
+  podman container exists narc-lab-pg 2>/dev/null || { echo "postgres isn't up — run 'lab.sh up'"; exit 1; }
+  local hold=${1:-120}
+  local psql=(podman exec narc-lab-pg psql -U narc -d narc -q)
+
+  "${psql[@]}" \
+    -c "ALTER SYSTEM SET autovacuum_naptime='1s';" \
+    -c "ALTER SYSTEM SET autovacuum_vacuum_threshold=1;" \
+    -c "ALTER SYSTEM SET autovacuum_vacuum_scale_factor=0;" \
+    -c "ALTER SYSTEM SET autovacuum_vacuum_cost_limit=1;" \
+    -c "ALTER SYSTEM SET autovacuum_vacuum_cost_delay='100ms';" \
+    -c "SELECT pg_reload_conf();" >/dev/null
+
+  printf '  staging dead tuples...'
+  "${psql[@]}" \
+    -c "DROP TABLE IF EXISTS big;" \
+    -c "CREATE TABLE big AS SELECT g AS id, repeat('x',200) AS pad FROM generate_series(1,400000) g;" \
+    -c "DELETE FROM big WHERE id % 2 = 0;" >/dev/null 2>&1
+  echo
+
+  printf '  waiting for autovacuum to take the table'
+  local av=""
+  for _ in $(seq 1 90); do
+    av=$(podman exec narc-lab-pg psql -U narc -d narc -tAc \
+      "SELECT pid FROM pg_stat_activity WHERE backend_type='autovacuum worker' AND query LIKE '%public.big%';" 2>/dev/null)
+    [ -n "$av" ] && break
+    printf '.'; sleep 1
+  done
+  echo
+  [ -n "$av" ] || { echo "  autovacuum never picked up public.big — try again"; exit 1; }
+
+  podman exec -d narc-lab-pg psql -U narc -d narc -q \
+    -c "SET deadlock_timeout='90s'; BEGIN; LOCK TABLE big IN ACCESS EXCLUSIVE MODE; SELECT pg_sleep($hold);" >/dev/null
+  sleep 3
+  c_ok "autovacuum worker (pid $av) is blocking a LOCK TABLE for ~${hold}s"
+  c_dim "  narc db pg \"\$(docs/demo/lab.sh dsn)\"   → holder names the autovacuum, not just a PID"
 }
 
 leak() {     # client-side pileup toward a peer → narc why SELF
@@ -244,6 +294,15 @@ $(c_head "8 · the database is blocked (the flagship)")
   NARC_DSN="\$(docs/demo/lab.sh dsn)" $n db pg --watch
       live panel. 'a' toggles all sessions, 'p' pauses.
 
+$(c_head "8b · the blocker is not a session you can kill (⑱)")
+  docs/demo/lab.sh avblock       # takes ~15s to stage; autovacuum has to start
+  $n db pg "\$(docs/demo/lab.sh dsn)"
+      holder reads "autovacuum: VACUUM ANALYZE public.big (autovacuum worker)".
+      it used to read "-": pg_blocking_pids names any backend, but the session
+      list is client backends only, so the holder had no row to join against.
+      the distinction matters because the remedy inverts — you do not kill this
+      one, you wait for it or tune autovacuum.
+
 $(c_head "9 · this host is leaking sockets at a healthy peer")
   docs/demo/lab.sh leak
   $n why 127.0.0.1:<the port it prints>
@@ -287,6 +346,7 @@ case "${1:-}" in
   status)     c_head "narc lab"; status ;;
   scenarios)  scenarios ;;
   block)      block "${2:-120}" ;;
+  avblock)    avblock "${2:-120}" ;;
   leak)       leak "${2:-30}" "${3:-120}" ;;
   hostleak)   hostleak "${2:-15}" "${3:-120}" ;;
   dsn)        echo "$NARC_LAB_PG_DSN" ;;

@@ -214,9 +214,15 @@ func (m *DBModel) dbExtras() string {
 	if len(m.report.Blocking) > 0 {
 		b.WriteString("\n" + cRed.Render("blocking chains:") + "\n")
 		for _, bl := range m.report.Blocking {
+			// Name the blocker's kind whenever it isn't an ordinary session (⑱).
+			// "12345 blocks 678" with an empty holder line reads as narc failing;
+			// "(autovacuum worker)" is the answer, and a different remedy.
+			who := cRed.Render(fmt.Sprintf("%d", bl.BlockerPID))
+			if bl.BlockerType != "" && bl.BlockerType != "client backend" {
+				who += cDim.Render(" (" + bl.BlockerType + ")")
+			}
 			b.WriteString(fmt.Sprintf("  %s blocks %s\n",
-				cRed.Render(fmt.Sprintf("%d", bl.BlockerPID)),
-				cYellow.Render(fmt.Sprintf("%d", bl.BlockedPID))))
+				who, cYellow.Render(fmt.Sprintf("%d", bl.BlockedPID))))
 			b.WriteString(cDim.Render("    holder: ") + dashE(bl.Blocker) + "\n")
 			b.WriteString(cDim.Render("    waiter: ") + dashE(bl.Blocked) + "\n")
 		}

@@ -524,10 +524,17 @@ came back and what's still missing.
 | `--resolver` | system | DNS server for PTR lookups, e.g. `8.8.8.8` (bypass a lying router) |
 | `--no-resolve` | off | skip hostname resolution (NetBIOS/mDNS/DNS) entirely |
 | `--json` | off | print JSON to stdout instead of the TUI (never writes a snapshot) |
+| `--deadline` | none | with `--json`: give up after this long and print what was found |
 | `--max-hosts` | 65536 | refuse a prefix covering more than this many addresses |
 | `--no-snapshot` | off | don't record this sweep to disk — you still get the diff |
 
 ¹ default ports: `22, 80, 443, 445, 3389, 3306, 5432, 1433, 8080, 23`
+
+> **`--json` always prints an array, and says when it's short.** Ctrl-C (or SIGTERM) cancels
+> the sweep rather than killing narc, so you get the hosts found so far instead of nothing —
+> exit **130**. `--deadline` does the same on a timer — exit **124**, the GNU `timeout`
+> convention. A clean sweep is exit 0, and an empty one is `[]`, never `null`, so `jq length`
+> works without a special case.
 
 > `--max-hosts` is a fat-finger guard. `10.0.0.0/8` is 16.7M addresses and `::/64` is 2⁶⁴;
 > narc computes the size from the prefix and refuses instantly rather than allocating.

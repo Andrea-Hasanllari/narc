@@ -129,6 +129,38 @@ as holding one session when it is holding the whole queue.
 NARC_DSN="$(docs/demo/lab.sh dsn)" narc db pg --watch    # live; 'a' all, 'p' pause
 ```
 
+### 8b · The blocker isn't a session you can kill
+
+```bash
+docs/demo/lab.sh avblock          # ~15s to stage: autovacuum has to start
+narc db pg "$(docs/demo/lab.sh dsn)"
+```
+
+Same shape, different culprit. `pg_blocking_pids()` names *any* backend, but the
+session list narc shows is `client backend` only — the ones a human can act on.
+So when an **autovacuum worker** is holding the lock everyone is queued behind,
+it has no row to join against:
+
+```
+  423 (autovacuum worker) blocks 430
+    holder : autovacuum: VACUUM ANALYZE public.big
+    waiter : BEGIN; LOCK TABLE big IN ACCESS EXCLUSIVE MODE; ...
+```
+
+That used to print `holder : -`, which reads as narc failing rather than as the
+answer. It matters because **the remedy inverts**: you don't cancel an autovacuum
+worker, you wait for it or tune autovacuum — and narc's usual
+`pg_cancel_backend(pid)` advice was wrong for exactly the case that rendered
+blank. Finding ⑱.
+
+Two things make this stageable at all, both easy to lose if you edit the script:
+
+- **Autovacuum yields.** A waiter signals it to cancel once `deadlock_timeout`
+  expires, so it stops being the blocker roughly a second after it starts. The
+  waiter sets `deadlock_timeout='90s'` to hold the window open rather than race it.
+- **The vacuum has to still be running.** `autovacuum_vacuum_cost_limit=1` with a
+  100 ms cost delay makes it crawl, so it's still there when narc looks.
+
 ### 9 · This host is leaking sockets at a healthy peer
 
 ```bash

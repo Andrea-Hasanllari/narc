@@ -36,6 +36,16 @@ type ConnsModel struct {
 	flaggedOnly bool // show only anomalous sockets
 	selected    int  // index into the visible socket list
 
+	// visible caches the filtered+sorted socket list (⑯). Only two things can
+	// change it — a new report and the flagged-only toggle — so it is rebuilt
+	// there and nowhere else. It used to be recomputed by every caller, and
+	// visibleCount() is one of them, so a single ↓ keypress filtered, allocated
+	// and sorted the whole socket table twice: once to bounds-check the cursor
+	// and once to draw. nil means "not built yet", which is why the separate
+	// validity flag exists: an empty result is a legitimate cached answer.
+	visible      []conns.Socket
+	visibleValid bool
+
 	width, height int
 }
 
@@ -52,7 +62,7 @@ func NewConnsModel(coll conns.Collector, interval, timeout time.Duration) *Conns
 // SetFlaggedOnly seeds the flagged-only view, so `conns --watch --flagged`
 // opens where the user asked instead of dropping the flag on the floor (⑩).
 // The `a` key still toggles it.
-func (m *ConnsModel) SetFlaggedOnly(v bool) { m.flaggedOnly = v }
+func (m *ConnsModel) SetFlaggedOnly(v bool) { m.flaggedOnly = v; m.invalidateVisible() }
 
 func (m *ConnsModel) Init() tea.Cmd {
 	m.collecting = true
@@ -90,6 +100,7 @@ func (m *ConnsModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		} else {
 			m.err = nil
 			m.report = msg.report
+			m.invalidateVisible()
 			m.clampSelection()
 		}
 		return m, connsTick(m.interval)
@@ -113,6 +124,7 @@ func (m *ConnsModel) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, tea.Quit
 	case "a":
 		m.flaggedOnly = !m.flaggedOnly
+		m.invalidateVisible()
 		m.selected = 0
 	case "p":
 		m.paused = !m.paused
@@ -133,11 +145,20 @@ func (m *ConnsModel) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+// invalidateVisible drops the cached view. Call it from anywhere that changes
+// what should be on screen — currently a new report and the `a` toggle.
+func (m *ConnsModel) invalidateVisible() {
+	m.visible, m.visibleValid = nil, false
+}
+
 // visibleSockets returns the sockets to display, sorted so anomalies bubble to
-// the top, honoring the flagged-only toggle.
+// the top, honoring the flagged-only toggle. Cached; see invalidateVisible.
 func (m *ConnsModel) visibleSockets() []conns.Socket {
+	if m.visibleValid {
+		return m.visible
+	}
 	if m.report == nil {
-		return nil
+		return nil // not cached: the next report is what makes this meaningful
 	}
 	src := m.report.Sockets
 	out := make([]conns.Socket, 0, len(src))
@@ -148,6 +169,7 @@ func (m *ConnsModel) visibleSockets() []conns.Socket {
 		out = append(out, s)
 	}
 	sortSockets(out)
+	m.visible, m.visibleValid = out, true
 	return out
 }
 

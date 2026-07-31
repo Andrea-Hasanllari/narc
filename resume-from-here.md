@@ -36,6 +36,9 @@ end, then hardened over one session. What changed:
   three new findings ⑳–㉒ — including a **P0 remote hang**: any host on the
   subnet being scanned could wedge the whole sweep with a 20-byte mDNS reply.
   `analysis.md` §2.5. **Every P0 and P1 is closed again.**
+- **§5's P2 tail is done** (2026-07-31): ⑯⑰⑱⑲ resolved, ⑮ bounded but still
+  open because its real fix *is* the first Phase 4 item. **⑮ is now the only
+  open finding in the whole review.**
 
 Not published anywhere yet — that's deliberate (§4).
 
@@ -173,27 +176,40 @@ Each was argued out; reopening costs time and the reasoning is recorded.
 ## 5. Open findings, in the order I'd do them
 
 Numbering matches `analysis.md`. ①–⑭ are done (④ is fixed, recorded under ③), as
-are ⑳–㉒ from the parser audit (§2.5).
-Everything left is performance or polish — no open finding produces a wrong answer.
+are ⑯–⑲ and ⑳–㉒ from the parser audit (§2.5).
+**⑮ is the only finding still open**, and it is performance, not correctness.
 
-**Performance — nothing above these is open any more:**
-- **⑮** `attributeProcesses` walks every fd on the box, re-run every 2s in `--watch`,
-  and ignores ctx. Real fix is netlink `sock_diag` (Phase 4). **Measured on this
-  laptop: 0.02s** for a full `narc conns` over 103 sockets and 5,192 visible fds,
-  unprivileged. So it is not urgent *here* — but that is a desktop, and it was
-  measured as non-root, which hides every fd narc can't open. The case that
-  matters is a busy server as root, and I have not measured that. Don't cite the
-  0.02s as evidence the finding is closed.
-- **⑯** `visibleSockets()` allocates + sorts on every keypress.
-- **⑰** `runJSON` has no timeout and no signal handling — Ctrl-C mid-sweep gives
-  zero output, bad for the flag whose purpose is piping.
-- **⑱** `collectBlocking` ignores ctx and only sees client-backend blockers.
-- **⑲** `bannerScan` reports `closed` for ports that were merely filtered.
+**⑯⑰⑱⑲ are closed (2026-07-31).** ⑮ is the only open finding left in §5, and it is
+the one that needs Phase 4 rather than a patch:
 
-**Phase 3 is done.** Next is Phase 4 (depth, not reach): netlink `sock_diag` to
-replace the `/proc/<pid>/fd` walk (⑮), `tcp_info` for the half-open dead-peer
-flag, and agentless SSH remote — `narc doctor user@host`. That last one is the
-real answer to "reach", and worth far more than a macOS port.
+- **⑮** `attributeProcesses` walks every fd on the box, re-run every 2s in `--watch`.
+  **Now bounded but not fixed:** ctx is honoured between processes (so `--timeout`
+  and Ctrl-C work), and the walk stops once every wanted inode has an owner. That
+  early exit is a *best case, not a bound* — one unresolvable inode still costs a
+  full sweep, and the complexity is unchanged. Real fix is netlink `sock_diag`
+  (Phase 4). **Measured on this laptop: 0.02s** for a full `narc conns` over 103
+  sockets and 5,192 visible fds, unprivileged. So it is not urgent *here* — but
+  that is a desktop, and it was measured as non-root, which hides every fd narc
+  can't open. The case that matters is a busy server as root, and I have not
+  measured that. Don't cite the 0.02s as evidence the finding is closed.
+
+Two things worth carrying forward from closing the rest:
+
+- **`subnet --json` now has exit codes**: 130 interrupted, 124 `--deadline` reached,
+  and the (partial) array is still printed. Anything scripting narc should branch
+  on those rather than assume 0-or-bust.
+- **`docs/demo/lab.sh avblock`** stages a blocker that is *not* a client backend
+  (an autovacuum worker). Getting it to stage at all needs two tricks that are
+  easy to lose: the waiter must set `deadlock_timeout` high, or autovacuum simply
+  yields and the window closes; and `autovacuum_vacuum_cost_limit=1` keeps the
+  vacuum slow enough to still be running when narc looks.
+
+**Phase 3 is done, and §5 is now down to ⑮ alone.** Next is Phase 4 (depth, not
+reach): netlink `sock_diag` to replace the `/proc/<pid>/fd` walk (⑮), `tcp_info`
+for the half-open dead-peer flag, and agentless SSH remote — `narc doctor
+user@host`. That last one is the real answer to "reach", and worth far more than
+a macOS port. ⑮ and the first Phase 4 item are the same piece of work, so start
+there.
 
 ## 6. Known gaps and unverified claims
 

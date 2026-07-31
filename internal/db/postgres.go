@@ -135,19 +135,86 @@ func (p *pgCollector) collectSessions(ctx context.Context, r *Report) error {
 
 // collectBlocking turns the per-session blocked_by lists into edges, enriching
 // each with the blocker's and blocked session's query text.
-func (p *pgCollector) collectBlocking(_ context.Context, r *Report) error {
+//
+// This is ⑱, and the interesting half is the blockers that aren't in r.Sessions
+// at all. That list is deliberately restricted to `backend_type = 'client
+// backend'` — the sessions a human can act on — but pg_blocking_pids() has no
+// such restriction, so an autovacuum worker, a parallel worker or a logical
+// replication apply worker can hold the lock everyone is queued behind. Those
+// used to come out as an edge with an empty holder line: narc naming a PID as
+// the culprit and then having nothing to say about it, which reads as a bug in
+// narc rather than as the answer. The whole value of this section is telling
+// you what to go look at, and "autovacuum is vacuuming the table you're trying
+// to ALTER" is a *better* answer than any client backend would have been —
+// it's also the one where killing the blocker is the wrong move.
+//
+// So unresolved blockers get a second, unrestricted lookup, and BlockerType
+// carries what kind of thing it turned out to be. A PID that has vanished
+// between the two queries is reported as gone rather than left blank; locks are
+// released on exit, so that edge is already stale and saying so is the honest
+// answer.
+func (p *pgCollector) collectBlocking(ctx context.Context, r *Report) error {
 	byPID := map[int]Session{}
 	for _, s := range r.Sessions {
 		byPID[s.PID] = s
 	}
+
+	// Blocker PIDs the session query never returned, deduplicated.
+	var missing []int32
+	seen := map[int]bool{}
 	for _, s := range r.Sessions {
 		for _, blocker := range s.BlockedBy {
-			r.Blocking = append(r.Blocking, BlockingChain{
+			if _, ok := byPID[blocker]; ok || seen[blocker] {
+				continue
+			}
+			seen[blocker] = true
+			missing = append(missing, int32(blocker))
+		}
+	}
+
+	type backend struct{ kind, query string }
+	extra := map[int]backend{}
+	if len(missing) > 0 {
+		rows, err := p.conn.Query(ctx,
+			`SELECT pid, coalesce(backend_type,''), coalesce(query,'')
+			 FROM pg_stat_activity WHERE pid = ANY($1)`, missing)
+		if err != nil {
+			return fmt.Errorf("blocking backend lookup: %w", err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var pid int32
+			var b backend
+			if err := rows.Scan(&pid, &b.kind, &b.query); err != nil {
+				return fmt.Errorf("scan blocking backend: %w", err)
+			}
+			b.query = truncQuery(b.query, 120)
+			extra[int(pid)] = b
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+	}
+
+	for _, s := range r.Sessions {
+		for _, blocker := range s.BlockedBy {
+			chain := BlockingChain{
 				BlockerPID: blocker,
 				BlockedPID: s.PID,
-				Blocker:    byPID[blocker].Query,
 				Blocked:    s.Query,
-			})
+			}
+			switch b, isSession := byPID[blocker]; {
+			case isSession:
+				chain.Blocker = b.Query
+				chain.BlockerType = "client backend"
+			case seen[blocker]:
+				if e, found := extra[blocker]; found {
+					chain.Blocker, chain.BlockerType = e.query, e.kind
+				} else {
+					chain.BlockerType = "gone" // exited between the two queries
+				}
+			}
+			r.Blocking = append(r.Blocking, chain)
 		}
 	}
 	return nil

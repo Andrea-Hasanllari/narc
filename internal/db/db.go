@@ -100,6 +100,12 @@ type BlockingChain struct {
 	BlockedPID int    `json:"blocked_pid"`
 	Blocker    string `json:"blocker,omitempty"` // blocker's current/last query (truncated)
 	Blocked    string `json:"blocked,omitempty"` // blocked session's waiting query (truncated)
+	// BlockerType is the blocker's backend_type: "client backend" normally, but
+	// "autovacuum worker" / "parallel worker" / "logical replication worker" are
+	// all real answers, and each changes what you should do about it. "gone"
+	// means the blocker exited between the two queries, so the edge is stale.
+	// Empty on engines that don't report it (⑱ is Postgres-only so far).
+	BlockerType string `json:"blocker_type,omitempty"`
 }
 
 // ReplicaState is one downstream replica's standing from the primary's view.

@@ -3,9 +3,13 @@
 package conns
 
 import (
+	"context"
+	"net"
+	"os"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 // The /proc/net row format is a stable kernel ABI narc parses by hand. The
@@ -219,4 +223,80 @@ func FuzzParseProcNetRows(f *testing.F) {
 	f.Fuzz(func(t *testing.T, in string) {
 		_, _ = parseProcNetRows(strings.NewReader(in), procTable{"/proc/net/tcp", "tcp", false})
 	})
+}
+
+// ---- ⑮: the /proc walk is interruptible and stops early -------------------
+
+func TestAttributeProcessesHonoursContext(t *testing.T) {
+	// An already-cancelled context must not produce a full walk of every fd on
+	// the box. Before ⑮ this ignored ctx entirely, so --timeout and Ctrl-C were
+	// advisory: a --watch refresh on a busy server ran to completion regardless.
+	socks := []Socket{{Inode: 1}, {Inode: 2}}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		attributeProcesses(ctx, socks)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("attributeProcesses ignored a cancelled context")
+	}
+	// Inodes 1 and 2 are not real sockets, so nothing should have been attributed
+	// either way — the point is that it returned, not what it found.
+	for _, s := range socks {
+		if s.PID != 0 {
+			t.Errorf("attributed a socket under a cancelled context: %+v", s)
+		}
+	}
+}
+
+func TestAttributeProcessesEmptyWantIsNoWalk(t *testing.T) {
+	// Inode 0 means "no inode" — a socket narc can never attribute. A list of
+	// only those must not walk /proc at all.
+	socks := []Socket{{Inode: 0}, {Inode: 0}}
+	attributeProcesses(context.Background(), socks)
+	for _, s := range socks {
+		if s.PID != 0 || s.Process != "" {
+			t.Errorf("attributed an inode-less socket: %+v", s)
+		}
+	}
+}
+
+func TestAttributeProcessesFindsOwnSocket(t *testing.T) {
+	// The real thing, against this process: open a listener, find its inode in
+	// the live table, and confirm the walk attributes it back to us. This is
+	// what the early-exit change could plausibly break — stopping the walk one
+	// process too soon would silently drop attribution.
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	defer ln.Close()
+	port := ln.Addr().(*net.TCPAddr).Port
+
+	socks, err := parseProcNet(procTable{"/proc/net/tcp", "tcp", false})
+	if err != nil {
+		t.Skipf("no /proc/net/tcp: %v", err)
+	}
+	var mine []Socket
+	for _, s := range socks {
+		if s.LocalPort == port {
+			mine = append(mine, s)
+		}
+	}
+	if len(mine) == 0 {
+		t.Skipf("listener on :%d not visible in /proc/net/tcp", port)
+	}
+
+	attributeProcesses(context.Background(), mine)
+	self := os.Getpid()
+	for _, s := range mine {
+		if s.PID != self {
+			t.Errorf("socket on :%d attributed to pid %d, want this process (%d)", port, s.PID, self)
+		}
+	}
 }

@@ -534,13 +534,23 @@ func (w *walk) probeApp(det *hostdetail.Report) Layer {
 		l.Status, l.Detail = OK, "answering: "+truncate(s.Banner, 60)
 	case s.State == "open":
 		l.Status, l.Detail = OK, "accepting connections"
-	case det.NmapAvailable && s.State != "open":
-		// nmap disagreeing with our own successful handshake is worth surfacing
-		// rather than silently trusting one of them.
-		l.Status = Skipped
-		l.Detail = fmt.Sprintf("nmap reports the port %s though narc's own connect succeeded", s.State)
 	default:
-		l.Status, l.Detail = OK, "accepting connections"
+		// L4 has already completed a handshake on this port — probeApp doesn't
+		// run otherwise — so a probe that then finds it not-open is two
+		// observations disagreeing, not a verdict. Surface that rather than
+		// silently trusting either one.
+		//
+		// This used to say "accepting connections" whenever nmap was absent,
+		// asserting the healthy reading of evidence that pointed the other way.
+		// It only became visible with ⑲: before that the banner probe called
+		// every failure "closed", so the disagreement it reported was always
+		// the same word regardless of what actually happened.
+		src := "narc's banner probe"
+		if det.NmapAvailable {
+			src = "nmap"
+		}
+		l.Status = Skipped
+		l.Detail = fmt.Sprintf("%s reports the port %s though narc's own connect succeeded", src, s.State)
 	}
 	if !det.NmapAvailable && l.Status == OK {
 		l.Detail += " · install nmap for version detection"

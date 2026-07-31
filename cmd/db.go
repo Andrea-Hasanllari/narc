@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -191,7 +192,13 @@ func printReport(r *db.Report, all bool) {
 	if len(r.Blocking) > 0 {
 		fmt.Println("\nblocking chains:")
 		for _, b := range r.Blocking {
-			fmt.Printf("  %d blocks %d\n", b.BlockerPID, b.BlockedPID)
+			// Same as the panel (⑱): say what the blocker is whenever it isn't an
+			// ordinary session, so a bare PID with no query isn't the whole story.
+			who := strconv.Itoa(b.BlockerPID)
+			if b.BlockerType != "" && b.BlockerType != "client backend" {
+				who += " (" + b.BlockerType + ")"
+			}
+			fmt.Printf("  %s blocks %d\n", who, b.BlockedPID)
 			fmt.Printf("    holder : %s\n", dash(b.Blocker))
 			fmt.Printf("    waiter : %s\n", dash(b.Blocked))
 		}

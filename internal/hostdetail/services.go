@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/xml"
+	"errors"
 	"net"
 	"os/exec"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 	"unicode"
 )
@@ -144,10 +146,11 @@ func bannerScan(ctx context.Context, ip string, ports []int) []Service {
 }
 
 func grabBanner(ctx context.Context, ip string, port int) Service {
-	s := Service{Port: port, Proto: "tcp", State: "closed", Name: wellKnown[port]}
+	s := Service{Port: port, Proto: "tcp", Name: wellKnown[port]}
 	d := net.Dialer{Timeout: 1500 * time.Millisecond}
 	conn, err := d.DialContext(ctx, "tcp", net.JoinHostPort(ip, strconv.Itoa(port)))
 	if err != nil {
+		s.State = dialState(err)
 		return s
 	}
 	defer conn.Close()
@@ -168,6 +171,45 @@ func grabBanner(ctx context.Context, ip string, port int) Service {
 		s.Name = "unknown"
 	}
 	return s
+}
+
+// dialState names why a connect failed, in nmap's vocabulary (⑲).
+//
+// Every failure used to be reported as "closed", which is a specific claim —
+// something answered, and it said no. A firewall that drops the SYN says
+// nothing at all, and the difference is the whole diagnosis: "closed" means the
+// service isn't running, "filtered" means you can't tell from here, and they
+// send you to different places. narc already draws this distinction for ICMP
+// (the `no-icmp` flag), so drawing it here is consistency, not new vocabulary.
+//
+// A refusal is an RST, which is a real answer from a real host: closed. A
+// timeout is silence: filtered. Unreachable is the router telling us the host
+// or network can't be got to at all, which is neither.
+func dialState(err error) string {
+	// Order matters, and not in the obvious way: context.DeadlineExceeded
+	// satisfies net.Error with Timeout() == true, so checking for a timeout
+	// first labels *our own* expired budget as a filtered port — a claim about
+	// the far end from an observation we never made. The context cases have to
+	// be ruled out before the general timeout check. (Caught by a test, not by
+	// reading; the two look interchangeable on the page.)
+	switch {
+	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
+		return "unknown"
+	case errors.Is(err, syscall.ECONNREFUSED):
+		return "closed"
+	case errors.Is(err, syscall.EHOSTUNREACH), errors.Is(err, syscall.ENETUNREACH):
+		return "unreachable"
+	}
+	// A dial that ran out its own 1500 ms without any reply: the SYN went
+	// unanswered, which is what filtered means.
+	var ne net.Error
+	if errors.As(err, &ne) && ne.Timeout() {
+		return "filtered"
+	}
+	// An RST that arrives as something other than ECONNREFUSED, or an error this
+	// list doesn't know. "closed" was the old blanket answer and is still the
+	// likeliest, but say so no more confidently than that.
+	return "closed"
 }
 
 // firstLine reduces a banner read to a single line that is safe to print.

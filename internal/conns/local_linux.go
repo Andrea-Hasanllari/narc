@@ -70,7 +70,7 @@ func (c *localCollector) Collect(ctx context.Context) (*Report, error) {
 		}
 	}
 
-	attributeProcesses(r.Sockets)
+	attributeProcesses(ctx, r.Sockets)
 	r.analyze(c.opts)
 	return r, nil
 }
@@ -131,7 +131,28 @@ func parseProcNetRows(rd io.Reader, t procTable) ([]Socket, error) {
 // attributeProcesses fills PID/Process by matching socket inodes to the
 // symlinks under /proc/<pid>/fd. Unreadable pids (permission) are skipped —
 // narc runs as root in the field, so it normally sees everything.
-func attributeProcesses(socks []Socket) {
+//
+// This is finding ⑮ and it is still O(every fd on the box): the real fix is
+// netlink sock_diag, which asks the kernel for the socket→pid mapping instead
+// of reconstructing it, and that is Phase 4 work. Two bounds are applied here
+// in the meantime, because the unbounded version could not be interrupted at
+// all:
+//
+//   - ctx is honoured between processes, so --timeout and Ctrl-C actually cut
+//     the walk short. It used to be checked nowhere, which meant a --watch
+//     refresh on a busy server ran to completion no matter what the caller
+//     asked for.
+//   - the walk stops as soon as every wanted inode has an owner. Sockets are a
+//     small fraction of the fds on a busy box, so this usually returns long
+//     before the pid list is exhausted. It is a best case, not a bound: one
+//     unresolvable inode (a socket in another namespace, or one closed between
+//     reading /proc/net and walking /proc) still costs a full sweep.
+//
+// Partial attribution is deliberately kept when ctx expires. A socket with no
+// PID renders as blank, which is what an unattributable socket looks like
+// anyway; throwing away the rows already resolved would turn a slow answer
+// into no answer.
+func attributeProcesses(ctx context.Context, socks []Socket) {
 	want := make(map[uint64]bool, len(socks))
 	for _, s := range socks {
 		if s.Inode != 0 {
@@ -148,6 +169,9 @@ func attributeProcesses(socks []Socket) {
 
 	procs, _ := filepath.Glob("/proc/[0-9]*")
 	for _, pdir := range procs {
+		if len(owner) == len(want) || ctx.Err() != nil {
+			break
+		}
 		pid, err := strconv.Atoi(filepath.Base(pdir))
 		if err != nil {
 			continue

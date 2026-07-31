@@ -7,8 +7,10 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"os/signal"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -30,6 +32,7 @@ func Subnet(args []string) error {
 		jsonOut     = fs.Bool("json", false, "print JSON to stdout instead of the TUI")
 		maxHosts    = fs.Int("max-hosts", scan.DefaultMaxHosts, "refuse a prefix covering more than this many addresses")
 		noSnapshot  = fs.Bool("no-snapshot", false, "don't record this sweep to disk (see `narc snapshots`)")
+		deadline    = fs.Duration("deadline", 0, "with --json: give up after this long and print what was found (exit 124)")
 	)
 	fs.Usage = func() {
 		fmt.Fprintf(os.Stderr, "usage: narc subnet [flags] <CIDR|IP>\n\nflags:\n")
@@ -83,7 +86,15 @@ func Subnet(args []string) error {
 		}); err != nil {
 			return err
 		}
-		return runJSON(cidr, opts)
+		return runJSON(cidr, opts, *deadline)
+	}
+
+	// --deadline is a batch concern: it exists so a pipeline can bound a sweep it
+	// isn't watching. In the TUI you are watching, and `q` is the deadline.
+	if err := rejectIgnoredFlags(fs, "the TUI", map[string]string{
+		"deadline": "it bounds a --json sweep; in the panel, press q",
+	}); err != nil {
+		return err
 	}
 
 	model, err := tui.NewModel(cidr, opts)
@@ -99,21 +110,72 @@ func Subnet(args []string) error {
 	return err
 }
 
-func runJSON(cidr string, opts scan.Options) error {
+// runJSON sweeps and prints the result as a JSON array (⑰).
+//
+// The point of this path is piping into jq and CI, which is exactly why it used
+// to fail badly: it swept under context.Background(), so Ctrl-C killed the
+// process mid-sweep and the consumer got **nothing** — not a partial answer, no
+// answer. A sweep is an accumulation of independent facts, so the hosts already
+// found are still true; interrupting should hand them over, not discard them.
+//
+// So SIGINT/SIGTERM now cancel the sweep rather than the process, and --deadline
+// bounds the whole run the way --timeout bounds one probe. Either way the array
+// is written and the exit status says it is short: 130 for a signal and 124 for
+// the deadline, following the shell and GNU timeout conventions so a script can
+// tell "partial" from "clean" without parsing stderr.
+func runJSON(cidr string, opts scan.Options, deadline time.Duration) error {
 	sc, err := scan.New(cidr, opts)
 	if err != nil {
 		return err
 	}
+
+	sigCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	ctx := sigCtx
+	if deadline > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(sigCtx, deadline)
+		defer cancel()
+	}
+
 	var hosts []scan.Host
-	for h := range sc.Run(context.Background()) {
+	for h := range sc.Run(ctx) {
 		if h.Alive {
 			hosts = append(hosts, h)
 		}
 	}
+
+	// Classify *before* stop(), because signal.NotifyContext's stop function
+	// cancels the context as well as unregistering the handler. Calling it first
+	// makes sigCtx.Err() non-nil unconditionally, which reported every clean
+	// sweep as interrupted and exited 130. Found by running it, not by reading.
+	reason, code := "", 0
+	switch {
+	case sigCtx.Err() != nil:
+		reason, code = "interrupted", 130
+	case ctx.Err() != nil:
+		reason, code = "deadline reached", 124
+	}
+	// Now hand signals back to the runtime, so a second Ctrl-C from someone who
+	// has decided they want out really does kill narc.
+	stop()
+
 	scan.Finalize(hosts)
+	if hosts == nil {
+		hosts = []scan.Host{} // "[]", never "null": jq's length works on one
+	}
 	enc := json.NewEncoder(os.Stdout)
 	enc.SetIndent("", "  ")
-	return enc.Encode(hosts)
+	if err := enc.Encode(hosts); err != nil {
+		return err
+	}
+
+	if code == 0 {
+		return nil
+	}
+	fmt.Fprintf(os.Stderr, "narc: %s — output is partial (%d host%s found so far)\n",
+		reason, len(hosts), plural(len(hosts)))
+	return ExitError{Code: code}
 }
 
 func parsePorts(csv string) ([]int, error) {
