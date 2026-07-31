@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 )
 
 // wellKnown maps common ports to a service-name guess, used only when nmap is
@@ -169,13 +170,28 @@ func grabBanner(ctx context.Context, ip string, port int) Service {
 	return s
 }
 
+// firstLine reduces a banner read to a single line that is safe to print.
+//
+// Safe is the operative word: these bytes are whatever the far end chose to
+// send, and narc renders them into the user's terminal — inside `narc why`'s
+// verdict line, no less. Passed through raw, a host can emit ANSI escapes that
+// recolour, reposition or overwrite narc's own output, which hands the thing
+// being diagnosed an edit on the diagnosis. Cutting at the first newline stops
+// multi-line spoofing; control characters have to go too, and are replaced one
+// for one rather than dropped so that something visibly was there.
 func firstLine(b []byte) string {
 	b = bytes.TrimRight(b, "\x00")
 	line := b
 	if i := bytes.IndexAny(b, "\r\n"); i >= 0 {
 		line = b[:i]
 	}
-	return strings.ToValidUTF8(strings.TrimSpace(string(line)), "?")
+	s := strings.ToValidUTF8(strings.TrimSpace(string(line)), "?")
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) { // C0, DEL and C1 — ESC among them
+			return '?'
+		}
+		return r
+	}, s)
 }
 
 func intsCSV(ports []int) string {

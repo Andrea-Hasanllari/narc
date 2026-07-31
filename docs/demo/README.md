@@ -24,8 +24,18 @@ lives in a throwaway image built from `Containerfile`.
 | `tlsserve.py` | serves TLS with a given certificate, so narc has a real handshake to inspect |
 | `mtuhole.sh` | stages a real PMTU blackhole in a private namespace and runs a command inside it |
 | `ptyhold.py` | runs any command under a pty and holds it open — not used by the recording, but the only way to observe narc's `--watch` panels |
+| `evilmdns.py` | a **hostile** mDNS responder — the reproducer for ⑳, the cyclic-compression-pointer hang |
+| `evilbanner.py` | a **hostile** listener whose banner is an escape sequence — the reproducer for ㉑ |
 
 These exist to put narc into a *real* state worth measuring, rather than a mock.
+
+The last two are a different kind of staging from the rest: they don't simulate a
+sick network, they simulate a **malicious one**. narc parses bytes chosen by the
+hosts it scans, so the interesting question is not only "does it read a healthy
+reply correctly" but "what does a host get to do to narc by answering badly".
+Both are regression reproducers — run them against a binary built before
+2026-07-31 and it hangs, or prints the attacker's escape codes into your
+terminal. See `analysis.md` §2.5.
 
 **Start with [LAB.md](LAB.md)** — `lab.sh up` stages everything at once and
 `lab.sh scenarios` prints the tour. The individual generators below are what it

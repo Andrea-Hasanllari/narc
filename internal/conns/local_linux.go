@@ -6,6 +6,8 @@ import (
 	"bufio"
 	"context"
 	"encoding/binary"
+	"io"
+	"math"
 	"net"
 	"os"
 	"path/filepath"
@@ -80,9 +82,14 @@ func parseProcNet(t procTable) ([]Socket, error) {
 		return nil, err
 	}
 	defer f.Close()
+	return parseProcNetRows(f, t)
+}
 
+// parseProcNetRows is parseProcNet minus the file, so the row format can be
+// tested against captured /proc output instead of only against this kernel's.
+func parseProcNetRows(rd io.Reader, t procTable) ([]Socket, error) {
 	var out []Socket
-	sc := bufio.NewScanner(f)
+	sc := bufio.NewScanner(rd)
 	sc.Buffer(make([]byte, 0, 64*1024), 1<<20)
 	first := true
 	for sc.Scan() {
@@ -99,8 +106,8 @@ func parseProcNet(t procTable) ([]Socket, error) {
 		txrx := strings.SplitN(fields[4], ":", 2)
 		tx, rx := 0, 0
 		if len(txrx) == 2 {
-			tx = int(parseHex(txrx[0]))
-			rx = int(parseHex(txrx[1]))
+			tx = parseQueue(txrx[0])
+			rx = parseQueue(txrx[1])
 		}
 		uid, _ := strconv.Atoi(fields[7])
 		inode := parseDec(fields[9])
@@ -213,7 +220,7 @@ func parseHexAddr(tok string) (string, int) {
 	if len(parts) != 2 {
 		return "", 0
 	}
-	port := int(parseHex(parts[1]))
+	port := parsePort(parts[1])
 	raw := parts[0]
 	switch len(raw) {
 	case 8: // IPv4
@@ -236,6 +243,32 @@ func parseHexAddr(tok string) (string, int) {
 func parseHex(s string) uint64 {
 	v, _ := strconv.ParseUint(s, 16, 64)
 	return v
+}
+
+// parsePort decodes the hex port half of a /proc/net address token. The kernel
+// writes exactly four hex digits, so the range check never fires against a real
+// table — but the conversion to int is not free: a wider field parses to a
+// uint64 that wraps negative, and a negative port would then travel into the
+// JSON output and every port comparison downstream. Out of range is reported as
+// unknown rather than wrapped or masked into a plausible-looking port.
+func parsePort(s string) int {
+	v, err := strconv.ParseUint(s, 16, 64)
+	if err != nil || v > 65535 {
+		return 0
+	}
+	return int(v)
+}
+
+// parseQueue decodes a tx/rx queue depth, which the kernel writes as eight hex
+// digits. Same reasoning as parsePort: a negative backlog would be read as
+// "nothing queued" by the anomaly checks, hiding the very condition they look
+// for. Anything that cannot be a byte count is reported as zero.
+func parseQueue(s string) int {
+	v, err := strconv.ParseUint(s, 16, 64)
+	if err != nil || v > uint64(math.MaxInt32) {
+		return 0
+	}
+	return int(v)
 }
 
 // parseDec parses the inode column, which /proc prints in decimal.

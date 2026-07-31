@@ -46,9 +46,14 @@ jobs:
       # compiler cannot catch it. Grep can. Matching '"/proc' (a string literal
       # *starting* at /proc) targets real path usage and ignores prose in
       # comments, which legitimately mentions /proc in portable files.
+      #
+      # *_linux_test.go is exempt on the same grounds as *_linux.go: Go applies
+      # the implicit filename build constraint to test files too, so those never
+      # compile off Linux either. Spelled out rather than left to the reader —
+      # the narrower '_linux\.go:' pattern flagged the /proc parser's own tests.
       - name: no /proc outside *_linux.go
         run: |
-          if grep -rn '"/proc' --include='*.go' . | grep -v '_linux\.go:'; then
+          if grep -rn '"/proc' --include='*.go' . | grep -vE '_linux(_test)?\.go:'; then
             echo "::error::/proc path outside a *_linux.go file — see PORTING.md rule 2"
             exit 1
           fi

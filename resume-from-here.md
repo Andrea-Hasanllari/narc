@@ -5,7 +5,7 @@ Handoff notes for picking narc back up cold. Everything here is either
 already made that shouldn't be relitigated**. Substance lives elsewhere — see the
 doc map below.
 
-Last session: **2026-07-30**. 9 commits on `main`, no remote, no tags.
+Last session: **2026-07-31**. 10 commits on `main`, no remote, no tags.
 
 ---
 
@@ -32,6 +32,10 @@ end, then hardened over one session. What changed:
 - **Phase 0 acceptance met**: a stranger can clone, build, test, and knows the
   licence (MIT).
 - **Demo GIF recorded** and reproducible.
+- **The wire parsers are tested and fuzzed** (2026-07-31), which found and fixed
+  three new findings ⑳–㉒ — including a **P0 remote hang**: any host on the
+  subnet being scanned could wedge the whole sweep with a 20-byte mDNS reply.
+  `analysis.md` §2.5. **Every P0 and P1 is closed again.**
 
 Not published anywhere yet — that's deliberate (§4).
 
@@ -78,7 +82,7 @@ go build ./...
 go test -race ./...
 GOOS=darwin go build ./...  # boundary lint: catches a facility with no stub
 GOOS=windows go build ./...
-grep -rn '"/proc' --include='*.go' . | grep -v '_linux\.go:'   # must be empty
+grep -rn '"/proc' --include='*.go' . | grep -vE '_linux(_test)?\.go:'   # must be empty
 ```
 
 The last two are load-bearing, not ceremony — see `PORTING.md` rule 2. The `/proc`
@@ -157,7 +161,7 @@ Each was argued out; reopening costs time and the reasoning is recorded.
 | **Publish to GitHub only at MVP** | A findable repo before it's good is a real cost. Local git history was a separate question, already done. |
 | **No interactive DSN prompt** | Needs `golang.org/x/term` for no-echo; `--dsn-file -` covers it with no new dependency. |
 | **No subnet sweep in `doctor` by default** | A /24 is 4.4s — most of the budget — and the diff needs a prior snapshot. Belongs behind `--sweep`. |
-| **Name unchanged** | I proposed Reconnaissance → **Remediation** (same acronym, and it turns the best feature into the name). Andrea hasn't decided; **do not rename unilaterally.** |
+| **Name unchanged** | I proposed Reconnaissance → **Remediation** (same acronym, and it turns the best feature into the name). **Andrea declined, 2026-07-31 — the name stays `narc`.** Settled, not pending. |
 | **Capability checks measure, don't infer** | `euid` and `ping_group_range` both lie in containers. This caused a false CRITICAL. Any new capability check must send a probe. |
 | **Honour a flag before refusing it** | ⑩'s brief said "error on ignored flag combos". Two of the three had an obvious meaning in the panel (`--flagged`, `--all`), so they seed its view instead. Only refuse what genuinely cannot be obeyed. |
 | **`CHANGED` means identity or exposure** | Ports, MAC, hostname — not reachability. ICMP flap is shown in the detail view but never counted, or a host dropping one ping under load flips `CHANGED` every sweep. |
@@ -168,7 +172,8 @@ Each was argued out; reopening costs time and the reasoning is recorded.
 
 ## 5. Open findings, in the order I'd do them
 
-Numbering matches `analysis.md`. ①–⑭ are done (④ is fixed, recorded under ③).
+Numbering matches `analysis.md`. ①–⑭ are done (④ is fixed, recorded under ③), as
+are ⑳–㉒ from the parser audit (§2.5).
 Everything left is performance or polish — no open finding produces a wrong answer.
 
 **Performance — nothing above these is open any more:**
@@ -209,10 +214,15 @@ Be honest about these; don't quietly upgrade them.
   "path is untested", and don't read it as "path is fine" either.
 - **`narc path` is IPv4 only.** IPv6 needs ICMPv6 and a second code path;
   `newProber` says so explicitly rather than producing an empty walk.
-- **`conns` and `hostdetail` have no tests.** The riskiest untested code is the
-  hand-rolled wire parsers (`parseNBStat`, `parsePTRAnswer`/`readName`,
-  `parseHexAddr`) — pure functions over bytes, no excuse. `tui` now has tests, but
-  only for `text.go` (width/highlight); the models and views are still uncovered.
+- ~~**`conns` and `hostdetail` have no tests.**~~ **Closed 2026-07-31.** The wire
+  parsers were the riskiest untested code and the instinct was right: testing them
+  found a **remote hang** (⑳ — a cyclic DNS compression pointer wedged the whole
+  sweep) and **escape-sequence injection into narc's own output** (㉑), plus an
+  integer overflow the fuzzer found (㉒). All three fixed and verified against
+  before/after binaries; reproducers are `docs/demo/evilmdns.py` and
+  `docs/demo/evilbanner.py`. Five fuzz targets, clean over ~85 M execs.
+  **Still uncovered:** `analyze`, `parseNmapServices`, `ExpandCIDR`/`incIP`, and
+  `tui` beyond `text.go` (width/highlight) — the models and views.
 - **The ⑤ parallelisation win is argued, not measured.** A /24 went 4.22s → 4.38s
   because ② landed simultaneously and made ICMP do real work. The gain against
   genuinely silent (firewalled) hosts comes from timeout arithmetic; I could not
@@ -225,7 +235,9 @@ Be honest about these; don't quietly upgrade them.
 
 ## 7. Open questions for Andrea
 
-1. **The rename** — Reconnaissance → Remediation? Proposed, not decided.
+1. ~~**The rename** — Reconnaissance → Remediation?~~ **Decided 2026-07-31:
+   the name stays `narc`.** Andrea's call, unprompted and unambiguous. Closed —
+   don't reopen it.
 2. **Two podman images left behind**, both rebuildable on demand:
    `localhost/narc-vhs` (1.2GB) and `golang:1.26` (900MB). Reclaim or keep?
 3. **What's the MVP bar for publishing?** ⑦⑩⑪ are now done, so on my earlier read

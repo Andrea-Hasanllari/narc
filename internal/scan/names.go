@@ -234,8 +234,28 @@ func parsePTRAnswer(b []byte) string {
 	return ""
 }
 
+// readName decodes the DNS name at off, following compression pointers, and
+// returns it along with the offset just past the name in the original record.
+//
+// The two limits below are load-bearing, not defensive decoration. These bytes
+// are whatever the host at the other end of the mDNS query chose to send, and
+// the obvious reading of RFC 1035 — follow the pointer — does not terminate: a
+// pointer to its own offset, or any cycle of them, spins here forever. That
+// hangs the resolveName goroutine holding it, and the socket deadline has
+// already expired by the time parsing starts, so nothing rescues it; one
+// malformed reply wedges the whole sweep at 100% of a core.
+//
+// So a pointer must target a strictly lower offset than the previous pointer
+// did. That makes the sequence of jump targets strictly decreasing and bounded
+// below, hence finite, and it is what a conforming encoder emits anyway — RFC
+// 1035 §4.1.4 defines a pointer as referring to a *prior* occurrence. Comparing
+// against the previous pointer rather than the current offset matters: two
+// pointers that each point backwards can still point at each other.
 func readName(b []byte, off int) (string, int) {
+	const maxName = 255 // RFC 1035 §2.3.4, and the cap on how much a reply can make us assemble
 	var labels []string
+	total := 0
+	lastPtr := len(b) // no jump taken yet, so any target is "lower than the last"
 	jumped := false
 	next := off
 	for off < len(b) {
@@ -248,15 +268,22 @@ func readName(b []byte, off int) (string, int) {
 			if off+1 >= len(b) {
 				break
 			}
+			target := (l&0x3F)<<8 | int(b[off+1])
+			if target >= lastPtr {
+				break // cycle, or a forward pointer we won't chase
+			}
 			if !jumped {
 				next = off + 2
 			}
-			off = (l&0x3F)<<8 | int(b[off+1])
-			jumped = true
+			lastPtr, off, jumped = target, target, true
 			continue
 		}
 		off++
 		if off+l > len(b) {
+			break
+		}
+		total += l + 1
+		if total > maxName {
 			break
 		}
 		labels = append(labels, string(b[off:off+l]))

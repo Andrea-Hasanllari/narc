@@ -65,9 +65,10 @@ Two other things are OS-coupled but *not* build-tagged, and a porter must handle
 
 1. **OS-specific code goes in a build-tagged file.** Never behind a `runtime.GOOS`
    branch in otherwise-portable code.
-2. **No `/proc` path outside a `*_linux.go` file.** CI greps for this — see
-   `.github/workflows/ci.yml`. A `/proc` read compiles fine on any OS and fails at
-   runtime, so the compiler can't help; the grep can.
+2. **No `/proc` path outside a `*_linux.go` file** (or its `*_linux_test.go`,
+   which Go constrains to Linux by the same filename rule). CI greps for this —
+   see `.github/workflows/ci.yml`. A `/proc` read compiles fine on any OS and
+   fails at runtime, so the compiler can't help; the grep can.
 3. **Degrade explicitly, never silently.** Every gap must be reachable through
    `internal/platform.Capabilities()` with a `Detail` (why) and an `Impact` (what the
    user loses). In a diagnostic tool a blank column is worse than an error, because
