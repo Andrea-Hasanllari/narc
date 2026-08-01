@@ -26,6 +26,7 @@ requests to industrial devices and requires `--yes`.
 - [The database is the suspect](#the-database-is-the-suspect)
 - [I can reach it, but it hangs](#i-can-reach-it-but-it-hangs)
 - [What's actually on this network?](#whats-actually-on-this-network)
+- [I want to watch a subnet and know what changed](#i-want-to-watch-a-subnet-and-know-what-changed)
 - [The PLC is not answering](#the-plc-is-not-answering)
 - [I'm stuck and the expert is 200km away](#im-stuck-and-the-expert-is-200km-away)
 
@@ -380,6 +381,62 @@ narc subnet 10.4.0.0/24 --json | jq '.[] | select(.open_ports | length > 0)'
 ```
 
 `--json` never writes a snapshot, so it leaves no trace on disk.
+
+---
+
+## I want to watch a subnet and know what changed
+
+Which hosts went away, which are new, which stayed but changed identity.
+
+**Interactively** — `narc subnet 10.4.0.0/24`, then press `r` to re-sweep. Every
+row is badged `NEW` / `GONE` / `CHANGED` against the previous sweep, and each
+sweep is recorded automatically.
+
+**On a schedule**, headless. `--json` doesn't record by default (it's the piping
+path, and a pipeline shouldn't accumulate other people's hostnames and MACs on
+disk by surprise), so opt in with `--snapshot`:
+
+```bash
+# in cron, every 10 minutes
+narc subnet 10.4.0.0/24 --json --snapshot > /var/log/narc/sweep-$(date +%s).json
+
+# then alert on any change
+narc diff 10.4.0.0/24 --json | jq -e '.new == 0 and .gone == 0'   || narc diff 10.4.0.0/24 | mail -s "subnet changed on $(hostname)" ops@
+```
+
+Afterwards, the history is addressable:
+
+```console
+$ narc log 10.4.0.0/29
+narc · log · 10.4.0.0/29   2 sweeps stored
+
+2026-08-02 01:43:15 (4s ago)  2 hosts  +1 new  ·  -1 gone
+2026-08-02 01:43:09 (9s ago)  2 hosts  · oldest stored sweep, nothing to compare against
+
+$ narc diff 10.4.0.0/29
++1 new  ·  -1 gone
+
+- GONE     10.9.9.2
++ NEW      10.9.9.5
+```
+
+`narc diff --json` gives you `{new, gone, changed, deltas[]}` to branch on.
+
+**Three things worth knowing:**
+
+- **`CHANGED` means identity or exposure** — ports, MAC, hostname. Never
+  reachability, or a host dropping one ping under load would flip it every
+  sweep. A host that stops answering is `GONE`, which is a different fact.
+- **A partial sweep is never recorded.** If a run is interrupted or hits
+  `--deadline`, narc prints what it found and refuses to store it — otherwise
+  the *next* run would report the missing hosts as `NEW` and invent a change
+  that never happened.
+- **narc is not a monitoring system**, deliberately. There's no daemon and no
+  polling loop; you drive the schedule with cron or a timer, and narc's job is
+  to make each run's difference obvious. Retention is 20 sweeps per CIDR.
+
+For "what changed since this network was *known good*" rather than "since last
+time", use [`baseline` / `drift`](#it-worked-yesterday) instead.
 
 ---
 

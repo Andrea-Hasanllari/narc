@@ -107,3 +107,26 @@ func TestParsePortsNamedSets(t *testing.T) {
 		t.Error("an out-of-range port was accepted")
 	}
 }
+
+// --snapshot only means something on the --json path; the panel records every
+// sweep already. Accepting it silently there would imply narc was about to do
+// something it wasn't.
+func TestSnapshotFlagIsRejectedWithoutJSON(t *testing.T) {
+	err := Subnet([]string{"--snapshot", "127.0.0.1/32"})
+	if err == nil {
+		t.Fatal("--snapshot without --json was accepted")
+	}
+	if !strings.Contains(err.Error(), "only meaningful with --json") {
+		t.Errorf("error should explain why: %v", err)
+	}
+}
+
+func TestSnapshotAndNoSnapshotContradict(t *testing.T) {
+	err := Subnet([]string{"--json", "--snapshot", "--no-snapshot", "127.0.0.1/32"})
+	if err == nil {
+		t.Fatal("contradictory flags were accepted")
+	}
+	if !strings.Contains(err.Error(), "contradict") {
+		t.Errorf("error should name the contradiction: %v", err)
+	}
+}

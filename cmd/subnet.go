@@ -16,6 +16,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"narc/internal/scan"
+	"narc/internal/snapshot"
 	"narc/internal/tui"
 )
 
@@ -32,6 +33,7 @@ func Subnet(args []string) error {
 		jsonOut     = fs.Bool("json", false, "print JSON to stdout instead of the TUI")
 		maxHosts    = fs.Int("max-hosts", scan.DefaultMaxHosts, "refuse a prefix covering more than this many addresses")
 		noSnapshot  = fs.Bool("no-snapshot", false, "don't record this sweep to disk (see `narc snapshots`)")
+		snapshot    = fs.Bool("snapshot", false, "with --json: record this sweep, so a scheduled run builds history for `narc log`/`narc diff`")
 		deadline    = fs.Duration("deadline", 0, "with --json: give up after this long and print what was found (exit 124)")
 	)
 	fs.Usage = func() {
@@ -105,12 +107,20 @@ flags:
 	}
 
 	if *jsonOut {
+		if *snapshot && *noSnapshot {
+			return fmt.Errorf("--snapshot and --no-snapshot contradict each other")
+		}
 		if err := rejectIgnoredFlags(fs, "--json", map[string]string{
-			"no-snapshot": "--json never writes one; it prints the sweep and touches no state",
+			"no-snapshot": "--json doesn't write one unless you pass --snapshot; by default it prints the sweep and touches no state",
 		}); err != nil {
 			return err
 		}
-		return runJSON(cidr, opts, *deadline)
+		return runJSON(cidr, opts, *deadline, *snapshot)
+	}
+
+	if *snapshot {
+		return fmt.Errorf("--snapshot is only meaningful with --json; the panel records every sweep already " +
+			"(use --no-snapshot to suppress that)")
 	}
 
 	// --deadline is a batch concern: it exists so a pipeline can bound a sweep it
@@ -147,7 +157,7 @@ flags:
 // is written and the exit status says it is short: 130 for a signal and 124 for
 // the deadline, following the shell and GNU timeout conventions so a script can
 // tell "partial" from "clean" without parsing stderr.
-func runJSON(cidr string, opts scan.Options, deadline time.Duration) error {
+func runJSON(cidr string, opts scan.Options, deadline time.Duration, record bool) error {
 	sc, err := scan.New(cidr, opts)
 	if err != nil {
 		return err
@@ -185,6 +195,29 @@ func runJSON(cidr string, opts scan.Options, deadline time.Duration) error {
 	stop()
 
 	scan.Finalize(hosts)
+
+	// Recording is opt-in here, and the default stays "leaves no trace": --json
+	// is the piping path and a pipeline shouldn't accumulate other people's
+	// hostnames and MACs on disk by surprise. But without a way to opt in there
+	// is no headless way to build history at all, so a scheduled sweep could
+	// never answer "what changed since last time" — the question the snapshot
+	// store exists for.
+	//
+	// A partial sweep is never recorded. An interrupted or deadline-cut run is
+	// missing hosts that are still there, and storing it would make the *next*
+	// run report them as NEW — inventing a change that never happened.
+	if record {
+		switch {
+		case code != 0:
+			fmt.Fprintf(os.Stderr, "narc: not recording a partial sweep (%s) — "+
+				"the next run would report the missing hosts as NEW\n", reason)
+		default:
+			if err := snapshot.Save(cidr, hosts); err != nil {
+				fmt.Fprintf(os.Stderr, "narc: sweep printed but not recorded: %v\n", err)
+			}
+		}
+	}
+
 	if hosts == nil {
 		hosts = []scan.Host{} // "[]", never "null": jq's length works on one
 	}
