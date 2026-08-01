@@ -85,3 +85,31 @@ func FuzzFirstLine(f *testing.F) {
 		}
 	})
 }
+
+// A plant network renders its most important devices as anonymous open ports
+// without these. Naming costs nothing and sends nothing.
+func TestIndustrialPortsAreNamed(t *testing.T) {
+	want := map[int]string{
+		102: "s7comm", 502: "modbus", 1911: "niagara-fox", 2222: "ethernet-ip",
+		4840: "opcua", 5007: "melsec", 5094: "hart-ip", 9600: "omron-fins",
+		20000: "dnp3", 34962: "profinet-rt", 44818: "ethernet-ip", 47808: "bacnet",
+	}
+	for port, name := range want {
+		if got := wellKnown[port]; got != name {
+			t.Errorf("wellKnown[%d] = %q, want %q", port, got, name)
+		}
+		if !IsOT(port) {
+			t.Errorf("IsOT(%d) = false — the name table and the OT set disagree", port)
+		}
+	}
+}
+
+// IsOT must not claim ordinary IT ports; callers use it to decide whether a host
+// looks like plant equipment.
+func TestIsOTRejectsITPorts(t *testing.T) {
+	for _, p := range []int{22, 80, 443, 3306, 5432, 8080} {
+		if IsOT(p) {
+			t.Errorf("IsOT(%d) = true for an ordinary IT port", p)
+		}
+	}
+}

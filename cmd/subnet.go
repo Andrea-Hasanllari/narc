@@ -23,7 +23,7 @@ import (
 func Subnet(args []string) error {
 	fs := flag.NewFlagSet("subnet", flag.ContinueOnError)
 	var (
-		portsCsv    = fs.String("ports", "", "comma-separated TCP ports to probe (default: common set)")
+		portsCsv    = fs.String("ports", "", "TCP ports to probe: numbers and/or set names (default, ot, all)")
 		concurrency = fs.Int("c", 50, "max concurrent hosts")
 		timeout     = fs.Duration("timeout", 700*time.Millisecond, "per-probe timeout")
 		noPing      = fs.Bool("no-ping", false, "skip ICMP (TCP-only liveness)")
@@ -35,7 +35,31 @@ func Subnet(args []string) error {
 		deadline    = fs.Duration("deadline", 0, "with --json: give up after this long and print what was found (exit 124)")
 	)
 	fs.Usage = func() {
-		fmt.Fprintf(os.Stderr, "usage: narc subnet [flags] <CIDR|IP>\n\nflags:\n")
+		fmt.Fprint(os.Stderr, `usage: narc subnet [flags] <CIDR|IP>
+
+Live L2/L3 sweep: who is on this network, what is answering, and what changed
+since the last sweep of it.
+
+PORT SETS (--ports). Numbers and set names, mixed freely:
+
+  default   ssh, http(s), smb, rdp, mysql, postgres, mssql, http-alt, telnet
+  ot        industrial: Modbus/TCP, S7comm, EtherNet/IP, OPC UA, DNP3, BACnet,
+            PROFINET, FINS, MELSEC, Niagara Fox, HART-IP
+  all       both
+
+  narc subnet 10.4.0.0/24 --ports ot
+  narc subnet 10.4.0.0/24 --ports default,ot,8443
+
+⚠  BEFORE USING --ports ot ON A LIVE PLANT NETWORK. Some PLCs and field devices
+   have small connection tables, and a few fault or drop their existing sessions
+   when an unexpected connection arrives. narc completes a TCP handshake and
+   closes it — it sends no protocol payload — but that is still a connection to
+   equipment that may be running a process. The industrial set is opt-in per run
+   and is never part of the default sweep or of `+"`narc doctor`"+` for this reason.
+   If you are not sure the devices tolerate it, ask the controls engineer first.
+
+flags:
+`)
 		fs.PrintDefaults()
 	}
 	// Allow flags before and/or after the positional CIDR by repeatedly
@@ -178,18 +202,40 @@ func runJSON(cidr string, opts scan.Options, deadline time.Duration) error {
 	return ExitError{Code: code}
 }
 
+// parsePorts accepts numbers and named sets, mixed freely:
+//
+//	--ports 502,44818        just those two
+//	--ports ot               the industrial set
+//	--ports default,ot       both
+//
+// Named sets are here because "the industrial ports" is a thing an operator
+// wants to ask for, and making them type ten numbers guarantees they eventually
+// mistype one and conclude the device is down.
 func parsePorts(csv string) ([]int, error) {
+	seen := map[int]bool{}
 	var out []int
+	add := func(ports ...int) {
+		for _, n := range ports {
+			if !seen[n] {
+				seen[n] = true
+				out = append(out, n)
+			}
+		}
+	}
 	for _, p := range strings.Split(csv, ",") {
 		p = strings.TrimSpace(p)
 		if p == "" {
 			continue
 		}
+		if set, ok := scan.PortSet(strings.ToLower(p)); ok {
+			add(set...)
+			continue
+		}
 		n, err := strconv.Atoi(p)
 		if err != nil || n < 1 || n > 65535 {
-			return nil, fmt.Errorf("invalid port %q", p)
+			return nil, fmt.Errorf("invalid port %q (want a number 1-65535, or a set name: default, ot, all)", p)
 		}
-		out = append(out, n)
+		add(n)
 	}
 	return out, nil
 }

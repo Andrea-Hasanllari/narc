@@ -795,6 +795,33 @@ came back and what's still missing.
 
 ---
 
+### Industrial networks
+
+narc knows the OT protocols, so a plant network stops rendering its most
+important devices as anonymous port numbers: **Modbus/TCP**, **S7comm**,
+**EtherNet/IP**, **OPC UA**, **DNP3**, **BACnet/IP**, **PROFINET**, **OMRON
+FINS**, **Mitsubishi MELSEC**, **Niagara Fox**, **HART-IP**.
+
+Naming them isn't enough on its own — the default sweep probes ten IT ports and
+none of these, so a cell full of PLCs reports "nothing listening". Ask for the
+industrial set explicitly:
+
+```bash
+narc subnet 10.4.0.0/24 --ports ot            # industrial only
+narc subnet 10.4.0.0/24 --ports default,ot    # both
+```
+
+> ⚠️ **Before pointing this at live plant equipment.** Some PLCs and field
+> devices have small connection tables, and a few fault or drop existing
+> sessions when an unexpected connection arrives. narc completes a TCP handshake
+> and closes it — **it sends no protocol payload** — but that is still a
+> connection to something that may be running a process. The industrial set is
+> **opt-in per run** and is deliberately never part of the default sweep or of
+> `narc doctor`, which is enforced by a test rather than by good intentions. If
+> you aren't sure the devices tolerate it, ask the controls engineer first.
+
+---
+
 ## `subnet` flags
 
 | Flag | Default | Meaning |

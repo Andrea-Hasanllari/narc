@@ -19,6 +19,49 @@ import (
 // rdp, mysql, postgres, mssql, http-alt, telnet.
 var DefaultPorts = []int{22, 80, 443, 445, 3389, 3306, 5432, 1433, 8080, 23}
 
+// OTPorts is the industrial-protocol probe set. It is **not** part of
+// DefaultPorts and must never be added to it.
+//
+// On a plant network these are the ports that matter — a sweep that reports
+// "nothing listening" on a cell full of PLCs because it only looked at ssh and
+// http is worse than useless. But they are also the ports where probing carries
+// real risk: some PLCs and field devices have tiny connection tables, and a few
+// fault or drop their existing sessions when an unexpected connection arrives.
+// A diagnostic tool that stops a production line has done more damage than the
+// fault it was chasing.
+//
+// So this set is opt-in per run (`--ports ot`), never in `doctor`'s sweep, and
+// narc only ever completes a TCP handshake and closes — it sends no protocol
+// payload of its own. Reading a device's registers is a separate decision that
+// has not been made; see ROADMAP.md M7.7.
+var OTPorts = []int{
+	102,   // S7comm — Siemens S7 (ISO-TSAP)
+	502,   // Modbus/TCP
+	1911,  // Niagara Fox — Tridium building automation
+	2222,  // EtherNet/IP implicit I/O (usually UDP; TCP appears on some gear)
+	4840,  // OPC UA binary
+	9600,  // OMRON FINS
+	20000, // DNP3
+	44818, // EtherNet/IP explicit messaging (Allen-Bradley / Rockwell)
+	47808, // BACnet/IP (usually UDP; listed so a TCP listener is still named)
+	5007,  // Mitsubishi MELSEC / SLMP
+}
+
+// PortSet resolves a named probe set. Named sets exist so an operator can ask
+// for "the industrial ports" without memorising ten numbers and without narc
+// having to guess from the subnet what kind of site it is on.
+func PortSet(name string) ([]int, bool) {
+	switch name {
+	case "default":
+		return append([]int(nil), DefaultPorts...), true
+	case "ot", "industrial":
+		return append([]int(nil), OTPorts...), true
+	case "all":
+		return append(append([]int(nil), DefaultPorts...), OTPorts...), true
+	}
+	return nil, false
+}
+
 // DefaultMaxHosts bounds how many addresses one sweep will expand to. A
 // mistyped prefix is the likeliest way to hit it — /8 is 16.7M addresses and
 // any IPv6 prefix wider than /97 is beyond counting — so narc refuses up front

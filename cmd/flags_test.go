@@ -3,6 +3,7 @@ package cmd
 import (
 	"flag"
 	"io"
+	"narc/internal/scan"
 	"strings"
 	"testing"
 )
@@ -69,5 +70,40 @@ func TestAtLeastOne(t *testing.T) {
 		if !strings.Contains(err.Error(), "--close-wait") {
 			t.Errorf("error %q should name the flag", err)
 		}
+	}
+}
+
+func TestParsePortsNamedSets(t *testing.T) {
+	got, err := parsePorts("ot")
+	if err != nil {
+		t.Fatalf("ot: %v", err)
+	}
+	if len(got) != len(scan.OTPorts) {
+		t.Errorf("ot expanded to %d ports, want %d", len(got), len(scan.OTPorts))
+	}
+
+	// Mixing sets and numbers, with an overlap that must not duplicate: a
+	// duplicated port is a second probe to the same PLC, which is exactly what
+	// the OT caution exists to avoid.
+	got, err = parsePorts("default,ot,502,22")
+	if err != nil {
+		t.Fatalf("mixed: %v", err)
+	}
+	seen := map[int]bool{}
+	for _, p := range got {
+		if seen[p] {
+			t.Errorf("port %d appears twice", p)
+		}
+		seen[p] = true
+	}
+	if !seen[502] || !seen[22] {
+		t.Errorf("mixed set lost a port: %v", got)
+	}
+
+	if _, err := parsePorts("nope"); err == nil {
+		t.Error("an unknown set name was accepted")
+	}
+	if _, err := parsePorts("70000"); err == nil {
+		t.Error("an out-of-range port was accepted")
 	}
 }

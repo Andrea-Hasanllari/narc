@@ -28,6 +28,42 @@ var wellKnown = map[int]string{
 	1883: "mqtt", 5900: "vnc", 6379: "redis", 8000: "http-dev", 8080: "http-alt",
 	8443: "https-alt", 8883: "mqtts", 8888: "http-dev", 9090: "http-dev",
 	9100: "printer", 9200: "elasticsearch", 9443: "https-alt", 27017: "mongodb",
+
+	// Industrial protocols. Without these a plant network renders its most
+	// important devices as anonymous open ports — a cell full of PLCs shows up
+	// as "502/tcp" and nothing else, which tells an operator nothing they
+	// didn't already know. Naming costs nothing and sends nothing; probing them
+	// is a separate, gated decision (ROADMAP.md M7.7).
+	//
+	// Several are primarily UDP (EtherNet/IP implicit I/O, BACnet, PROFINET).
+	// They are listed anyway: narc only reaches this table for a port it found
+	// open over TCP, and a TCP listener on one of them is worth naming
+	// correctly rather than leaving blank.
+	102:   "s7comm",       // Siemens S7 over ISO-TSAP
+	502:   "modbus",       // Modbus/TCP
+	1911:  "niagara-fox",  // Tridium building automation
+	2222:  "ethernet-ip",  // EtherNet/IP implicit I/O
+	4840:  "opcua",        // OPC UA binary
+	5007:  "melsec",       // Mitsubishi MELSEC / SLMP
+	9600:  "omron-fins",   // OMRON FINS
+	20000: "dnp3",         // DNP3
+	34962: "profinet-rt",  // PROFINET RT
+	34963: "profinet-rta", // PROFINET RT alarm
+	34964: "profinet-cm",  // PROFINET context manager
+	44818: "ethernet-ip",  // EtherNet/IP explicit messaging
+	47808: "bacnet",       // BACnet/IP
+	5094:  "hart-ip",      // HART-IP
+}
+
+// IsOT reports whether a port is an industrial-protocol port narc knows. It
+// exists so callers can say "this host looks like plant equipment" without
+// hardcoding the list a second time.
+func IsOT(port int) bool { return otPorts[port] }
+
+var otPorts = map[int]bool{
+	102: true, 502: true, 1911: true, 2222: true, 4840: true, 5007: true,
+	5094: true, 9600: true, 20000: true, 34962: true, 34963: true,
+	34964: true, 44818: true, 47808: true,
 }
 
 // scanServices identifies each port's service, preferring nmap -sV and
