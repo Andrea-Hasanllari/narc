@@ -54,6 +54,10 @@ from Linux kernel surface (socket→PID attribution, netlink, the remediation ca
 that has no portable equivalent. Rationale and the full port surface:
 [PORTING.md](PORTING.md).
 
+**[examples.md](examples.md) is the fastest way in** — every use case organised by
+what just happened to you ("it's intermittent", "it worked yesterday", "two
+machines, one broken"), with real captured output and the exact next command.
+
 See [ROADMAP.md](ROADMAP.md) for the design and milestones, and
 [analysis.md](analysis.md) for the current known-issues list and ordered plan.
 [HANDOFF.md](HANDOFF.md) is the cold-start briefing: the environment knowledge that isn't
