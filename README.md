@@ -56,6 +56,8 @@ that has no portable equivalent. Rationale and the full port surface:
 
 See [ROADMAP.md](ROADMAP.md) for the design and milestones, and
 [analysis.md](analysis.md) for the current known-issues list and ordered plan.
+[HANDOFF.md](HANDOFF.md) is the cold-start briefing: the environment knowledge that isn't
+discoverable from the code, and the decisions that shouldn't be relitigated.
 
 ---
 
