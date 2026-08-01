@@ -21,6 +21,10 @@ func main() {
 		os.Exit(2)
 	}
 
+	// The build stamp lives in this package so `-X main.version` keeps working;
+	// commands that record it into an artefact read cmd.Version.
+	cmd.Version = version
+
 	var err error
 	switch os.Args[1] {
 	case "doctor":
@@ -37,6 +41,8 @@ func main() {
 		err = cmd.DB(os.Args[2:])
 	case "conns":
 		err = cmd.Conns(os.Args[2:])
+	case "bundle":
+		err = cmd.Bundle(os.Args[2:])
 	case "caps":
 		err = cmd.Caps(os.Args[2:])
 	case "snapshots":
@@ -90,6 +96,8 @@ commands:
   conns              socket/connection inspector — owning process + anomalies
                      (CLOSE_WAIT pileups, port exhaustion, SYN storms) — read-only
                      (--watch for a live panel)
+  bundle             everything narc can determine, in one emailable file —
+                     including what it could NOT determine
   caps               what this build can do on this host, and what it can't
   log <CIDR>         the stored sweeps for a network, and what changed at each
   diff <CIDR> [a b]  the full difference between two stored sweeps

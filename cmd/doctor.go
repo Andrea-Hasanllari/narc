@@ -18,6 +18,11 @@ import (
 // it so scripts and cron can branch on severity: 0 clean, 1 warnings, 2 critical.
 type ExitError struct{ Code int }
 
+// Version is narc's build stamp, copied here from main at startup. It lives in
+// main so build.sh's `-X main.version` keeps working; commands that need to
+// record which narc produced an artefact (bundle) read it from here.
+var Version = "dev"
+
 func (e ExitError) Error() string { return fmt.Sprintf("exit status %d", e.Code) }
 
 var (
