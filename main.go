@@ -41,6 +41,8 @@ func main() {
 		err = cmd.DB(os.Args[2:])
 	case "conns":
 		err = cmd.Conns(os.Args[2:])
+	case "conflicts":
+		err = cmd.Conflicts(os.Args[2:])
 	case "baseline":
 		err = cmd.Baseline(os.Args[2:])
 	case "drift":
@@ -100,6 +102,8 @@ commands:
   conns              socket/connection inspector — owning process + anomalies
                      (CLOSE_WAIT pileups, port exhaustion, SYN storms) — read-only
                      (--watch for a live panel)
+  conflicts          duplicate IPs, stolen addresses, netmask disagreements —
+                     the "it's intermittent" faults, from the ARP cache
   baseline           record this machine's posture while it's known good
   drift              what changed since the baseline — appeared, vanished,
                      changed identity (never reachability flap)

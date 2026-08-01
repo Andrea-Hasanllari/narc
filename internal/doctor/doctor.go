@@ -173,6 +173,7 @@ func Run(ctx context.Context, opts Options) *Report {
 	checks := []check{
 		{"capabilities", checkCapabilities},
 		{"link", checkLink},
+		{"conflicts", checkConflicts},
 		{"sockets", checkSockets},
 		{"gateway", checkGateway},
 		{"dns", checkDNS},

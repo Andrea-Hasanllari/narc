@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"narc/internal/conflict"
 	"narc/internal/conns"
 	"narc/internal/db"
 	"narc/internal/hostdetail"
@@ -474,6 +475,60 @@ func linkSeverity(s nic.Severity) Severity {
 	case nic.Critical:
 		return Critical
 	case nic.Warning:
+		return Warning
+	default:
+		return Info
+	}
+}
+
+// checkConflicts maps address conflicts onto findings. It reads the ARP cache
+// this run has already populated — the gateway check above ARPs the gateway,
+// and any sweep fills in the rest — so it sends nothing of its own.
+//
+// The window is short here for the same reason as the link check: doctor is
+// fast triage and the checks run concurrently. A duplicate address flaps
+// continuously, so a second is enough to catch one; `narc conflicts --interval
+// 10s` is the follow-up when someone suspects a slower one.
+func checkConflicts(ctx context.Context, r *Report, _ Options) {
+	ok, detail := conflict.Support()
+	if !ok {
+		r.skip("conflict check: %s", detail)
+		return
+	}
+
+	o := conflict.DefaultOptions()
+	o.Interval, o.Samples = time.Second, 3
+	o.Iface, o.Subnet = r.Iface, r.Subnet
+	o.LocalIPs = conflict.LocalIPv4()
+
+	rep := conflict.Collect(ctx, o)
+
+	var found int
+	for _, f := range rep.Findings {
+		// Shared MACs and recognised failovers are notes for the dedicated
+		// command's benefit. On doctor's front page they are noise: every
+		// network with a router or a redundant gateway would carry them
+		// permanently, and a permanent finding is one people learn to ignore.
+		if f.Severity == conflict.Info {
+			continue
+		}
+		found++
+		r.add(NewFinding(conflictSeverity(f.Severity), "address", f.Title, f.Remedy).
+			WithDetail("%s (evidence: %s)", f.Detail, f.Evidence))
+	}
+	if found == 0 && rep.Neighbors > 0 {
+		r.ok("%d neighbour(s), no address conflicts", rep.Neighbors)
+	}
+	for _, s := range rep.Skipped {
+		r.skip("conflict check: %s", s)
+	}
+}
+
+func conflictSeverity(s conflict.Severity) Severity {
+	switch s {
+	case conflict.Critical:
+		return Critical
+	case conflict.Warning:
 		return Warning
 	default:
 		return Info

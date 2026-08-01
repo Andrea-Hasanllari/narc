@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"sync"
 
+	"narc/internal/conflict"
 	"narc/internal/conns"
 	"narc/internal/nic"
 	"narc/internal/path"
@@ -34,7 +35,7 @@ func Supported() bool { return runtime.GOOS == "linux" }
 // Capabilities probes every OS- and dependency-gated facility narc uses. Cheap
 // enough to call on startup: two syscalls and a PATH lookup.
 func Capabilities() []Capability {
-	return []Capability{icmpCap(), pathCap(), neighborCap(), linkCap(), socketCap(), nmapCap()}
+	return []Capability{icmpCap(), pathCap(), neighborCap(), conflictCap(), linkCap(), socketCap(), nmapCap()}
 }
 
 // Missing returns only the capabilities that aren't available, for callers that
@@ -115,6 +116,20 @@ func linkCap() Capability {
 		Available: ok,
 		Detail:    detail,
 		Impact:    "narc nic is unavailable: no wire errors, duplex mismatch or link flap — a failing cable would read as a healthy host",
+	}
+}
+
+// conflictCap covers address-conflict detection. It shares the ARP cache with
+// mac-attribution, so it is listed separately only because its absence costs
+// something different: not a blank column, but a whole class of "it's
+// intermittent" faults going unnamed.
+func conflictCap() Capability {
+	ok, detail := conflict.Support()
+	return Capability{
+		Name:      "address-conflicts",
+		Available: ok,
+		Detail:    detail,
+		Impact:    "narc conflicts is unavailable: duplicate IPs, stolen addresses and netmask disagreements go undetected",
 	}
 }
 
