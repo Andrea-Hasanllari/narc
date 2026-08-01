@@ -28,6 +28,25 @@ func hostname() string {
 // locateNetwork fills in where this machine sits: its default route, the subnet
 // on that interface, and its DNS resolvers. Best-effort — every consumer below
 // handles the empty case by skipping and saying so.
+// Location is where this machine sits on the network: the facts every other
+// check is relative to. It is exported for callers that want those facts
+// without paying for a full doctor run — `narc baseline` records them, and
+// `narc drift` re-reads them to compare. Nothing here sends a packet; it is the
+// route table, the interface's addresses and resolv.conf.
+type Location struct {
+	Iface     string   `json:"iface,omitempty"`
+	Subnet    string   `json:"subnet,omitempty"`
+	Gateway   string   `json:"gateway,omitempty"`
+	Resolvers []string `json:"resolvers,omitempty"`
+}
+
+// Locate reads this host's position on the network.
+func Locate() Location {
+	var r Report
+	locateNetwork(&r)
+	return Location{Iface: r.Iface, Subnet: r.Subnet, Gateway: r.Gateway, Resolvers: r.Resolvers}
+}
+
 func locateNetwork(r *Report) {
 	iface, gw, ok := defaultRoute()
 	if ok {

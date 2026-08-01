@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"time"
 
+	"narc/internal/baseline"
 	"narc/internal/bundle"
 	"narc/internal/conns"
 	"narc/internal/doctor"
@@ -109,6 +110,7 @@ flags:
 	// than the interactive default is affordable and catches more — this is the
 	// one collection that cannot be repeated cheaply from off-site.
 	t0 = time.Now()
+	var links []nic.Link
 	if ok, detail := nic.Support(); !ok {
 		b.Unknown("physical layer", detail, "run narc on the affected Linux host itself")
 	} else {
@@ -120,6 +122,7 @@ flags:
 		}
 		b.Ran("nic", "nic.json", time.Since(t0), err)
 		if err == nil {
+			links = nrep.Links
 			for _, s := range nrep.Skipped {
 				b.Unknown("physical-layer check", s, "narc nic --interval 30s")
 			}
@@ -127,12 +130,19 @@ flags:
 		}
 	}
 
-	// conns: sockets and their owners.
+	// conns: sockets and their owners. Listeners are included because the
+	// exposure surface — what this machine is accepting connections on — is one
+	// of the first things an off-site reader wants, and it is what drift below
+	// compares against.
 	t0 = time.Now()
+	var sockets []conns.Socket
 	if ok, detail := conns.Support(); !ok {
 		b.Unknown("socket table", detail, "run narc on the affected Linux host itself")
 	} else {
-		c, err := conns.Local(conns.DefaultOptions())
+		copts := conns.DefaultOptions()
+		copts.IncludeListen = true
+		copts.IncludeUDP = true
+		c, err := conns.Local(copts)
 		var crep *conns.Report
 		if err == nil {
 			defer c.Close()
@@ -143,7 +153,31 @@ flags:
 		}
 		b.Ran("conns", "conns.json", time.Since(t0), err)
 		if err == nil {
+			sockets = crep.Sockets
 			sum.Sections = append(sum.Sections, connsSection(crep))
+		}
+	}
+
+	// drift: what changed since this machine was known good. This is the one
+	// section that can turn a bundle full of plausible-looking facts into an
+	// answer, because on a static network the thing that changed is usually the
+	// thing that broke.
+	t0 = time.Now()
+	if base, err := baseline.Load(baseline.DefaultName); err != nil {
+		b.Unknown("what changed since this machine was known good",
+			"no baseline is stored on this host, so narc can only describe the present",
+			"narc baseline save   (run it while the machine is working, not during the outage)")
+	} else {
+		// No sweep here, for the same reason bundle never sweeps. Host-level
+		// drift is recorded as unchecked inside the report.
+		drep := base.Compare(links, sockets, nil)
+		err := b.AddJSON("drift.json", drep)
+		b.Ran("drift", "drift.json", time.Since(t0), err)
+		if err == nil {
+			for _, u := range drep.Unchecked {
+				b.Unknown("drift comparison", u, "")
+			}
+			sum.Sections = append(sum.Sections, driftSection(drep, base))
 		}
 	}
 
@@ -158,10 +192,6 @@ flags:
 		"narc bundle does not sweep the network — a sweep sends packets, which is not "+
 			"always acceptable on a production or OT segment without asking first",
 		"narc subnet <CIDR> --json")
-	b.Unknown("historical baseline",
-		"this is a single point in time; narc cannot say what changed unless a "+
-			"previous sweep of the same network exists on this host",
-		"narc log <CIDR>")
 
 	sum.Unknowns = b.Manifest.Unknowns
 	b.AddText("summary.md", sum.Render())
@@ -252,6 +282,34 @@ func nicSection(r *nic.Report) bundle.Section {
 		})
 	}
 	return s
+}
+
+func driftSection(r *baseline.Report, b *baseline.Baseline) bundle.Section {
+	s := bundle.Section{Title: "Drift since the baseline"}
+	s.Lead = fmt.Sprintf("Compared against baseline %q, taken %s%s. %d difference(s).",
+		r.Baseline, r.Age, noteSuffix(b), len(r.Changes))
+	if len(r.Changes) == 0 {
+		s.Lead += " Nothing about this machine's posture has changed since it was known good."
+	}
+	for _, c := range r.Changes {
+		s.Items = append(s.Items, bundle.Item{
+			// Drift is a fact, not a severity: whether a new listening port is
+			// benign is the reader's call, and narc marking it "critical" would
+			// be guessing at something it cannot know.
+			Severity: string(c.Kind),
+			Title:    c.Area + ": " + c.Subject,
+			Detail:   c.Detail,
+			Evidence: c.Why,
+		})
+	}
+	return s
+}
+
+func noteSuffix(b *baseline.Baseline) string {
+	if b.Note == "" {
+		return ""
+	}
+	return " (" + b.Note + ")"
 }
 
 func connsSection(r *conns.Report) bundle.Section {

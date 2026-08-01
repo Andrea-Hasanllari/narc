@@ -1,0 +1,367 @@
+package cmd
+
+import (
+	"context"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"os"
+	"os/signal"
+	"syscall"
+
+	"narc/internal/baseline"
+	"narc/internal/conns"
+	"narc/internal/nic"
+	"narc/internal/scan"
+)
+
+// Baseline implements `narc baseline <save|list|rm|show>`.
+func Baseline(args []string) error {
+	if len(args) == 0 {
+		baselineUsage()
+		return fmt.Errorf("need a subcommand")
+	}
+	switch args[0] {
+	case "save":
+		return baselineSave(args[1:])
+	case "list", "ls":
+		return baselineList(args[1:])
+	case "rm", "remove":
+		return baselineRemove(args[1:])
+	case "show":
+		return baselineShow(args[1:])
+	default:
+		baselineUsage()
+		return fmt.Errorf("unknown subcommand %q", args[0])
+	}
+}
+
+func baselineUsage() {
+	fmt.Fprint(os.Stderr, `usage: narc baseline <save|list|show|rm>
+
+Records what this machine's network posture looks like while it is known good,
+so `+"`narc drift`"+` can later say what changed.
+
+An industrial network is the ideal case for this because it is static: the same
+devices, the same open ports, every day for years. On a network like that,
+anything new is either the fault or the cause of it — and nobody remembers what
+the port list looked like eight months ago.
+
+**Take the baseline the day the line is signed off and working.** That is the
+whole trick; a baseline captured during an outage records the outage.
+
+  narc baseline save                      capture this host's posture
+  narc baseline save --sweep 10.4.0.0/24  also inventory the segment
+  narc baseline save --name pre-upgrade   keep more than one
+  narc baseline list                      what's stored
+  narc baseline show [name]               print one as JSON
+  narc baseline rm <name>                 delete one
+
+Sweeping is opt-in and needs a CIDR: it sends packets, and on a production or
+OT segment that is not narc's decision to make unasked.
+
+`)
+}
+
+func baselineSave(args []string) error {
+	fs := flag.NewFlagSet("baseline save", flag.ContinueOnError)
+	var (
+		name  = fs.String("name", baseline.DefaultName, "baseline name")
+		note  = fs.String("note", "", "free-text note — why this state is the reference")
+		sweep = fs.String("sweep", "", "also inventory this CIDR (sends packets)")
+		force = fs.Bool("force", false, "replace an existing baseline of the same name")
+	)
+	fs.Usage = baselineUsage
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if err := baseline.ValidName(*name); err != nil {
+		return err
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	links, listeners, err := capturePosture(ctx)
+	if err != nil {
+		return err
+	}
+
+	var hosts []scan.Host
+	if *sweep != "" {
+		hosts, err = sweepHosts(ctx, *sweep)
+		if err != nil {
+			return fmt.Errorf("sweeping %s: %w", *sweep, err)
+		}
+	}
+
+	host, _ := os.Hostname()
+	b := baseline.Capture(*name, *note, host, Version, links, listeners, *sweep, hosts)
+
+	p, err := baseline.Save(b, *force)
+	if err != nil {
+		return err
+	}
+
+	fmt.Printf("%s baseline %s\n", dGreen.Render("✓"), dCyan.Render(*name))
+	fmt.Printf("  %s\n", dDim.Render(fmt.Sprintf(
+		"%d interface(s), %d listener(s)%s", len(b.Links), len(b.Listeners), sweptSuffix(b))))
+	fmt.Printf("  %s\n", dDim.Render(p))
+	if *sweep == "" {
+		fmt.Printf("  %s\n", dDim.Render(
+			"no subnet inventory — pass --sweep <CIDR> to detect devices appearing or vanishing"))
+	}
+	fmt.Printf("  %s\n", dRemedy.Render("→ compare against it later with: narc drift"))
+	return nil
+}
+
+func sweptSuffix(b *baseline.Baseline) string {
+	if b.Sweep == nil {
+		return ""
+	}
+	return fmt.Sprintf(", %d host(s) on %s", len(b.Sweep.Hosts), b.Sweep.CIDR)
+}
+
+// capturePosture reads the two local collectors a baseline is built from.
+// Failure here is fatal rather than partial: a baseline missing half the
+// machine would later report every absent thing as drift.
+func capturePosture(ctx context.Context) ([]nic.Link, []conns.Socket, error) {
+	var links []nic.Link
+	if ok, _ := nic.Support(); ok {
+		s, err := nic.Collect(nic.DefaultOptions())
+		if err != nil {
+			return nil, nil, fmt.Errorf("reading interfaces: %w", err)
+		}
+		links = s.Links
+	}
+
+	o := conns.DefaultOptions()
+	o.IncludeListen = true // the exposure surface is the point
+	o.IncludeUDP = true
+	c, err := conns.Local(o)
+	if err != nil {
+		return nil, nil, fmt.Errorf("reading sockets: %w", err)
+	}
+	defer c.Close()
+	rep, err := c.Collect(ctx)
+	if err != nil {
+		return nil, nil, fmt.Errorf("reading sockets: %w", err)
+	}
+	return links, rep.Sockets, nil
+}
+
+func sweepHosts(ctx context.Context, cidr string) ([]scan.Host, error) {
+	o := scan.DefaultOptions()
+	o.Privileged = os.Geteuid() == 0
+	sc, err := scan.New(cidr, o)
+	if err != nil {
+		return nil, err
+	}
+	var hosts []scan.Host
+	for h := range sc.Run(ctx) {
+		hosts = append(hosts, h)
+	}
+	// Finalize fills MACs from the ARP table the sweep itself populated and
+	// flags multi-ip hosts; it mutates in place rather than returning.
+	scan.Finalize(hosts)
+	return hosts, nil
+}
+
+func baselineList(args []string) error {
+	fs := flag.NewFlagSet("baseline list", flag.ContinueOnError)
+	jsonOut := fs.Bool("json", false, "machine-readable")
+	fs.Usage = baselineUsage
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	entries, err := baseline.List()
+	if err != nil {
+		return err
+	}
+	if *jsonOut {
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		return enc.Encode(entries)
+	}
+	if len(entries) == 0 {
+		fmt.Println("no baselines stored")
+		fmt.Printf("%s\n", dRemedy.Render("→ take one while the machine is known good: narc baseline save"))
+		return nil
+	}
+	fmt.Printf("%s\n", dDim.Render(fmt.Sprintf("%-16s %-20s %-10s %-9s %s",
+		"NAME", "CAPTURED", "LINKS", "LISTENERS", "SWEEP")))
+	for _, e := range entries {
+		fmt.Printf("%s %s %s %s %s\n",
+			padRight(e.Name, 16),
+			padRight(e.Captured.Format("2006-01-02 15:04"), 20),
+			padRight(fmt.Sprint(e.Links), 10),
+			padRight(fmt.Sprint(e.Ports), 9),
+			nzDash(e.Sweep))
+		if e.Note != "" {
+			fmt.Printf("  %s\n", dDim.Render(e.Note))
+		}
+	}
+	fmt.Printf("\n%s\n", dDim.Render(baseline.Dir()))
+	return nil
+}
+
+func baselineShow(args []string) error {
+	name := baseline.DefaultName
+	if len(args) > 0 {
+		name = args[0]
+	}
+	b, err := baseline.Load(name)
+	if err != nil {
+		return err
+	}
+	enc := json.NewEncoder(os.Stdout)
+	enc.SetIndent("", "  ")
+	return enc.Encode(b)
+}
+
+func baselineRemove(args []string) error {
+	if len(args) == 0 {
+		return fmt.Errorf("need a baseline name: narc baseline rm <name>")
+	}
+	if err := baseline.Remove(args[0]); err != nil {
+		return err
+	}
+	fmt.Printf("%s removed baseline %s\n", dGreen.Render("✓"), args[0])
+	return nil
+}
+
+// Drift implements `narc drift`: what changed since the machine was known good.
+func Drift(args []string) error {
+	fs := flag.NewFlagSet("drift", flag.ContinueOnError)
+	var (
+		name    = fs.String("baseline", baseline.DefaultName, "which baseline to compare against")
+		sweep   = fs.String("sweep", "", "re-inventory this CIDR to compare hosts (defaults to the baseline's own CIDR)")
+		noSweep = fs.Bool("no-sweep", false, "skip the sweep even if the baseline has one")
+		jsonOut = fs.Bool("json", false, "machine-readable")
+	)
+	fs.Usage = func() {
+		fmt.Fprint(os.Stderr, `usage: narc drift [--baseline name]
+
+Compares this machine against a baseline taken while it was known good, and
+reports what appeared, what vanished, and what changed identity.
+
+What it will NOT report is reachability: a host that missed a ping is not drift,
+it is a host that missed a ping. Drift means identity or exposure — the same
+rule `+"`narc diff`"+` uses, and the same code.
+
+A new listening port is the highest-value line this command prints: it is how
+new software, a re-imaged device or an unapproved service announces itself on a
+network that is supposed to be static.
+
+Interface error counters are compared as growth since the baseline, which
+answers a question `+"`narc nic`"+` structurally cannot: it only ever compares two
+samples seconds apart, so a cable that has been degrading for months is
+invisible to it and obvious here.
+
+exit status: 0 no drift · 1 drift found · 2 no baseline to compare against
+
+examples:
+  narc drift
+  narc drift --baseline pre-upgrade
+  narc drift --json | jq '.changes[] | select(.area=="listener")'
+
+flags:
+`)
+		fs.PrintDefaults()
+	}
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	b, err := baseline.Load(*name)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "narc drift: %v\n", err)
+		return ExitError{Code: 2}
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	links, listeners, err := capturePosture(ctx)
+	if err != nil {
+		return err
+	}
+
+	var hosts []scan.Host
+	cidr := *sweep
+	if cidr == "" && b.Sweep != nil {
+		cidr = b.Sweep.CIDR
+	}
+	if cidr != "" && !*noSweep {
+		hosts, err = sweepHosts(ctx, cidr)
+		if err != nil {
+			return fmt.Errorf("sweeping %s: %w", cidr, err)
+		}
+	}
+
+	rep := b.Compare(links, listeners, hosts)
+
+	if *jsonOut {
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(rep); err != nil {
+			return err
+		}
+	} else {
+		printDrift(rep, b)
+	}
+
+	if len(rep.Changes) > 0 {
+		return ExitError{Code: 1}
+	}
+	return nil
+}
+
+func printDrift(r *baseline.Report, b *baseline.Baseline) {
+	fmt.Printf("%s %s %s   %s\n",
+		dTitle.Render("narc"), dDim.Render("· drift ·"), dCyan.Render(r.Baseline),
+		dDim.Render("taken "+r.Age))
+	if b.Note != "" {
+		fmt.Printf("  %s\n", dDim.Render(b.Note))
+	}
+
+	if len(r.Changes) == 0 {
+		fmt.Printf("\n%s %s\n", dGreen.Render("✓"),
+			"nothing has changed since the baseline")
+	} else {
+		fmt.Println()
+		for i, c := range r.Changes {
+			mark := dYellow.Render("~")
+			switch c.Kind {
+			case "appeared":
+				mark = dRed.Render("+")
+			case "vanished":
+				mark = dRed.Render("-")
+			case "grown":
+				mark = dYellow.Render("↑")
+			}
+			fmt.Printf("%2d  %s %s %s\n", i+1, mark,
+				padRight(dDim.Render(c.Area), 9), c.Subject)
+			fmt.Printf("      %s\n", c.Detail)
+			if c.Why != "" {
+				fmt.Printf("      %s\n", dDim.Render(c.Why))
+			}
+		}
+	}
+
+	// Never let a short list read as "nothing drifted" when narc only looked at
+	// part of the picture.
+	if len(r.Unchecked) > 0 {
+		fmt.Println()
+		for _, u := range r.Unchecked {
+			fmt.Printf("%s %s\n", dDim.Render("·"), dDim.Render("not compared: "+u))
+		}
+	}
+}
+
+func nzDash(s string) string {
+	if s == "" {
+		return "—"
+	}
+	return s
+}

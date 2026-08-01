@@ -41,6 +41,10 @@ func main() {
 		err = cmd.DB(os.Args[2:])
 	case "conns":
 		err = cmd.Conns(os.Args[2:])
+	case "baseline":
+		err = cmd.Baseline(os.Args[2:])
+	case "drift":
+		err = cmd.Drift(os.Args[2:])
 	case "bundle":
 		err = cmd.Bundle(os.Args[2:])
 	case "caps":
@@ -96,6 +100,9 @@ commands:
   conns              socket/connection inspector — owning process + anomalies
                      (CLOSE_WAIT pileups, port exhaustion, SYN storms) — read-only
                      (--watch for a live panel)
+  baseline           record this machine's posture while it's known good
+  drift              what changed since the baseline — appeared, vanished,
+                     changed identity (never reachability flap)
   bundle             everything narc can determine, in one emailable file —
                      including what it could NOT determine
   caps               what this build can do on this host, and what it can't
