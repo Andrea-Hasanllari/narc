@@ -14,6 +14,7 @@ narc's value is depth of diagnosis, and the depth is all kernel surface:
 
 | Capability | Linux mechanism | Portable equivalent |
 |---|---|---|
+| **physical-layer faults** | `/sys/class/net/*/statistics` (CRC, late collisions, carrier) | partial and weaker: macOS `netstat -i` and Windows `Get-NetAdapterStatistics` expose no reliable late-collision counter, which is the signal the duplex-mismatch finding rests on |
 | socket → **owning process** | `/proc/net/*` inode ⋈ `/proc/<pid>/fd` | none — you'd shell out to `lsof`, and lowest-common-denominator APIs carry no PID |
 | socket → **owning service** | netlink `INET_DIAG_CGROUP_ID` ⋈ `/sys/fs/cgroup` | none, and nothing close — this is a cgroup-v2 concept |
 | fast socket enumeration | netlink `sock_diag` | none |
@@ -43,15 +44,18 @@ adding the matching `_<goos>.go` files below — nothing else.
 internal/scan/neigh_linux.go     neighborTable()  NeighborSupport()   ARP / IP→MAC
 internal/scan/neigh_other.go     ← stub for !linux
 
+internal/nic/read_linux.go       Collect() Run()  Support()           link state + driver counters
+internal/nic/read_other.go       ← stub for !linux
+
 internal/conns/local_linux.go    newLocal()       Support()           socket table + PID
 internal/conns/netlink_linux.go  netlinkSockets()                     socket table via sock_diag
 internal/conns/cgroup_linux.go   attributeUnits()                     socket → systemd unit
 internal/conns/local_other.go    ← stub for !linux
 ```
 
-The last two have no `_other.go` counterpart on purpose: nothing outside `_linux.go` calls
-them, so the `GOOS=darwin` build lint already proves the boundary holds. Add a stub only if a
-cross-platform file ever needs to call them.
+`netlink_linux.go` and `cgroup_linux.go` have no `_other.go` counterpart on purpose: nothing
+outside a `_linux.go` file calls them, so the `GOOS=darwin` build lint already proves the
+boundary holds. Add a stub only if a cross-platform file ever needs to call them.
 
 Find them all with:
 
@@ -64,6 +68,7 @@ Two other things are OS-coupled but *not* build-tagged, and a porter must handle
 | What | Where | Note |
 |---|---|---|
 | Raw-socket ICMP privilege model | `internal/scan/scan.go` (`SetPrivileged`) | root/`CAP_NET_RAW` on Linux; differs elsewhere. Reported at runtime by `platform.Capabilities()`, not at compile time. |
+| Physical remedy catalog | `internal/nic/nic.go` (the `judge*` functions) | Plain strings — `ethtool -G`, "replace the patch cable", "re-route away from the VFD". Ethernet-specific as well as Linux-specific; a port needs its own, and the compiler will **not** catch this. |
 | Remedy catalog | `internal/conns/conns.go` (`analyze`, `restartCommand`, `restartAdvice`) | Plain strings — `systemctl`, `net.ipv4.*`. A port needs its own catalog; the compiler will **not** catch this. `restartCommand` also encodes systemd's unit model (scopes aren't restartable, user units need `--user`), which has no equivalent elsewhere. |
 
 ---

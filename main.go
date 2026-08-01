@@ -29,6 +29,8 @@ func main() {
 		err = cmd.Why(os.Args[2:])
 	case "path":
 		err = cmd.Path(os.Args[2:])
+	case "nic":
+		err = cmd.Nic(os.Args[2:])
 	case "subnet":
 		err = cmd.Subnet(os.Args[2:])
 	case "db":
@@ -80,6 +82,8 @@ commands:
                      TLS, app, dependency — and name the one that broke
   path <host>        hops, real path MTU (incl. silent blackholes), and whether
                      the resolvers agree — no root needed
+  nic                the physical layer every other command sits on: wire
+                     errors, duplex mismatch, link flap — no root needed
   subnet <CIDR|IP>   live L2/L3 sweep dashboard (ICMP + TCP + DNS + ARP)
   db <engine> <conn> database-health report (sessions, locks, repl) — read-only
                      engines: pg · mysql · mssql   (--watch for a live panel)

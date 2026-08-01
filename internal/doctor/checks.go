@@ -13,6 +13,7 @@ import (
 	"narc/internal/conns"
 	"narc/internal/db"
 	"narc/internal/hostdetail"
+	"narc/internal/nic"
 	"narc/internal/platform"
 	"narc/internal/scan"
 )
@@ -401,4 +402,61 @@ func engineFromDSN(dsn string) string {
 		return ""
 	}
 	return scheme
+}
+
+// checkLink maps the physical layer onto findings. It is the only check that
+// looks *below* the IP stack, and it exists because every other check in this
+// file will happily report a machine on a failing cable as healthy — the frames
+// that survive are perfectly good frames.
+//
+// The sampling window is deliberately shorter here than `narc nic`'s own
+// default: doctor is a fast triage sweep, and the checks run concurrently, so
+// one second of overlap costs nothing against the slowest check. A shorter
+// window sees fewer errors, which is the right trade for triage — anything bad
+// enough to matter shows up in a second, and `narc nic --interval 10s` is the
+// follow-up for an intermittent fault.
+func checkLink(ctx context.Context, r *Report, _ Options) {
+	ok, detail := nic.Support()
+	if !ok {
+		r.skip("link check: %s", detail)
+		return
+	}
+
+	o := nic.DefaultOptions()
+	o.Interval = time.Second
+	rep, err := nic.Run(ctx, o)
+	if err != nil {
+		r.skip("link check: %v", err)
+		return
+	}
+
+	var faults int
+	for _, f := range rep.Findings {
+		// nic reports unused ports and negotiated speed as notes for its own
+		// table. On doctor's front page they are noise: nobody triaging an
+		// outage needs to be told a spare NIC has no cable in it.
+		if f.Severity == nic.Info {
+			continue
+		}
+		faults++
+		r.add(NewFinding(linkSeverity(f.Severity), "link", f.Title, f.Remedy).
+			WithDetail("%s (evidence: %s)", f.Detail, f.Evidence))
+	}
+
+	if faults == 0 {
+		r.ok("%d link(s) with no physical-layer errors", len(rep.Links))
+	}
+}
+
+// linkSeverity maps nic's severity onto doctor's. They are deliberately the
+// same three levels; the mapping exists so nic stays free of a doctor import.
+func linkSeverity(s nic.Severity) Severity {
+	switch s {
+	case nic.Critical:
+		return Critical
+	case nic.Warning:
+		return Warning
+	default:
+		return Info
+	}
 }

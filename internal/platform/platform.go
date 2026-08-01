@@ -14,6 +14,7 @@ import (
 	"sync"
 
 	"narc/internal/conns"
+	"narc/internal/nic"
 	"narc/internal/path"
 	"narc/internal/scan"
 )
@@ -33,7 +34,7 @@ func Supported() bool { return runtime.GOOS == "linux" }
 // Capabilities probes every OS- and dependency-gated facility narc uses. Cheap
 // enough to call on startup: two syscalls and a PATH lookup.
 func Capabilities() []Capability {
-	return []Capability{icmpCap(), pathCap(), neighborCap(), socketCap(), nmapCap()}
+	return []Capability{icmpCap(), pathCap(), neighborCap(), linkCap(), socketCap(), nmapCap()}
 }
 
 // Missing returns only the capabilities that aren't available, for callers that
@@ -100,6 +101,20 @@ func neighborCap() Capability {
 		Available: ok,
 		Detail:    detail,
 		Impact:    "the MAC column stays empty and the multi-ip flag can never fire",
+	}
+}
+
+// linkCap covers the physical layer. It is listed separately from the others
+// because its absence is uniquely misleading: without it every remaining check
+// still passes on a machine whose cable is failing, and narc would report that
+// machine as healthy.
+func linkCap() Capability {
+	ok, detail := nic.Support()
+	return Capability{
+		Name:      "link-counters",
+		Available: ok,
+		Detail:    detail,
+		Impact:    "narc nic is unavailable: no wire errors, duplex mismatch or link flap — a failing cable would read as a healthy host",
 	}
 }
 
