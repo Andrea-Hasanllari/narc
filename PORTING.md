@@ -15,7 +15,8 @@ narc's value is depth of diagnosis, and the depth is all kernel surface:
 | Capability | Linux mechanism | Portable equivalent |
 |---|---|---|
 | socket → **owning process** | `/proc/net/*` inode ⋈ `/proc/<pid>/fd` | none — you'd shell out to `lsof`, and lowest-common-denominator APIs carry no PID |
-| fast socket enumeration | netlink `sock_diag` (planned) | none |
+| socket → **owning service** | netlink `INET_DIAG_CGROUP_ID` ⋈ `/sys/fs/cgroup` | none, and nothing close — this is a cgroup-v2 concept |
+| fast socket enumeration | netlink `sock_diag` | none |
 | MAC per IP | `/proc/net/arp` | per-OS: `sysctl NET_RT_FLAGS` (BSD/macOS), `GetIpNetTable` (Windows) |
 | remediation advice | `systemctl`, `net.ipv4.*`, `ulimit -n` | none — each OS needs its own catalog written by someone who knows it |
 | half-open dead-peer detection (planned) | `tcp_info` via netlink | none |
@@ -42,9 +43,15 @@ adding the matching `_<goos>.go` files below — nothing else.
 internal/scan/neigh_linux.go     neighborTable()  NeighborSupport()   ARP / IP→MAC
 internal/scan/neigh_other.go     ← stub for !linux
 
-internal/conns/linux.go          newLocal()       Support()           socket table + PID
+internal/conns/local_linux.go    newLocal()       Support()           socket table + PID
+internal/conns/netlink_linux.go  netlinkSockets()                     socket table via sock_diag
+internal/conns/cgroup_linux.go   attributeUnits()                     socket → systemd unit
 internal/conns/local_other.go    ← stub for !linux
 ```
+
+The last two have no `_other.go` counterpart on purpose: nothing outside `_linux.go` calls
+them, so the `GOOS=darwin` build lint already proves the boundary holds. Add a stub only if a
+cross-platform file ever needs to call them.
 
 Find them all with:
 
@@ -57,7 +64,7 @@ Two other things are OS-coupled but *not* build-tagged, and a porter must handle
 | What | Where | Note |
 |---|---|---|
 | Raw-socket ICMP privilege model | `internal/scan/scan.go` (`SetPrivileged`) | root/`CAP_NET_RAW` on Linux; differs elsewhere. Reported at runtime by `platform.Capabilities()`, not at compile time. |
-| Remedy catalog | `internal/conns/conns.go` (`analyze`) | Plain strings — `systemctl`, `net.ipv4.*`. A port needs its own catalog; the compiler will **not** catch this. |
+| Remedy catalog | `internal/conns/conns.go` (`analyze`, `restartCommand`, `restartAdvice`) | Plain strings — `systemctl`, `net.ipv4.*`. A port needs its own catalog; the compiler will **not** catch this. `restartCommand` also encodes systemd's unit model (scopes aren't restartable, user units need `--user`), which has no equivalent elsewhere. |
 
 ---
 

@@ -26,7 +26,10 @@ narc · doctor · fedora · 192.168.1.0/24 · via wlp3s0   1s
 </details>
 
 That recording is real output against a genuine socket leak — reproduce it with
-[`docs/demo/record.sh`](docs/demo/).
+[`docs/demo/record.sh`](docs/demo/). It is recorded inside a container, which is why the
+remedy reads `systemctl restart <svc>`: unit attribution needs the host's cgroup tree, and a
+container can't see it. On a real host that line names the actual unit — see
+[who owns a socket](#conns--socket--connection-inspector).
 
 No daemon, no database, no install — one static Go binary you carry on a USB stick.
 Every finding comes with a fix, and **narc never runs it for you**: it diagnoses,
@@ -688,25 +691,43 @@ sudo narc conns
 ```
 
 ```
-PC-EXAMPLE  34 sockets  09:31:49
+fedora  30 sockets  10:53:41
 
-⚠ close-wait pileup: python3(5000) ×12
+⚠ close-wait pileup: python3(40799) in narcleak.service ×12
 
-PROTO  LOCAL              REMOTE             STATE        PID   PROCESS  RXQ  TXQ  FLAGS
-tcp    127.0.0.1:33157    127.0.0.1:35318    CLOSE_WAIT   5000  python3  2    0    close-wait
-tcp    127.0.0.1:33157    127.0.0.1:35338    CLOSE_WAIT   5000  python3  2    0    close-wait
+PROTO  LOCAL              REMOTE             STATE        PID    PROCESS  RXQ  TXQ  FLAGS
+tcp    127.0.0.1:44975    127.0.0.1:53692    CLOSE_WAIT   40799  python3  1    0    close-wait
+tcp    127.0.0.1:44975    127.0.0.1:53722    CLOSE_WAIT   40799  python3  1    0    close-wait
 ...
 
 processes under pressure:
-  python3(5000)  12 sockets  [close-wait-pileup]
-    → app is not close()ing sockets — restart it: kill 5000   (or: systemctl restart <svc>)
+  python3(40799)  12 sockets  [close-wait-pileup]
+    → app is not close()ing sockets — restart it: systemctl --user restart narcleak.service   (or: kill 40799)
 ```
 
 Anomaly flags: **CLOSE_WAIT pileup** (app leaking sockets), **TIME_WAIT / ephemeral-port
 pressure** (port exhaustion), **SYN_SENT storm** (path to a peer broken) / **SYN_RECV
 storm** (accept-backlog stall or SYN flood), and **socket-hog** fd pressure — each
-with a copy-pasteable `→` remediation line. Run as **root** to attribute sockets
-owned by other users' processes (own processes resolve unprivileged).
+with a copy-pasteable `→` remediation line.
+
+**Who owns a socket.** narc answers this two ways, and they fail independently:
+
+- **The unit**, from the socket's cgroup, via netlink. Works **unprivileged, for every
+  process on the box** — an ordinary user gets `systemd-resolved.service` and `cups.service`
+  for root-owned sockets. This is what the `→` line names, and it is why `python3(40799)` is
+  reported as `python3(40799) in narcleak.service`: a bare `python3` is useless on a host
+  running six of them.
+- **The pid**, by matching socket inodes against `/proc/<pid>/fd`. Run as **root** to
+  attribute sockets owned by other users' processes; own processes resolve unprivileged.
+
+narc will only print `systemctl restart` for a unit it can safely name. A `.scope` isn't
+restartable (systemd adopted the process rather than starting it), and `user@1000.service`
+is the session manager — naming it would tell you to log the user out to fix one leaking
+app. In those cases the line falls back to `kill <pid>` and says what the owner is.
+
+Unit attribution needs the host's cgroup tree, so **it is empty inside a container**: the
+cgroup namespace hides the host hierarchy the socket ids refer to. Everything else works
+normally there.
 
 **Examples by scenario**
 

@@ -13,6 +13,7 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -48,8 +49,15 @@ type Socket struct {
 	TxQueue    int      `json:"tx_queue"` // bytes not yet acked by the peer (send backlog)
 	PID        int      `json:"pid,omitempty"`
 	Process    string   `json:"process,omitempty"`
+	Unit       string   `json:"unit,omitempty"`   // owning systemd unit, via the socket's cgroup
 	Flags      []string `json:"flags,omitempty"`  // per-socket anomalies
 	Remedy     string   `json:"remedy,omitempty"` // copy-pasteable fix — NOT executed by narc
+
+	// cgroupID is what the kernel reports over netlink; cgroupPath is that id
+	// resolved against the cgroup tree. Both are unset on the /proc fallback
+	// path, which has no cgroup information to offer.
+	cgroupID   uint64
+	cgroupPath string
 }
 
 // ProcPressure aggregates one process's socket footprint when it trips a
@@ -106,6 +114,80 @@ type Collector interface {
 // Local returns a Collector for the host narc is running on.
 func Local(opts Options) (Collector, error) { return newLocal(opts) }
 
+// ownerLabel names the thing a finding is about. The process name and pid stay
+// first because that is what the reader is looking for; the unit is appended
+// when it says something the comm doesn't — a comm of "python3" is useless on a
+// box running six of them, and "python3(1234) in cleanup.service" is not.
+func ownerLabel(proc string, pid int, unit string) string {
+	base := fmt.Sprintf("%s(%d)", proc, pid)
+	if proc == "" {
+		base = fmt.Sprintf("pid %d", pid)
+	}
+	if unit != "" {
+		return base + " in " + unit
+	}
+	return base
+}
+
+// restartCommand returns the exact systemctl invocation for the unit owning a
+// socket, or "" when there isn't one narc is willing to name.
+//
+// Three things have to be right, and getting any of them wrong prints a
+// confident instruction that damages the box:
+//
+//   - A `.scope` is not restartable. systemd did not start it — it adopted a
+//     process someone else forked — so there is nothing to restart.
+//   - A user unit needs `--user`. Without the flag systemctl looks in the
+//     system manager, finds nothing, and the operator concludes narc named a
+//     unit that doesn't exist.
+//   - The enclosing unit of a user session is `user@1000.service`, which *is* a
+//     system service. Naming it would tell you to log the user out to fix a
+//     leaking app. It is excluded explicitly.
+//
+// Anything else returns "", and the caller falls back to advice that is
+// honestly generic rather than precisely wrong.
+//
+// This lives with the rest of the remedy catalog rather than beside the cgroup
+// reader, because it is a judgement about what narc is willing to tell you to
+// run — the same class of decision as the strings below, and equally Linux-only.
+func restartCommand(cgroupPath, unit string) string {
+	if unit == "" || !strings.HasSuffix(unit, ".service") {
+		return ""
+	}
+	if strings.HasPrefix(unit, "user@") {
+		return "" // the session manager, not the workload
+	}
+	// A user unit sits under .../user@<uid>.service/ in the cgroup tree.
+	if i := strings.Index(cgroupPath, "/user@"); i >= 0 &&
+		strings.Contains(cgroupPath[i:], ".service/") {
+		return "systemctl --user restart " + unit
+	}
+	if strings.HasPrefix(cgroupPath, "/system.slice/") {
+		return "systemctl restart " + unit
+	}
+	return ""
+}
+
+// restartAdvice renders "here is how you restart the thing that owns this",
+// which is the single most-used line narc prints. Three cases, in descending
+// order of how specific narc can honestly be:
+//
+//	a system service   → systemctl restart nginx.service   (or: kill 1234)
+//	a known non-service→ kill 1234   (owner: app-code-8686.scope, not a systemd unit)
+//	nothing known      → kill 1234   (or: systemctl restart <svc>)
+//
+// The third case is the placeholder that shipped for months. It is now only
+// reached when narc genuinely cannot tell.
+func restartAdvice(pid int, unit, cgroupPath string) string {
+	if cmd := restartCommand(cgroupPath, unit); cmd != "" {
+		return fmt.Sprintf("%s   (or: kill %d)", cmd, pid)
+	}
+	if unit != "" {
+		return fmt.Sprintf("kill %d   (owner: %s — not a restartable systemd service)", pid, unit)
+	}
+	return fmt.Sprintf("kill %d   (or: systemctl restart <svc>)", pid)
+}
+
 // analyze walks the collected sockets, computes per-process pressure, and
 // stamps flags + copy-pasteable remediation onto sockets and the report.
 //
@@ -115,6 +197,7 @@ func Local(opts Options) (Collector, error) { return newLocal(opts) }
 func (r *Report) analyze(o Options) {
 	type agg struct {
 		proc                             string
+		unit, cgroup                     string
 		total, closeWait, synSent, estab int
 		idx                              []int // indices into r.Sockets
 	}
@@ -137,6 +220,9 @@ func (r *Report) analyze(o Options) {
 			a = &agg{proc: s.Process}
 			byPID[s.PID] = a
 		}
+		if a.unit == "" {
+			a.unit, a.cgroup = s.Unit, s.cgroupPath
+		}
 		a.total++
 		a.idx = append(a.idx, i)
 		switch s.State {
@@ -155,14 +241,16 @@ func (r *Report) analyze(o Options) {
 
 		if a.closeWait >= o.CloseWait {
 			p.Flags = append(p.Flags, "close-wait-pileup")
-			p.Remedy = fmt.Sprintf("app is not close()ing sockets — restart it: kill %d   (or: systemctl restart <svc>)", pid)
+			p.Remedy = "app is not close()ing sockets — restart it: " + restartAdvice(pid, a.unit, a.cgroup)
 			for _, i := range a.idx {
 				if r.Sockets[i].State == "CLOSE_WAIT" {
 					r.Sockets[i].Flags = append(r.Sockets[i].Flags, "close-wait")
-					r.Sockets[i].Remedy = fmt.Sprintf("leaked by %s(%d) — kill %d / restart the service", a.proc, pid, pid)
+					r.Sockets[i].Remedy = fmt.Sprintf("leaked by %s — %s",
+						ownerLabel(a.proc, pid, a.unit), restartAdvice(pid, a.unit, a.cgroup))
 				}
 			}
-			r.Flags = append(r.Flags, fmt.Sprintf("close-wait pileup: %s(%d) ×%d", a.proc, pid, a.closeWait))
+			r.Flags = append(r.Flags, fmt.Sprintf("close-wait pileup: %s ×%d",
+				ownerLabel(a.proc, pid, a.unit), a.closeWait))
 		}
 		if a.synSent >= o.SynSent {
 			p.Flags = append(p.Flags, "syn-sent-storm")
@@ -174,14 +262,16 @@ func (r *Report) analyze(o Options) {
 					r.Sockets[i].Flags = append(r.Sockets[i].Flags, "syn-sent")
 				}
 			}
-			r.Flags = append(r.Flags, fmt.Sprintf("syn-sent storm: %s(%d) ×%d (path likely broken)", a.proc, pid, a.synSent))
+			r.Flags = append(r.Flags, fmt.Sprintf("syn-sent storm: %s ×%d (path likely broken)",
+				ownerLabel(a.proc, pid, a.unit), a.synSent))
 		}
 		if a.total >= o.SocketHog {
 			p.Flags = append(p.Flags, "socket-hog")
 			if p.Remedy == "" {
 				p.Remedy = fmt.Sprintf("holding %d sockets — check for an fd/connection-pool leak; ulimit -n and lsof -p %d", a.total, pid)
 			}
-			r.Flags = append(r.Flags, fmt.Sprintf("socket hog: %s(%d) holds %d sockets", a.proc, pid, a.total))
+			r.Flags = append(r.Flags, fmt.Sprintf("socket hog: %s holds %d sockets",
+				ownerLabel(a.proc, pid, a.unit), a.total))
 		}
 		if len(p.Flags) > 0 {
 			r.Pressure = append(r.Pressure, p)

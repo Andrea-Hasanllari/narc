@@ -5,7 +5,7 @@ Handoff notes for picking narc back up cold. Everything here is either
 already made that shouldn't be relitigated**. Substance lives elsewhere — see the
 doc map below.
 
-Last session: **2026-07-31**. 10 commits on `main`, no remote, no tags.
+Last session: **2026-08-01**. 11 commits on `main`, no remote, no tags.
 
 ---
 
@@ -37,8 +37,12 @@ end, then hardened over one session. What changed:
   subnet being scanned could wedge the whole sweep with a 20-byte mDNS reply.
   `analysis.md` §2.5. **Every P0 and P1 is closed again.**
 - **§5's P2 tail is done** (2026-07-31): ⑯⑰⑱⑲ resolved, ⑮ bounded but still
-  open because its real fix *is* the first Phase 4 item. **⑮ is now the only
-  open finding in the whole review.**
+  open. **⑮ is the only open finding in the whole review.**
+- **Phase 4 has started** (2026-08-01). The socket table now comes from netlink
+  `sock_diag`, with `/proc/net/*` kept as a verified fallback, and the remedy
+  line **names the actual systemd unit** instead of `<svc>`. Read the correction
+  below before planning anything on top of it: **the plan's premise for ⑮ was
+  wrong.**
 
 Not published anywhere yet — that's deliberate (§4).
 
@@ -135,7 +139,24 @@ listening before `narc why` reaches past L4.
 docs/demo/leak.py 15 30 &          # real CLOSE_WAIT pileup → doctor CRITICAL, exit 2
 HOLD=9 docs/demo/ptyhold.py ./narc db pg --watch --interval 1s
 docs/demo/record.sh                # re-record the GIF (podman only)
+docs/demo/fdhog.py fds 200000      # stage fd pressure to time the ⑮ walk
+docs/demo/fdhog.py sockets 20000   # stage a big socket table to time the read
 ```
+
+**To see a remedy that names a real systemd unit**, stage the leak *as* a unit —
+a bare `leak.py &` lands in your terminal's `.scope`, which narc deliberately
+refuses to suggest restarting:
+
+```bash
+systemd-run --user --unit=narcleak --quiet /usr/bin/python3 \
+  "$PWD/docs/demo/leak.py" 12 60      # absolute path: systemd-run's cwd is not yours
+sleep 6 && ./narc conns | tail -3
+systemctl --user stop narcleak.service; systemctl --user reset-failed narcleak.service
+```
+
+**To exercise the `/proc` fallback**, deny netlink for real rather than trusting
+the branch: `docs/demo/no-netlink.json` is a seccomp profile that fails
+`socket(AF_NETLINK, …)` with EPERM, and the file documents its own invocation.
 
 `ptyhold.py` exists because **the `--watch` panels are Bubble Tea programs that
 exit instantly without a TTY** — you cannot observe them by backgrounding with
@@ -171,6 +192,8 @@ Each was argued out; reopening costs time and the reasoning is recorded.
 | **`why` blames the *first* broken layer** | Everything after it is a symptom; later rows read `not reached`. A dead route must not also be reported as a database problem. `SELF` is judged last because it isn't downstream of anything. |
 | **`why` refuses a DSN aimed elsewhere** | Checked on host *and* port. Reporting another server's health as the target's would be a confident, precise, wrong answer — the worst failure this command can have. |
 | **"Blackhole" means *silent* loss only** | A smaller path MTU that a hop signals with frag-needed is normal (tunnels, PPPoE) and is reported as such. Calling that a blackhole would fire the warning across a large fraction of the internet. |
+| **`/proc/net/*` stays as a netlink fallback** | Netlink is filtered by some seccomp profiles and absent from kernels without the diag modules. It's also the fuzzed reader. Deleting it would trade a verified path for a ~2× gain that only appears above a few thousand sockets. |
+| **narc won't name a unit it can't safely restart** | A `.scope` isn't restartable and `user@<uid>.service` is the session manager — "restart the service" there means logging the user out. Precisely wrong beats vaguely right only if you don't have to run the command. Falls back to `kill <pid>` and names the owner. |
 | **SQL drivers stay compiled in** | `analysis.md` recommendation 3 (build-tag them) predates `doctor`/`why`, which need `db` for their verdict. Andrea: size isn't worth the trade. Reopen only for *dependency surface*, and then invert the default (`-tags narc_slim`). |
 
 ## 5. Open findings, in the order I'd do them
@@ -179,19 +202,31 @@ Numbering matches `analysis.md`. ①–⑭ are done (④ is fixed, recorded unde
 are ⑯–⑲ and ⑳–㉒ from the parser audit (§2.5).
 **⑮ is the only finding still open**, and it is performance, not correctness.
 
-**⑯⑰⑱⑲ are closed (2026-07-31).** ⑮ is the only open finding left in §5, and it is
-the one that needs Phase 4 rather than a patch:
+**⑯⑰⑱⑲ are closed (2026-07-31).** ⑮ is the only open finding left in §5:
 
 - **⑮** `attributeProcesses` walks every fd on the box, re-run every 2s in `--watch`.
-  **Now bounded but not fixed:** ctx is honoured between processes (so `--timeout`
-  and Ctrl-C work), and the walk stops once every wanted inode has an owner. That
-  early exit is a *best case, not a bound* — one unresolvable inode still costs a
-  full sweep, and the complexity is unchanged. Real fix is netlink `sock_diag`
-  (Phase 4). **Measured on this laptop: 0.02s** for a full `narc conns` over 103
-  sockets and 5,192 visible fds, unprivileged. So it is not urgent *here* — but
-  that is a desktop, and it was measured as non-root, which hides every fd narc
-  can't open. The case that matters is a busy server as root, and I have not
-  measured that. Don't cite the 0.02s as evidence the finding is closed.
+  **Bounded, measured, and still open.** ctx is honoured between processes (so
+  `--timeout` and Ctrl-C work), and the walk stops once every wanted inode has an
+  owner — a *best case, not a bound*, since one unresolvable inode still costs a
+  full sweep.
+
+  **⚠ The old note here said the real fix is netlink `sock_diag`. That is wrong,
+  and it was wrong in `analysis.md` and the roadmap too.** `inet_diag_msg` has no
+  pid field and no attribute carries one — checked against this kernel by dumping
+  every attribute it emits (`SHUTDOWN`, `CGROUP_ID`, `SOCKOPT`, `INFO`). That is
+  why `ss -p` also walks `/proc/<pid>/fd`. Netlink shipped on 2026-08-01 and ⑮ is
+  exactly where it was. Don't plan on netlink closing it.
+
+  **Now measured properly** (2026-08-01), by staging a process holding N fds:
+  2,668 fds → 0.01s · 22,672 → 0.08s · 102,673 → 0.38s · 202,674 → 0.74s. Linear
+  at ~3.7 µs/fd, nearly all system time; at 200k fds a 2s `--watch` refresh spends
+  37% of each cycle in the walk. Still non-root on a desktop — root on a busy
+  server sees *more* fds, so treat these as a floor.
+
+  **The recommended resolution is (b): stop depending on the pid.** The unit now
+  carries the answer the remedy needs, and it resolves unprivileged for every
+  process. Option (a) — caching inode→pid across `--watch` refreshes — helps the
+  steady state only and leaves the first collect unchanged.
 
 Two things worth carrying forward from closing the rest:
 
@@ -204,12 +239,19 @@ Two things worth carrying forward from closing the rest:
   yields and the window closes; and `autovacuum_vacuum_cost_limit=1` keeps the
   vacuum slow enough to still be running when narc looks.
 
-**Phase 3 is done, and §5 is now down to ⑮ alone.** Next is Phase 4 (depth, not
-reach): netlink `sock_diag` to replace the `/proc/<pid>/fd` walk (⑮), `tcp_info`
-for the half-open dead-peer flag, and agentless SSH remote — `narc doctor
-user@host`. That last one is the real answer to "reach", and worth far more than
-a macOS port. ⑮ and the first Phase 4 item are the same piece of work, so start
-there.
+**Phase 3 is done, and §5 is down to ⑮ alone.** Phase 4 (depth, not reach) is
+underway: netlink `sock_diag` and cgroup unit attribution shipped 2026-08-01.
+What's left, in order:
+
+1. **`tcp_info` via netlink** — the half-open dead-peer flag, deferred since M2.5.
+   The plumbing is already there: `dump` sets `idiag_ext` to 0 today, so this is
+   setting one bit (`1 << (INET_DIAG_INFO-1)`) and decoding the attribute that
+   `parseDiagSocket` already walks past. `inetDiagInfo` is defined and unused for
+   exactly this reason. Cheapest remaining item with the highest user value.
+2. **Agentless SSH remote** — `narc doctor user@host`. Still the real answer to
+   "reach", and worth far more than a macOS port.
+3. **Per-socket age and fd counts** — now genuinely cheap on netlink.
+4. **⑮**, via option (b) above rather than by trying to make the walk fast.
 
 ## 6. Known gaps and unverified claims
 
@@ -244,6 +286,17 @@ Be honest about these; don't quietly upgrade them.
   genuinely silent (firewalled) hosts comes from timeout arithmetic; I could not
   build a silent-drop benchmark (RFC 5737 space gets ICMP-unreachable from the
   gateway, and the container image has no `iptables`). **Don't quote it as measured.**
+- **Unit attribution is empty inside a container.** Expected, not a bug: the cgroup
+  namespace hides the host hierarchy the socket ids point at, so the lookup misses
+  and narc falls back to the generic remedy. It also means **the demo GIF still
+  shows `systemctl restart <svc>`** — it is recorded in a container. The README
+  says so rather than leaving the reader to think that's the normal output.
+  Re-recording would not change it.
+- **cgroup v1 hosts are untested.** `cgroupSupported()` statfs-checks for cgroup2
+  and the code degrades to no unit, but no v1 host was available to confirm.
+- **`tcp_info` is requested-but-not-decoded.** `parseDiagSocket` walks past the
+  attribute and `inetDiagInfo` is defined and unused; `idiag_ext` is still 0. That
+  is deliberate — it's the next item, not an oversight.
 - **No `CHANGELOG.md` / `CONTRIBUTING.md` yet.** `ROADMAP.md`'s changelog is
   excellent but written for Andrea, not for a contributor or a user.
 - **No goreleaser, no tags, no signatures.** `build.sh` covers build + `chmod` +

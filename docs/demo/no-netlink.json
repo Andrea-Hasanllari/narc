@@ -1,0 +1,23 @@
+{
+  "_comment": [
+    "A seccomp profile that makes socket(AF_NETLINK, ...) fail with EPERM, so narc's",
+    "/proc/net/* fallback can be exercised for real instead of reasoned about.",
+    "",
+    "  podman run --rm --net=host --security-opt seccomp=docs/demo/no-netlink.json \\",
+    "    -v \"$PWD\":/src:z -w /src docker.io/library/golang:1.26 \\",
+    "    sh -c './narc caps | grep socket-inspection; ./narc conns --listen --json'",
+    "",
+    "Expected: caps reports '/proc/net/{tcp,tcp6,udp,udp6} ... (netlink unavailable)'",
+    "and the socket list is identical to the netlink run. This is how the fallback",
+    "was verified on 2026-08-01 — the value 16 is AF_NETLINK."
+  ],
+  "defaultAction": "SCMP_ACT_ALLOW",
+  "syscalls": [
+    {
+      "names": ["socket"],
+      "action": "SCMP_ACT_ERRNO",
+      "errnoRet": 1,
+      "args": [{ "index": 0, "value": 16, "op": "SCMP_CMP_EQ" }]
+    }
+  ]
+}

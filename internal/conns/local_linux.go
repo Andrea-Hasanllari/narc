@@ -16,14 +16,26 @@ import (
 	"time"
 )
 
-// localCollector reads this host's connection tables from /proc.
+// localCollector reads this host's connection tables, preferring netlink
+// sock_diag and falling back to /proc/net/*.
 type localCollector struct{ opts Options }
 
 func newLocal(opts Options) (Collector, error) { return &localCollector{opts: opts}, nil }
 
 // Support reports whether this build can read the host's socket table, and how.
+// It probes netlink rather than assuming it, because sock_diag is filtered by
+// some container runtimes and absent from kernels without the diag modules —
+// and a capability narc claims but doesn't have is the failure mode that made
+// "measure, don't infer" a rule here.
 func Support() (bool, string) {
-	return true, "/proc/net/{tcp,tcp6,udp,udp6} + /proc/<pid>/fd inode matching"
+	if err := diagProbe(); err == nil {
+		detail := "netlink sock_diag + /proc/<pid>/fd inode matching"
+		if cgroupSupported() {
+			detail += " (+ cgroup v2 unit attribution)"
+		}
+		return true, detail
+	}
+	return true, "/proc/net/{tcp,tcp6,udp,udp6} + /proc/<pid>/fd inode matching (netlink unavailable)"
 }
 
 func (c *localCollector) Close() error { return nil }
@@ -39,18 +51,52 @@ func (c *localCollector) Collect(ctx context.Context) (*Report, error) {
 	host, _ := os.Hostname()
 	r := &Report{Host: host, CollectedAt: time.Now()}
 
+	socks, err := netlinkSockets(ctx, c.opts.IncludeUDP)
+	if err != nil {
+		// Netlink is the fast path, not a requirement. It is unavailable on
+		// kernels built without the diag modules and filtered by some container
+		// seccomp profiles, and in both cases /proc still answers. The error is
+		// not surfaced: the report is identical either way apart from unit
+		// attribution, and `narc caps` is where the source belongs.
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, ctxErr
+		}
+		socks, err = procSockets(ctx, c.opts.IncludeUDP)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	for _, s := range socks {
+		if !c.opts.IncludeListen && s.State == "LISTEN" {
+			continue
+		}
+		r.Sockets = append(r.Sockets, s)
+	}
+
+	attributeUnits(r.Sockets)
+	attributeProcesses(ctx, r.Sockets)
+	r.analyze(c.opts)
+	return r, nil
+}
+
+// procSockets reads the socket table from /proc/net/*. This is the fallback for
+// hosts where netlink sock_diag is unavailable; it stays because it is the only
+// reader that works under a seccomp profile that blocks AF_NETLINK, and because
+// it is the fuzzed one.
+func procSockets(ctx context.Context, includeUDP bool) ([]Socket, error) {
 	tables := []procTable{
 		{"/proc/net/tcp", "tcp", false},
 		{"/proc/net/tcp6", "tcp6", false},
 	}
-	if c.opts.IncludeUDP {
+	if includeUDP {
 		tables = append(tables,
 			procTable{"/proc/net/udp", "udp", true},
 			procTable{"/proc/net/udp6", "udp6", true},
 		)
 	}
 
-	// Which inodes we actually keep, so we only walk /proc for those owners.
+	var out []Socket
 	for _, t := range tables {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -62,17 +108,9 @@ func (c *localCollector) Collect(ctx context.Context) (*Report, error) {
 			}
 			return nil, err
 		}
-		for _, s := range socks {
-			if !c.opts.IncludeListen && s.State == "LISTEN" {
-				continue
-			}
-			r.Sockets = append(r.Sockets, s)
-		}
+		out = append(out, socks...)
 	}
-
-	attributeProcesses(ctx, r.Sockets)
-	r.analyze(c.opts)
-	return r, nil
+	return out, nil
 }
 
 // parseProcNet reads one /proc/net/{tcp,tcp6,udp,udp6} file into Sockets.
