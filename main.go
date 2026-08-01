@@ -41,6 +41,12 @@ func main() {
 		err = cmd.DB(os.Args[2:])
 	case "conns":
 		err = cmd.Conns(os.Args[2:])
+	case "ot":
+		err = cmd.OTProbe(os.Args[2:])
+	case "timeline":
+		err = cmd.Timeline(os.Args[2:])
+	case "compare":
+		err = cmd.Compare(os.Args[2:])
 	case "conflicts":
 		err = cmd.Conflicts(os.Args[2:])
 	case "baseline":
@@ -102,6 +108,12 @@ commands:
   conns              socket/connection inspector — owning process + anomalies
                      (CLOSE_WAIT pileups, port exhaustion, SYN storms) — read-only
                      (--watch for a live panel)
+  ot <host> --yes    ask industrial devices to identify themselves (Modbus,
+                     EtherNet/IP, OPC UA) — read-only, opt-in, never from doctor
+  timeline           every dated thing narc recorded — sweeps and baselines —
+                     newest first, on one axis
+  compare <a> <b>    diff two machines' baselines — the working one against
+                     the broken one
   conflicts          duplicate IPs, stolen addresses, netmask disagreements —
                      the "it's intermittent" faults, from the ARP cache
   baseline           record this machine's posture while it's known good

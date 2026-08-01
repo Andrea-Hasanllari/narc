@@ -193,7 +193,7 @@ func TestNetworkFactsChange(t *testing.T) {
 	// Compare re-captures the current location itself, so drive the comparison
 	// directly to keep the test independent of the host it runs on.
 	r := &Report{Age: "just now"}
-	b.compareLocation(now, r)
+	b.compareLocation(now, r, Temporal)
 
 	c, ok := find(r, "network", Changed)
 	if !ok {
@@ -215,7 +215,7 @@ func TestResolverReorderIsNotDrift(t *testing.T) {
 	now.Location.Subnet = b.Location.Subnet
 
 	r := &Report{}
-	b.compareLocation(now, r)
+	b.compareLocation(now, r, Temporal)
 	if len(r.Changes) != 0 {
 		t.Errorf("a reordered resolver list was reported as drift: %+v", r.Changes)
 	}
@@ -315,5 +315,75 @@ func TestValidName(t *testing.T) {
 		if err := ValidName(good); err != nil {
 			t.Errorf("ValidName(%q) rejected a reasonable name: %v", good, err)
 		}
+	}
+}
+
+// Two machines are supposed to have different MACs and different lifetime error
+// counts. Reporting those would bury the differences that actually explain why
+// one works and the other doesn't.
+func TestPeerModeSuppressesWhatMachinesLegitimatelyDiffer(t *testing.T) {
+	a := capture([]nic.Link{link("eth0", func(l *nic.Link) {
+		l.MAC = "aa:bb:cc:00:00:01"
+		l.Stats.RxCRCErrors = 10
+		l.CarrierChanges = 2
+	})}, nil, nil)
+	b := capture([]nic.Link{link("eth0", func(l *nic.Link) {
+		l.MAC = "aa:bb:cc:99:99:99" // different card
+		l.Stats.RxCRCErrors = 900_000
+		l.CarrierChanges = 40
+	})}, nil, nil)
+
+	r := a.ComparePeer(b)
+	for _, c := range r.Changes {
+		if c.Kind == Grown {
+			t.Errorf("counter growth reported between two machines: %+v", c)
+		}
+		if strings.Contains(c.Detail, "MAC") {
+			t.Errorf("MAC difference reported between two machines: %+v", c)
+		}
+	}
+	if r.Mode != "peer" {
+		t.Errorf("mode = %q, want peer", r.Mode)
+	}
+}
+
+// The same differences are still reported in temporal mode, where they mean
+// something. This is what stops the peer suppression from silently weakening
+// drift.
+func TestTemporalModeStillReportsMACAndCounters(t *testing.T) {
+	a := capture([]nic.Link{link("eth0", func(l *nic.Link) { l.Stats.RxCRCErrors = 10 })}, nil, nil)
+	r := a.Compare([]nic.Link{link("eth0", func(l *nic.Link) {
+		l.MAC = "aa:bb:cc:99:99:99"
+		l.Stats.RxCRCErrors = 900_000
+	})}, nil, nil)
+
+	if _, ok := find(r, "link", Grown); !ok {
+		t.Error("temporal mode stopped reporting counter growth")
+	}
+	if r.Mode != "temporal" {
+		t.Errorf("mode = %q, want temporal", r.Mode)
+	}
+}
+
+// The comparison peer mode exists for: one machine runs a service the other
+// doesn't.
+func TestPeerModeReportsServiceDifferences(t *testing.T) {
+	a := capture(nil, []conns.Socket{
+		listener("tcp", "0.0.0.0", 22, "sshd.service"),
+		listener("tcp", "0.0.0.0", 502, "modbus.service"),
+	}, nil)
+	b := capture(nil, []conns.Socket{listener("tcp", "0.0.0.0", 22, "sshd.service")}, nil)
+
+	r := a.ComparePeer(b)
+	c, ok := find(r, "listener", Vanished)
+	if !ok {
+		t.Fatalf("a service present on only one machine was not reported: %+v", r.Changes)
+	}
+	if !strings.Contains(c.Subject, "502") {
+		t.Errorf("subject does not name the port: %q", c.Subject)
+	}
+	// The explanation has to be peer-shaped, not drift-shaped.
+	if strings.Contains(c.Why, "signed off") {
+		t.Errorf("peer comparison used drift wording: %q", c.Why)
 	}
 }

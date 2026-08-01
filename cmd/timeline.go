@@ -5,10 +5,12 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"sort"
 	"strings"
 	"text/tabwriter"
 	"time"
 
+	"narc/internal/baseline"
 	"narc/internal/snapshot"
 )
 
@@ -332,4 +334,140 @@ func oneArg(fs *flag.FlagSet, args []string, want string) (string, error) {
 		return "", fmt.Errorf("need %s", want)
 	}
 	return positional[0], nil
+}
+
+// Timeline implements `narc timeline`: every dated thing narc has recorded,
+// merged onto one axis.
+//
+// `narc log` answers "what happened on this network?" and needs a CIDR. This
+// answers the question you actually have during an incident — "what happened at
+// all, and in what order?" — across every network swept and every baseline
+// taken. Three separate views of the same three facts is homework; one axis is
+// a diagnosis.
+//
+// What it can and cannot merge is worth stating plainly. narc stores sweep
+// snapshots and baselines, both timestamped, so those are on the axis. It does
+// **not** store interface counters or socket state over time, because that
+// needs a daemon and narc deliberately isn't one — so a link flap cannot appear
+// here unless a sweep or baseline happened to straddle it. `narc drift` is the
+// way to see that, and this command points at it.
+func Timeline(args []string) error {
+	fs := flag.NewFlagSet("timeline", flag.ContinueOnError)
+	var (
+		jsonOut = fs.Bool("json", false, "machine-readable")
+		limit   = fs.Int("limit", 30, "show at most this many events")
+	)
+	fs.Usage = func() {
+		fmt.Fprint(os.Stderr, `usage: narc timeline [flags]
+
+Every dated thing narc has recorded, newest first, on one axis: sweeps of every
+network and every baseline taken.
+
+`+"`narc log <CIDR>`"+` answers "what happened on this network". This answers "what
+happened at all, and in what order" — which is the question you have when
+something broke and you don't yet know where.
+
+narc does not record interface counters or socket state over time; that needs a
+daemon and narc is deliberately not one. Those show up here only when a sweep or
+a baseline straddled the change. Use `+"`narc drift`"+` for the rest.
+
+exit status: 0 always (this is a report, not a verdict)
+
+flags:
+`)
+		fs.PrintDefaults()
+	}
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	events, err := collectEvents()
+	if err != nil {
+		return err
+	}
+	sort.Slice(events, func(i, j int) bool { return events[i].At.After(events[j].At) })
+	if *limit > 0 && len(events) > *limit {
+		events = events[:*limit]
+	}
+
+	if *jsonOut {
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		return enc.Encode(events)
+	}
+	printTimeline(events)
+	return nil
+}
+
+// Event is one dated thing narc knows about.
+type Event struct {
+	At      time.Time `json:"at"`
+	Kind    string    `json:"kind"`    // sweep | baseline
+	Subject string    `json:"subject"` // CIDR or baseline name
+	Summary string    `json:"summary"`
+}
+
+func collectEvents() ([]Event, error) {
+	var out []Event
+
+	entries, err := snapshot.List()
+	if err != nil && !os.IsNotExist(err) {
+		return nil, err
+	}
+	for _, e := range entries {
+		out = append(out, Event{
+			At: e.Time, Kind: "sweep", Subject: e.CIDR,
+			Summary: fmt.Sprintf("%d host(s)", e.Hosts),
+		})
+	}
+
+	bs, err := baseline.List()
+	if err != nil && !os.IsNotExist(err) {
+		return nil, err
+	}
+	for _, b := range bs {
+		s := fmt.Sprintf("%d interface(s), %d listener(s)", b.Links, b.Ports)
+		if b.Sweep != "" {
+			s += ", inventory of " + b.Sweep
+		}
+		if b.Note != "" {
+			s += " — " + b.Note
+		}
+		out = append(out, Event{At: b.Captured, Kind: "baseline", Subject: b.Name, Summary: s})
+	}
+	return out, nil
+}
+
+func printTimeline(events []Event) {
+	fmt.Printf("%s %s   %s\n", dTitle.Render("narc"), dDim.Render("· timeline ·"),
+		dDim.Render(fmt.Sprintf("%d event(s)", len(events))))
+
+	if len(events) == 0 {
+		fmt.Printf("\n%s\n", "nothing recorded yet")
+		fmt.Printf("%s\n", dRemedy.Render(
+			"→ narc subnet <CIDR> records a sweep; narc baseline save records a posture"))
+		return
+	}
+
+	fmt.Println()
+	var lastDay string
+	for _, e := range events {
+		day := e.At.Format("2006-01-02")
+		if day != lastDay {
+			fmt.Printf("%s\n", dCyan.Render(day))
+			lastDay = day
+		}
+		mark := dDim.Render("·")
+		if e.Kind == "baseline" {
+			mark = dGreen.Render("★") // a deliberate reference point, not routine
+		}
+		fmt.Printf("  %s %s %s %s\n",
+			dDim.Render(e.At.Format("15:04")), mark,
+			padRight(e.Kind, 9), e.Subject)
+		fmt.Printf("      %s\n", dDim.Render(e.Summary))
+	}
+
+	fmt.Printf("\n%s\n", dDim.Render(
+		"interface counters and socket state are not recorded over time — narc is not a daemon. "+
+			"Use `narc drift` to compare now against a baseline."))
 }

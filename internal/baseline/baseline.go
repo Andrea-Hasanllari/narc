@@ -127,10 +127,14 @@ type Change struct {
 
 // Report is the result of comparing now against a baseline.
 type Report struct {
-	Baseline string    `json:"baseline"`
-	Since    time.Time `json:"since"`
-	Age      string    `json:"age"`
-	Changes  []Change  `json:"changes"`
+	Baseline string `json:"baseline"`
+	// Against is the other baseline's name in a peer comparison; empty when
+	// comparing a machine against its own past.
+	Against string    `json:"against,omitempty"`
+	Mode    string    `json:"mode"`
+	Since   time.Time `json:"since"`
+	Age     string    `json:"age"`
+	Changes []Change  `json:"changes"`
 	// Unchecked lists comparisons narc could not make, so a short list of
 	// changes never reads as "nothing drifted" when it means "narc only looked
 	// at half of it".
@@ -177,19 +181,46 @@ func Capture(name, note, host, version string, links []nic.Link, listeners []con
 	return b
 }
 
+// Mode says what kind of comparison this is, because the same difference means
+// different things depending on what is being compared.
+type Mode int
+
+const (
+	// Temporal compares one machine against its own past. Everything that
+	// differs is drift, because nothing legitimately changes on a static host.
+	Temporal Mode = iota
+	// Peer compares two different machines. Two boxes are *supposed* to have
+	// different MAC addresses and different error counts, and reporting those
+	// as differences would bury the ones that matter — a missing service, an
+	// extra listener, a link negotiated differently.
+	Peer
+)
+
 // Compare diffs the current posture against the baseline. hosts may be nil when
 // no sweep was run now; that is recorded as unchecked rather than reported as
 // every host having vanished.
 func (b *Baseline) Compare(links []nic.Link, listeners []conns.Socket, hosts []scan.Host) *Report {
 	now := Capture(b.Name, "", b.Host, "", links, listeners, "", hosts)
+	return b.compare(now, Temporal)
+}
 
+// ComparePeer diffs two captured postures as two *machines* rather than as one
+// machine over time.
+func (b *Baseline) ComparePeer(other *Baseline) *Report {
+	return b.compare(other, Peer)
+}
+
+func (b *Baseline) compare(now *Baseline, mode Mode) *Report {
 	r := &Report{
-		Baseline: b.Name, Since: b.Captured,
+		Baseline: b.Name, Since: b.Captured, Mode: modeName(mode),
 		Age: humanAge(time.Since(b.Captured)),
 	}
-	b.compareLocation(now, r)
-	b.compareLinks(now, r)
-	b.compareListeners(now, r)
+	if mode == Peer {
+		r.Against = now.Name
+	}
+	b.compareLocation(now, r, mode)
+	b.compareLinks(now, r, mode)
+	b.compareListeners(now, r, mode)
 	b.compareSweep(now, r)
 
 	sort.SliceStable(r.Changes, func(i, j int) bool {
@@ -217,12 +248,22 @@ func areaRank(a string) int {
 	}
 }
 
-func (b *Baseline) compareLocation(now *Baseline, r *Report) {
+func modeName(m Mode) string {
+	if m == Peer {
+		return "peer"
+	}
+	return "temporal"
+}
+
+func (b *Baseline) compareLocation(now *Baseline, r *Report, mode Mode) {
 	if b.Location.Gateway != now.Location.Gateway {
+		why := "this machine is routing through something else than it was — a replaced router, a second DHCP server, or a moved cable"
+		if mode == Peer {
+			why = "these two machines route through different gateways; if they are meant to be on the same segment, one of them is wrong"
+		}
 		r.Changes = append(r.Changes, Change{
-			Kind: Changed, Area: "network", Subject: "default gateway",
+			Kind: Changed, Area: "network", Subject: "default gateway", Why: why,
 			Detail: fmt.Sprintf("%s → %s", nz(b.Location.Gateway), nz(now.Location.Gateway)),
-			Why:    "this machine is routing through something else than it was — a replaced router, a second DHCP server, or a moved cable",
 		})
 	}
 	if b.Location.Subnet != now.Location.Subnet {
@@ -241,7 +282,7 @@ func (b *Baseline) compareLocation(now *Baseline, r *Report) {
 	}
 }
 
-func (b *Baseline) compareLinks(now *Baseline, r *Report) {
+func (b *Baseline) compareLinks(now *Baseline, r *Report, mode Mode) {
 	was := map[string]LinkFacts{}
 	for _, l := range b.Links {
 		was[l.Name] = l
@@ -261,7 +302,9 @@ func (b *Baseline) compareLinks(now *Baseline, r *Report) {
 			})
 			continue
 		}
-		if old.MAC != cur.MAC && old.MAC != "" && cur.MAC != "" {
+		// Two machines are supposed to have different MACs and different error
+		// totals. Reporting those would bury every difference that matters.
+		if mode == Temporal && old.MAC != cur.MAC && old.MAC != "" && cur.MAC != "" {
 			r.Changes = append(r.Changes, Change{
 				Kind: Changed, Area: "link", Subject: name,
 				Detail: fmt.Sprintf("MAC %s → %s", old.MAC, cur.MAC),
@@ -295,14 +338,14 @@ func (b *Baseline) compareLinks(now *Baseline, r *Report) {
 		// Counter growth. This is the question narc nic cannot answer: it only
 		// ever sees two samples seconds apart, so a cable that has been failing
 		// slowly for months is invisible to it and obvious here.
-		if g := cur.WireErrors - old.WireErrors; cur.WireErrors > old.WireErrors {
+		if g := cur.WireErrors - old.WireErrors; mode == Temporal && cur.WireErrors > old.WireErrors {
 			r.Changes = append(r.Changes, Change{
 				Kind: Grown, Area: "link", Subject: name,
 				Detail: fmt.Sprintf("%d damaged frames since the baseline (%s)", g, r.Age),
 				Why:    "frames have been arriving corrupted since commissioning — a cable, connector or transceiver has been degrading, not failing suddenly",
 			})
 		}
-		if g := cur.CarrierChanges - old.CarrierChanges; cur.CarrierChanges > old.CarrierChanges {
+		if g := cur.CarrierChanges - old.CarrierChanges; mode == Temporal && cur.CarrierChanges > old.CarrierChanges {
 			r.Changes = append(r.Changes, Change{
 				Kind: Grown, Area: "link", Subject: name,
 				Detail: fmt.Sprintf("link went down and up %d time(s) since the baseline", g),
@@ -321,7 +364,18 @@ func (b *Baseline) compareLinks(now *Baseline, r *Report) {
 	}
 }
 
-func (b *Baseline) compareListeners(now *Baseline, r *Report) {
+func (b *Baseline) compareListeners(now *Baseline, r *Report, mode Mode) {
+	// The comparison is identical in both modes; only the explanation differs.
+	// "wasn't there when this machine was signed off" is meaningless when the
+	// two sides are two different machines.
+	appearedWhy := "something is accepting connections that wasn't when this machine was signed off — new software, a re-imaged device, or something nobody approved"
+	vanishedWhy := "a service that was running when this machine was signed off has stopped"
+	ownerWhy := "the port is the same but a different program is answering on it"
+	if mode == Peer {
+		appearedWhy = "this service runs on the second machine and not the first — an extra install, or a difference in configuration"
+		vanishedWhy = "this service runs on the first machine and not the second. If they are meant to be identical, this is the likeliest thing to explain the difference in behaviour"
+		ownerWhy = "both machines listen on this port, but a different program answers on each"
+	}
 	was := map[string]Listener{}
 	for _, l := range b.Listeners {
 		was[l.key()] = l
@@ -337,7 +391,7 @@ func (b *Baseline) compareListeners(now *Baseline, r *Report) {
 			r.Changes = append(r.Changes, Change{
 				Kind: Appeared, Area: "listener", Subject: cur.describe(),
 				Detail: "not listening at baseline",
-				Why:    "something is accepting connections that wasn't when this machine was signed off — new software, a re-imaged device, or something nobody approved",
+				Why:    appearedWhy,
 			})
 			continue
 		}
@@ -347,7 +401,7 @@ func (b *Baseline) compareListeners(now *Baseline, r *Report) {
 			r.Changes = append(r.Changes, Change{
 				Kind: Changed, Area: "listener", Subject: cur.describe(),
 				Detail: fmt.Sprintf("owner %s → %s", owner(old), owner(cur)),
-				Why:    "the port is the same but a different program is answering on it",
+				Why:    ownerWhy,
 			})
 		}
 	}
@@ -356,7 +410,7 @@ func (b *Baseline) compareListeners(now *Baseline, r *Report) {
 			r.Changes = append(r.Changes, Change{
 				Kind: Vanished, Area: "listener", Subject: old.describe(),
 				Detail: "was listening at baseline, is not now",
-				Why:    "a service that was running when this machine was signed off has stopped",
+				Why:    vanishedWhy,
 			})
 		}
 	}

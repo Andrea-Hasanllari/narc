@@ -570,6 +570,109 @@ absence as a gap when it doesn't.
 
 ---
 
+## `compare` — one works, one doesn't
+
+The most effective move in real debugging, and narc couldn't do it until now.
+
+```bash
+narc compare line3-hmi-good line3-hmi-broken
+```
+
+```
+narc · compare · good vs broken
+  plant-hmi-3 (2026-08-01 19:11)  ·  plant-hmi-4 (2026-08-01 19:11)
+
+ 1  + listener  tcp 0.0.0.0:48222 (mystery.service)
+      only on broken
+      this service runs on the second machine and not the first — an extra
+      install, or a difference in configuration
+```
+
+It compares two stored **baselines**, not two live hosts — collecting a remote
+posture is the agentless-SSH item and doesn't exist yet. Run `narc baseline
+save` on each machine and copy one file across, or lift it out of a `bundle`.
+
+The important part is what it **suppresses**: two machines are supposed to have
+different MAC addresses and different lifetime error counts. Reporting those
+would bury the differences that actually explain why one works — a service
+running on one and not the other, a link negotiated differently, a missing
+interface. Those same differences are still reported by `drift`, where they mean
+something.
+
+Exit status: **0** identical · **1** differences · **2** a baseline is missing.
+
+---
+
+## `timeline` — what happened, and in what order
+
+`narc log <CIDR>` answers "what happened on this network". `timeline` answers
+the question you have *before* you know where to look:
+
+```console
+$ narc timeline
+2026-08-01
+  19:13 · sweep     10.4.0.0/24
+      37 host(s)
+  19:11 ★ baseline  commissioned
+      3 interface(s), 15 listener(s) — line 3 HMI, signed off
+```
+
+Every sweep of every network and every baseline, newest first, on one axis.
+
+**What it can't show, and says so:** narc records no interface counters or
+socket state over time — that needs a daemon, and narc deliberately isn't one.
+A link flap only appears here if a sweep or baseline straddled it. Use
+[`narc drift`](#baseline--drift--what-changed-since-it-worked) for the rest.
+
+---
+
+## `ot` — ask a PLC what's wrong
+
+"Port 502 is open" tells you nothing you didn't know. This tells you something:
+
+```console
+$ narc ot 10.4.0.10 --yes
+narc · ot ·   3 exchange(s), read-only
+
+⚠ 10.4.0.10:502          modbus
+    exception 0x0B — gateway target device failed to respond — the gateway is
+    up, the device behind it is not
+✓ 10.4.0.10:44818        ethernet-ip
+    1756-EN2T/D
+```
+
+That first line is a diagnosis: the network is fine, the gateway is fine, and
+the device *behind* the gateway is the problem. No general-purpose tool says it.
+
+Protocols: **Modbus/TCP** (502), **EtherNet/IP** (44818), **OPC UA** (4840).
+
+> ⚠️ **This sends data to plant equipment**, and it's the only narc command that
+> does. The safeguards are the design, not a disclaimer:
+>
+> - **Read-only requests only** — Modbus *Read Device Identification*,
+>   EtherNet/IP *ListIdentity*, OPC UA transport *HELLO*. Each is defined by its
+>   own protocol as having no side effects. **There is no code path that writes
+>   a coil, register, tag or variable**, and the request builders take no
+>   arguments, so nothing you pass can become bytes on the wire. Both rules are
+>   enforced by tests over the actual bytes, not by comments.
+> - **One connection, one request, one reply, close.** A device with a
+>   single-session limit gets its session straight back.
+> - **`--yes` required**, paced between exchanges, and **`narc doctor` has no
+>   path to it** — doctor takes no arguments and must stay safe to run blind.
+> - A port narc has no read-only probe for is **refused**, never guessed at.
+>
+> Some PLCs still have small connection tables or firmware that faults on
+> unexpected input, and a diagnostic tool that stops a production line has done
+> more damage than the fault it was chasing. **narc has never been run against
+> real industrial equipment.** If you don't know the devices tolerate this, ask
+> the controls engineer before you run it, not after.
+
+Try it against a stand-in first: [`docs/demo/fakeplc.py`](docs/demo/) speaks all
+three protocols and can be told to answer with a fault, stay mute, or serve
+something else entirely.
+
+---
+
 ## `bundle` — one file, and an honest list of what it doesn't know
 
 For the case narc was built for and can't finish alone: a site with no analyst on

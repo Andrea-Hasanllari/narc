@@ -365,3 +365,130 @@ func nzDash(s string) string {
 	}
 	return s
 }
+
+// Compare implements `narc compare <a> <b>`: two machines, side by side.
+//
+// The single most effective move in real debugging is "one works, one doesn't —
+// diff them", and narc could not do it. It compares two stored baselines rather
+// than two live hosts, because narc has no way to collect a remote posture yet
+// (that is the agentless-SSH item). In practice you run `narc baseline save` on
+// each machine and copy one file across — or lift it out of a `narc bundle`,
+// which carries the same data.
+func Compare(args []string) error {
+	fs := flag.NewFlagSet("compare", flag.ContinueOnError)
+	jsonOut := fs.Bool("json", false, "machine-readable")
+	fs.Usage = func() {
+		fmt.Fprint(os.Stderr, `usage: narc compare <baseline-a> <baseline-b>
+
+Diffs two machines' recorded postures — the working one against the broken one.
+
+This is a *peer* comparison, not a drift comparison, and it suppresses what two
+machines are supposed to disagree about: MAC addresses and error counters. Two
+boxes legitimately have different MACs and different lifetime error totals, and
+reporting those would bury the differences that matter — a service running on
+one and not the other, a link negotiated differently, an interface missing.
+
+narc compares stored baselines, not live hosts: collecting a remote posture is
+the agentless-SSH item and does not exist yet. Run `+"`narc baseline save`"+` on each
+machine and copy one file into `+"`narc baseline path`"+`, or lift it from a bundle.
+
+exit status: 0 identical · 1 differences found · 2 a baseline is missing
+
+examples:
+  narc compare line3-hmi-good line3-hmi-broken
+  narc compare pre-upgrade post-upgrade --json
+
+`)
+		fs.PrintDefaults()
+	}
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() < 2 {
+		fs.Usage()
+		return fmt.Errorf("need two baseline names")
+	}
+
+	a, err := baseline.Load(fs.Arg(0))
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "narc compare: %v\n", err)
+		return ExitError{Code: 2}
+	}
+	b, err := baseline.Load(fs.Arg(1))
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "narc compare: %v\n", err)
+		return ExitError{Code: 2}
+	}
+
+	rep := a.ComparePeer(b)
+
+	if *jsonOut {
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(rep); err != nil {
+			return err
+		}
+	} else {
+		printCompare(rep, a, b)
+	}
+	if len(rep.Changes) > 0 {
+		return ExitError{Code: 1}
+	}
+	return nil
+}
+
+func printCompare(r *baseline.Report, a, b *baseline.Baseline) {
+	fmt.Printf("%s %s %s %s %s\n",
+		dTitle.Render("narc"), dDim.Render("· compare ·"),
+		dCyan.Render(a.Name), dDim.Render("vs"), dCyan.Render(b.Name))
+	fmt.Printf("  %s\n", dDim.Render(fmt.Sprintf("%s (%s)  ·  %s (%s)",
+		nz(a.Host), a.Captured.Format("2006-01-02 15:04"),
+		nz(b.Host), b.Captured.Format("2006-01-02 15:04"))))
+
+	if len(r.Changes) == 0 {
+		fmt.Printf("\n%s %s\n", dGreen.Render("✓"),
+			"the two are identical in everything narc compares")
+		fmt.Printf("  %s\n", dDim.Render(
+			"MACs and error counters are excluded — two machines are supposed to differ there"))
+		return
+	}
+
+	fmt.Println()
+	for i, c := range r.Changes {
+		mark := dYellow.Render("~")
+		switch c.Kind {
+		case "appeared":
+			mark = dRed.Render("+")
+		case "vanished":
+			mark = dRed.Render("-")
+		}
+		// In a peer comparison "appeared"/"vanished" mean "only on B" and "only
+		// on A"; the arrow direction is what the reader needs, not the words.
+		fmt.Printf("%2d  %s %s %s\n", i+1, mark, padRight(dDim.Render(c.Area), 9), c.Subject)
+		fmt.Printf("      %s\n", peerPhrasing(c, a, b))
+		if c.Why != "" {
+			fmt.Printf("      %s\n", dDim.Render(c.Why))
+		}
+	}
+
+	if len(r.Unchecked) > 0 {
+		fmt.Println()
+		for _, u := range r.Unchecked {
+			fmt.Printf("%s %s\n", dDim.Render("·"), dDim.Render("not compared: "+u))
+		}
+	}
+}
+
+// peerPhrasing rewrites drift wording ("not listening at baseline") into the
+// side-by-side wording a peer comparison needs ("only on line3-hmi-broken").
+// The underlying comparison is the same; only the sentence changes.
+func peerPhrasing(c baseline.Change, a, b *baseline.Baseline) string {
+	switch c.Kind {
+	case "appeared":
+		return "only on " + b.Name
+	case "vanished":
+		return "only on " + a.Name
+	default:
+		return c.Detail
+	}
+}
