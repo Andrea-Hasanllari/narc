@@ -150,7 +150,7 @@ func grabBanner(ctx context.Context, ip string, port int) Service {
 	d := net.Dialer{Timeout: 1500 * time.Millisecond}
 	conn, err := d.DialContext(ctx, "tcp", net.JoinHostPort(ip, strconv.Itoa(port)))
 	if err != nil {
-		s.State = dialState(err)
+		s.State = dialState(ctx, err)
 		return s
 	}
 	defer conn.Close()
@@ -185,23 +185,37 @@ func grabBanner(ctx context.Context, ip string, port int) Service {
 // A refusal is an RST, which is a real answer from a real host: closed. A
 // timeout is silence: filtered. Unreachable is the router telling us the host
 // or network can't be got to at all, which is neither.
-func dialState(err error) string {
-	// Order matters, and not in the obvious way: context.DeadlineExceeded
-	// satisfies net.Error with Timeout() == true, so checking for a timeout
-	// first labels *our own* expired budget as a filtered port — a claim about
-	// the far end from an observation we never made. The context cases have to
-	// be ruled out before the general timeout check. (Caught by a test, not by
-	// reading; the two look interchangeable on the page.)
+// The distinction between "narc's own budget ran out" and "the port is
+// filtered" cannot be drawn from the error alone, and getting that wrong is how
+// this function first shipped a bug.
+//
+// net.Dialer implements its Timeout **as a context deadline**, so a dial that
+// times out against a genuinely filtered port returns an error for which
+// errors.Is(err, context.DeadlineExceeded) is true — identical to the error
+// produced when the *caller's* context expires. Checking the error first
+// therefore reported filtered ports as "unknown", and it did so only under load,
+// because the dialer's internal deadline and the caller's deadline race and the
+// caller's usually loses when the machine is idle.
+//
+// The ambiguity is resolved by asking the caller's context directly rather than
+// by inspecting the error: if ctx is done, the budget was ours. That is the only
+// source that actually knows.
+func dialState(ctx context.Context, err error) string {
 	switch {
-	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
+	case ctx != nil && ctx.Err() != nil:
+		// Our budget, not the far end's silence. Claiming "filtered" here would
+		// be a statement about a host from an observation never made.
+		return "unknown"
+	case errors.Is(err, context.Canceled):
 		return "unknown"
 	case errors.Is(err, syscall.ECONNREFUSED):
 		return "closed"
 	case errors.Is(err, syscall.EHOSTUNREACH), errors.Is(err, syscall.ENETUNREACH):
 		return "unreachable"
 	}
-	// A dial that ran out its own 1500 ms without any reply: the SYN went
-	// unanswered, which is what filtered means.
+	// A dial that ran out its own 1500 ms without any reply, while the caller
+	// still had budget left: the SYN went unanswered, which is what filtered
+	// means.
 	var ne net.Error
 	if errors.As(err, &ne) && ne.Timeout() {
 		return "filtered"

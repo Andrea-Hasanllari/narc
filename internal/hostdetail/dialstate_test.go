@@ -31,7 +31,7 @@ func TestDialStateFromRealRefusal(t *testing.T) {
 	if !errors.Is(err, syscall.ECONNREFUSED) {
 		t.Skipf("this host does not refuse loopback connects with ECONNREFUSED: %v", err)
 	}
-	if got := dialState(err); got != "closed" {
+	if got := dialState(context.Background(), err); got != "closed" {
 		t.Errorf("dialState(real refusal) = %q, want %q", got, "closed")
 	}
 }
@@ -49,7 +49,7 @@ func TestDialStateFromRealTimeout(t *testing.T) {
 	if !errors.As(err, &ne) || !ne.Timeout() {
 		t.Skipf("dial to TEST-NET-3 failed without a timeout (%v) — no silent drop here", err)
 	}
-	if got := dialState(err); got != "filtered" {
+	if got := dialState(context.Background(), err); got != "filtered" {
 		t.Errorf("dialState(real timeout) = %q, want %q", got, "filtered")
 	}
 }
@@ -60,25 +60,49 @@ func TestDialStateClassification(t *testing.T) {
 	op := func(e error) error {
 		return &net.OpError{Op: "dial", Net: "tcp", Err: e}
 	}
+	// done is a context whose budget has already expired — the only thing that
+	// can distinguish narc's own deadline from a filtered port, because
+	// net.Dialer implements its Timeout as a context deadline and the two
+	// errors are identical.
+	done, cancel := context.WithCancel(context.Background())
+	cancel()
+
 	tests := []struct {
 		name string
+		ctx  context.Context
 		err  error
 		want string
 	}{
-		{"refused is a real answer", op(syscall.ECONNREFUSED), "closed"},
-		{"host unreachable", op(syscall.EHOSTUNREACH), "unreachable"},
-		{"network unreachable", op(syscall.ENETUNREACH), "unreachable"},
-		{"our own budget ran out", op(context.DeadlineExceeded), "unknown"},
-		{"our own cancellation", op(context.Canceled), "unknown"},
-		{"connection reset", op(syscall.ECONNRESET), "closed"},
-		{"unrecognised", op(errors.New("something else")), "closed"},
+		{"refused is a real answer", context.Background(), op(syscall.ECONNREFUSED), "closed"},
+		{"host unreachable", context.Background(), op(syscall.EHOSTUNREACH), "unreachable"},
+		{"network unreachable", context.Background(), op(syscall.ENETUNREACH), "unreachable"},
+		{"our own cancellation", context.Background(), op(context.Canceled), "unknown"},
+		{"connection reset", context.Background(), op(syscall.ECONNRESET), "closed"},
+		{"unrecognised", context.Background(), op(errors.New("something else")), "closed"},
+
+		// The pair that matters. The *same* error means different things
+		// depending on whose deadline expired, and only the context knows.
+		{"our own budget ran out", done, op(context.DeadlineExceeded), "unknown"},
+		{"the dialer's own timeout, caller still had budget",
+			context.Background(), op(context.DeadlineExceeded), "filtered"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := dialState(tt.err); got != tt.want {
+			if got := dialState(tt.ctx, tt.err); got != tt.want {
 				t.Errorf("dialState(%v) = %q, want %q", tt.err, got, tt.want)
 			}
 		})
+	}
+}
+
+// The regression this function shipped with: net.Dialer's Timeout is a context
+// deadline, so a filtered port and an expired caller budget produce the same
+// error. It only failed under parallel load, when the caller's deadline lost the
+// race often enough to be noticed. A nil context must not panic either — the
+// classification is still meaningful without one.
+func TestDialStateNilContextStillClassifies(t *testing.T) {
+	if got := dialState(nil, &net.OpError{Op: "dial", Err: syscall.ECONNREFUSED}); got != "closed" {
+		t.Errorf("got %q with a nil context, want closed", got)
 	}
 }
 
@@ -87,7 +111,7 @@ func TestDialStateTimeoutBeatsEverything(t *testing.T) {
 	// Timeout() is the signal, and OpError forwards it. If this regresses, every
 	// dropped SYN goes back to being reported as a closed port.
 	e := &net.OpError{Op: "dial", Net: "tcp", Err: &timeoutErr{}}
-	if got := dialState(e); got != "filtered" {
+	if got := dialState(context.Background(), e); got != "filtered" {
 		t.Errorf("dialState(wrapped timeout) = %q, want %q", got, "filtered")
 	}
 }
