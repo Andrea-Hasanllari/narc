@@ -35,6 +35,7 @@ package nic
 
 import (
 	"fmt"
+	"io/fs"
 	"sort"
 	"time"
 )
@@ -189,6 +190,10 @@ type Options struct {
 	// judgement can be tested against a constructed tree instead of only
 	// against whatever hardware happens to be in this machine.
 	Root string
+	// FS overrides Root entirely, and is how a host collected over SSH is read:
+	// the same collector, pointed at a map of files instead of at sysfs. When
+	// nil, Root is opened with os.DirFS.
+	FS fs.FS
 
 	// CriticalErrorRate: wire errors per received frame at or above this is
 	// broken rather than degraded. A healthy Ethernet link runs around 1e-12;

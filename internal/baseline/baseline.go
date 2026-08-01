@@ -102,6 +102,14 @@ type Baseline struct {
 	Links       []LinkFacts     `json:"links"`
 	Listeners   []Listener      `json:"listeners"`
 	Sweep       *Sweep          `json:"sweep,omitempty"`
+	// Source names where this posture came from when it wasn't this machine —
+	// an SSH target. Empty means locally collected.
+	Source string `json:"source,omitempty"`
+	// Limits are the things the collection could not establish. A remote
+	// posture has fewer facts than a local one (no pid, no systemd unit), and
+	// that has to travel with the data rather than be rediscovered by whoever
+	// compares it later.
+	Limits []string `json:"limits,omitempty"`
 }
 
 // Kind classifies a difference.

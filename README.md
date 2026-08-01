@@ -592,9 +592,19 @@ narc · compare · good vs broken
       install, or a difference in configuration
 ```
 
-It compares two stored **baselines**, not two live hosts — collecting a remote
-posture is the agentless-SSH item and doesn't exist yet. Run `narc baseline
-save` on each machine and copy one file across, or lift it out of a `bundle`.
+It compares two stored **baselines**. Collect the second one over SSH without
+installing anything on the target:
+
+```bash
+narc baseline save --host ops@line3-hmi-b --name line3-hmi-broken
+```
+
+One round trip through the system `ssh`, so `~/.ssh/config` aliases and
+`ProxyJump` bastions work. The remote side runs only `sh`, `cat` and `printf`,
+and narc parses the result with the same collectors it uses locally. A remote
+posture has listeners without an owning process or unit — pid and cgroup
+attribution can't survive a file read — and narc records that limitation in the
+baseline rather than letting you discover it later.
 
 The important part is what it **suppresses**: two machines are supposed to have
 different MAC addresses and different lifetime error counts. Reporting those

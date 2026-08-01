@@ -8,10 +8,12 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"narc/internal/baseline"
 	"narc/internal/conns"
 	"narc/internal/nic"
+	"narc/internal/remote"
 	"narc/internal/scan"
 )
 
@@ -70,6 +72,8 @@ func baselineSave(args []string) error {
 		note  = fs.String("note", "", "free-text note — why this state is the reference")
 		sweep = fs.String("sweep", "", "also inventory this CIDR (sends packets)")
 		force = fs.Bool("force", false, "replace an existing baseline of the same name")
+		host  = fs.String("host", "", "collect from a remote host over SSH (user@host, or an ~/.ssh/config alias)")
+		sshTO = fs.Duration("ssh-timeout", 30*time.Second, "budget for the remote collection")
 	)
 	fs.Usage = baselineUsage
 	if err := fs.Parse(args); err != nil {
@@ -78,41 +82,100 @@ func baselineSave(args []string) error {
 	if err := baseline.ValidName(*name); err != nil {
 		return err
 	}
+	// Refuse before connecting, not after: a sweep run here would inventory
+	// *this* machine's network and then be silently attached to the remote
+	// host's baseline, which is a wrong answer rather than a missing one.
+	if *host != "" && *sweep != "" {
+		return fmt.Errorf("--sweep cannot be combined with --host: the sweep would run from this "+
+			"machine, not from %s. Run `narc baseline save --sweep %s` on that host instead",
+			*host, *sweep)
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	links, listeners, err := capturePosture(ctx)
-	if err != nil {
-		return err
+	var (
+		links     []nic.Link
+		listeners []conns.Socket
+		hostname  string
+		limits    []string
+	)
+	if *host != "" {
+		// A remote posture is collected in one SSH round trip and parsed by the
+		// same code the local path uses; see internal/remote.
+		o := remote.DefaultOptions()
+		o.Timeout = *sshTO
+		coll, err := remote.Collect(ctx, remote.Target(*host), o)
+		if err != nil {
+			return err
+		}
+		p, err := coll.BuildPosture()
+		if err != nil {
+			return err
+		}
+		links, listeners, hostname, limits = p.Links, p.Listeners, p.Hostname, p.Limits
+		if hostname == "" {
+			hostname = remote.Target(*host).Host()
+		}
+	} else {
+		var err error
+		links, listeners, err = capturePosture(ctx)
+		if err != nil {
+			return err
+		}
+		hostname, _ = os.Hostname()
 	}
 
 	var hosts []scan.Host
 	if *sweep != "" {
+		var err error
 		hosts, err = sweepHosts(ctx, *sweep)
 		if err != nil {
 			return fmt.Errorf("sweeping %s: %w", *sweep, err)
 		}
 	}
 
-	host, _ := os.Hostname()
-	b := baseline.Capture(*name, *note, host, Version, links, listeners, *sweep, hosts)
+	b := baseline.Capture(*name, *note, hostname, Version, links, listeners, *sweep, hosts)
+	b.Limits = limits
+	if *host != "" {
+		b.Source = string(*host)
+	}
 
 	p, err := baseline.Save(b, *force)
 	if err != nil {
 		return err
 	}
 
-	fmt.Printf("%s baseline %s\n", dGreen.Render("✓"), dCyan.Render(*name))
+	fmt.Printf("%s baseline %s%s\n", dGreen.Render("✓"), dCyan.Render(*name),
+		remoteSuffix(*host))
 	fmt.Printf("  %s\n", dDim.Render(fmt.Sprintf(
 		"%d interface(s), %d listener(s)%s", len(b.Links), len(b.Listeners), sweptSuffix(b))))
 	fmt.Printf("  %s\n", dDim.Render(p))
-	if *sweep == "" {
+	if *sweep == "" && *host == "" {
 		fmt.Printf("  %s\n", dDim.Render(
 			"no subnet inventory — pass --sweep <CIDR> to detect devices appearing or vanishing"))
+	} else if *sweep == "" && *host != "" {
+		// Don't suggest a flag this command has just refused: a sweep from here
+		// would inventory the wrong network.
+		fmt.Printf("  %s\n", dDim.Render(
+			"no subnet inventory — run `narc baseline save --sweep <CIDR>` on "+*host+" itself for that"))
 	}
-	fmt.Printf("  %s\n", dRemedy.Render("→ compare against it later with: narc drift"))
+	for _, l := range b.Limits {
+		fmt.Printf("  %s\n", dDim.Render("not captured: "+l))
+	}
+	if *host != "" {
+		fmt.Printf("  %s\n", dRemedy.Render("→ diff it against another machine with: narc compare <a> <b>"))
+	} else {
+		fmt.Printf("  %s\n", dRemedy.Render("→ compare against it later with: narc drift"))
+	}
 	return nil
+}
+
+func remoteSuffix(host string) string {
+	if host == "" {
+		return ""
+	}
+	return dDim.Render("  (from " + host + ")")
 }
 
 func sweptSuffix(b *baseline.Baseline) string {

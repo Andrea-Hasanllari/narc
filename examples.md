@@ -243,8 +243,37 @@ The important part is what it **suppresses**: two machines are *supposed* to hav
 different MACs and different lifetime error counts. Reporting those would bury
 the difference that actually explains the fault.
 
-It compares stored baselines, not live hosts — narc can't collect a remote
-posture yet. You can also lift a baseline out of a `narc bundle`.
+### Collecting the other machine over SSH
+
+You don't have to walk to the second box. narc can read it agentlessly:
+
+```bash
+narc baseline save --host ops@line3-hmi-b --name line3-hmi-broken
+narc compare line3-hmi-good line3-hmi-broken
+```
+
+One SSH round trip, nothing installed on the target — the remote side runs `sh`
+with `cat` and `printf`, and narc parses the files with the *same* collectors it
+uses locally. It goes through the system `ssh`, so your `~/.ssh/config` aliases,
+`ProxyJump` bastions and agent all keep working. Pass anything else through with
+`--ssh-args`-style options via your ssh config.
+
+**What a remote posture loses, and says so:** listeners come back without an
+owning process or systemd unit. Pid attribution needs `/proc/<pid>/fd` and unit
+attribution needs netlink, and neither survives a file read. narc records that
+in the baseline itself so it travels with the data:
+
+```
+✓ baseline line3-hmi-broken  (from ops@line3-hmi-b)
+  3 interface(s), 15 listener(s)
+  not captured: listeners have no owning process or systemd unit: pid attribution
+  needs /proc/<pid>/fd and unit attribution needs netlink, neither of which
+  survives an SSH file read
+```
+
+`--sweep` is refused with `--host`, and deliberately: the sweep would run from
+*your* machine and inventory *your* network, then attach it to the remote host's
+baseline — a wrong answer rather than a missing one.
 
 ---
 

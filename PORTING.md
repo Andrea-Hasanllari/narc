@@ -16,6 +16,7 @@ narc's value is depth of diagnosis, and the depth is all kernel surface:
 |---|---|---|
 | **physical-layer faults** | `/sys/class/net/*/statistics` (CRC, late collisions, carrier) | partial and weaker: macOS `netstat -i` and Windows `Get-NetAdapterStatistics` expose no reliable late-collision counter, which is the signal the duplex-mismatch finding rests on |
 | socket → **owning process** | `/proc/net/*` inode ⋈ `/proc/<pid>/fd` | none — you'd shell out to `lsof`, and lowest-common-denominator APIs carry no PID |
+| remote collection | one `ssh host sh` round trip reading /proc, /sys, /etc | the *transport* is portable; the **paths are not** — every file narc collects is a Linux kernel interface |
 | socket → **owning service** | netlink `INET_DIAG_CGROUP_ID` ⋈ `/sys/fs/cgroup` | none, and nothing close — this is a cgroup-v2 concept |
 | fast socket enumeration | netlink `sock_diag` | none |
 | MAC per IP | `/proc/net/arp` | per-OS: `sysctl NET_RT_FLAGS` (BSD/macOS), `GetIpNetTable` (Windows) |
@@ -47,6 +48,10 @@ internal/scan/neigh_other.go     ← stub for !linux
 internal/nic/read_linux.go       Collect() Run()  Support()           link state + driver counters
 internal/nic/read_other.go       ← stub for !linux
 
+internal/remote/collect_linux.go Collect()                            SSH collection + remote path list
+internal/remote/posture_linux.go BuildPosture()                       remote bytes → nic/conns/doctor types
+internal/remote/collect_other.go ← stub for !linux
+
 internal/conns/local_linux.go    newLocal()       Support()           socket table + PID
 internal/conns/netlink_linux.go  netlinkSockets()                     socket table via sock_diag
 internal/conns/cgroup_linux.go   attributeUnits()                     socket → systemd unit
@@ -77,6 +82,14 @@ Two other things are OS-coupled but *not* build-tagged, and a porter must handle
 
 1. **OS-specific code goes in a build-tagged file.** Never behind a `runtime.GOOS`
    branch in otherwise-portable code.
+   *One nuance worth knowing:* `internal/remote` names /proc and /sys paths that
+   are **sent to a remote host**, never opened locally, so the rule's rationale
+   doesn't strictly apply there. It is tagged anyway — narrowing the lint to
+   allow that case would weaken it everywhere, and narc is Linux-only so the tag
+   costs nothing today. If narc ever wants to run *from* macOS purely as a
+   collector for Linux targets, `internal/remote` is the one package where that
+   would nearly work already, and `collect_linux.go` says so.
+
 2. **No `/proc` path outside a `*_linux.go` file** (or its `*_linux_test.go`,
    which Go constrains to Linux by the same filename rule). CI greps for this —
    see `.github/workflows/ci.yml`. A `/proc` read compiles fine on any OS and

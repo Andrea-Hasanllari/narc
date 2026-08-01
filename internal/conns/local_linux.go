@@ -123,6 +123,14 @@ func parseProcNet(t procTable) ([]Socket, error) {
 	return parseProcNetRows(f, t)
 }
 
+// ParseProcNetRows exposes the /proc/net row parser to callers that have the
+// bytes but not the file — specifically `remote`, which reads another host's
+// tables over SSH. Reusing this rather than writing a second parser is the
+// whole reason a remote posture cannot silently disagree with a local one.
+func ParseProcNetRows(rd io.Reader, proto string, udp bool) ([]Socket, error) {
+	return parseProcNetRows(rd, procTable{proto: proto, udp: udp})
+}
+
 // parseProcNetRows is parseProcNet minus the file, so the row format can be
 // tested against captured /proc output instead of only against this kernel's.
 func parseProcNetRows(rd io.Reader, t procTable) ([]Socket, error) {
