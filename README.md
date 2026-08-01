@@ -1270,11 +1270,21 @@ narc between customer sites, that is the file to remember.
 
 ## Roadmap (short version)
 
-M1 subnet dashboard ✅ · M2 DB health (open/idle txns, blocking chains, orphan
-rollbacks/2PC, replication lag) — Postgres/MySQL/MSSQL ✅, table + `--json` + live
-`--watch` panel · M2.5 `conns` socket inspector ✅ (local Linux; SSH/WinRM/SNMP
-remote to come) · M3 host detail ✅ (service/version ID, TLS cert expiry, OS
-fingerprint, latency sparkline, per-host diff) · `doctor` triage ✅ · `why`
-layer-walking root cause ✅ · M4 `path` — hops, MTU blackholes, resolver
-disagreement ✅ · snapshot timeline (`log`/`diff`) ✅ · M5 L2 topology (SNMP/LLDP,
-switch-port mapping). Full detail in [ROADMAP.md](ROADMAP.md).
+**Shipped:** M1 subnet dashboard · M2 DB health (open/idle txns, blocking chains,
+orphan rollbacks/2PC, replication lag — Postgres/MySQL/MSSQL) · M2.5 `conns`
+socket inspector (netlink `sock_diag`, socket→systemd unit) · M3 host detail ·
+`doctor` triage · `why` layer-walking root cause · M4 `path` (hops, MTU
+blackholes, resolver disagreement) · snapshot history (`log`/`diff`) · **M7 in
+full** — `nic` (physical layer), `baseline`/`drift`, `conflicts`, `compare`,
+`timeline`, `bundle`, and read-only OT identification (`ot`).
+
+**Next, and both bigger than what's left in the lists:** agentless SSH — the
+missing floor under `compare` (stored baselines only), `bundle` (one host) and
+"reach" generally — and M5's switch-port map, since every conflict narc reports
+ends with "now find which port that MAC is on".
+
+**Not done, and said plainly:** narc has never been run against real industrial
+equipment, failing physical hardware, or a real address collision. All three are
+staged in [`docs/demo/`](docs/demo/) and those scripts say so themselves.
+
+Full detail in [ROADMAP.md](ROADMAP.md).
