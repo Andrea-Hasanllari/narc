@@ -13,8 +13,8 @@ import (
 	"syscall"
 	"time"
 
-	"narc/internal/otprobe"
-	"narc/internal/why"
+	"github.com/Andrea-Hasanllari/narc/internal/otprobe"
+	"github.com/Andrea-Hasanllari/narc/internal/why"
 )
 
 // OTProbe implements `narc ot <host>`: ask industrial devices to identify

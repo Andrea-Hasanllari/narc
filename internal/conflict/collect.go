@@ -5,7 +5,7 @@ import (
 	"net"
 	"time"
 
-	"narc/internal/scan"
+	"github.com/Andrea-Hasanllari/narc/internal/scan"
 )
 
 // Collect samples the neighbour table across the observation window and

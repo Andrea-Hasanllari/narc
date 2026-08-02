@@ -11,7 +11,7 @@ import (
 
 	"github.com/charmbracelet/lipgloss"
 
-	"narc/internal/doctor"
+	"github.com/Andrea-Hasanllari/narc/internal/doctor"
 )
 
 // ExitError carries a specific shell exit status up to main. `narc doctor` uses

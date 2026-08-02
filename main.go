@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"os"
 
-	"narc/cmd"
+	"github.com/Andrea-Hasanllari/narc/cmd"
 )
 
 // version is stamped at build time by build.sh:

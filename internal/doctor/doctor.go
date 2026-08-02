@@ -192,7 +192,7 @@ func Run(ctx context.Context, opts Options) *Report {
 				if p := recover(); p != nil {
 					r.add(NewFinding(Info, "narc",
 						fmt.Sprintf("the %s check failed internally", c.name),
-						"please report this: https://github.com/andrea/narc/issues",
+						"please report this: https://github.com/Andrea-Hasanllari/narc/issues",
 					).WithDetail("panic: %v", p))
 				}
 			}()

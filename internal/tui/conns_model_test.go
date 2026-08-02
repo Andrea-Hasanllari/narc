@@ -5,7 +5,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
-	"narc/internal/conns"
+	"github.com/Andrea-Hasanllari/narc/internal/conns"
 )
 
 // ⑯ caches the filtered+sorted socket list. A cache is only worth having if it

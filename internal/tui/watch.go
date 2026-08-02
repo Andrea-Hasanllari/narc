@@ -7,7 +7,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
-	"narc/internal/scan"
+	"github.com/Andrea-Hasanllari/narc/internal/scan"
 )
 
 // histCap is the most samples kept per host. At the 1s monitor cadence this is

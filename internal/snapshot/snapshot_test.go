@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"narc/internal/scan"
+	"github.com/Andrea-Hasanllari/narc/internal/scan"
 )
 
 // Dir must honour $XDG_DATA_HOME, and must ignore a relative one: the XDG Base

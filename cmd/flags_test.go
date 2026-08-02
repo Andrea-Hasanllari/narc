@@ -3,9 +3,10 @@ package cmd
 import (
 	"flag"
 	"io"
-	"narc/internal/scan"
 	"strings"
 	"testing"
+
+	"github.com/Andrea-Hasanllari/narc/internal/scan"
 )
 
 // ⑩ A flag that was typed and then dropped is worse than one that errors: the

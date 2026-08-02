@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	"narc/internal/scan"
+	"github.com/Andrea-Hasanllari/narc/internal/scan"
 )
 
 // icmpSupport reports whether narc can actually send an ICMP echo request here.

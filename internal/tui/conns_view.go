@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"narc/internal/conns"
+	"github.com/Andrea-Hasanllari/narc/internal/conns"
 )
 
 // conns panel column widths

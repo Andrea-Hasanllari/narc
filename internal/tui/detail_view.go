@@ -6,9 +6,9 @@ import (
 	"strings"
 	"time"
 
-	"narc/internal/hostdetail"
-	"narc/internal/scan"
-	"narc/internal/snapshot"
+	"github.com/Andrea-Hasanllari/narc/internal/hostdetail"
+	"github.com/Andrea-Hasanllari/narc/internal/scan"
+	"github.com/Andrea-Hasanllari/narc/internal/snapshot"
 )
 
 const (

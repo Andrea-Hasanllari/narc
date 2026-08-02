@@ -10,11 +10,11 @@ import (
 	"syscall"
 	"time"
 
-	"narc/internal/baseline"
-	"narc/internal/conns"
-	"narc/internal/nic"
-	"narc/internal/remote"
-	"narc/internal/scan"
+	"github.com/Andrea-Hasanllari/narc/internal/baseline"
+	"github.com/Andrea-Hasanllari/narc/internal/conns"
+	"github.com/Andrea-Hasanllari/narc/internal/nic"
+	"github.com/Andrea-Hasanllari/narc/internal/remote"
+	"github.com/Andrea-Hasanllari/narc/internal/scan"
 )
 
 // Baseline implements `narc baseline <save|list|rm|show>`.

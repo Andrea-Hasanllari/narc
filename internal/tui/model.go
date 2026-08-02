@@ -11,9 +11,9 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
-	"narc/internal/hostdetail"
-	"narc/internal/scan"
-	"narc/internal/snapshot"
+	"github.com/Andrea-Hasanllari/narc/internal/hostdetail"
+	"github.com/Andrea-Hasanllari/narc/internal/scan"
+	"github.com/Andrea-Hasanllari/narc/internal/snapshot"
 )
 
 // ---- messages -------------------------------------------------------------

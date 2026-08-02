@@ -10,8 +10,8 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"narc/internal/baseline"
-	"narc/internal/snapshot"
+	"github.com/Andrea-Hasanllari/narc/internal/baseline"
+	"github.com/Andrea-Hasanllari/narc/internal/snapshot"
 )
 
 // Log implements `narc log <CIDR>`: the stored sweeps for one network, newest

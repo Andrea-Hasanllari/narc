@@ -13,7 +13,7 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 
-	"narc/internal/nic"
+	"github.com/Andrea-Hasanllari/narc/internal/nic"
 )
 
 // Nic implements `narc nic`: the physical layer, which every other narc command

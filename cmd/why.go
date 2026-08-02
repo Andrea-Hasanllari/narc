@@ -12,7 +12,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 
-	"narc/internal/why"
+	"github.com/Andrea-Hasanllari/narc/internal/why"
 )
 
 var (

@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"narc/internal/scan"
+	"github.com/Andrea-Hasanllari/narc/internal/scan"
 )
 
 // Snapshot is one stored sweep.

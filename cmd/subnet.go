@@ -15,9 +15,9 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
-	"narc/internal/scan"
-	"narc/internal/snapshot"
-	"narc/internal/tui"
+	"github.com/Andrea-Hasanllari/narc/internal/scan"
+	"github.com/Andrea-Hasanllari/narc/internal/snapshot"
+	"github.com/Andrea-Hasanllari/narc/internal/tui"
 )
 
 // Subnet implements `narc subnet <CIDR>`: a live L2/L3 sweep dashboard.

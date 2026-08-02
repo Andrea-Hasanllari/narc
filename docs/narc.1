@@ -1,0 +1,178 @@
+.TH NARC 1 "August 2026" "narc" "User Commands"
+.SH NAME
+narc \- network diagnostic console: find what's broken and the command to fix it
+.SH SYNOPSIS
+.B narc
+.I command
+.RI [ options ]
+.SH DESCRIPTION
+.B narc
+is a single static binary that diagnoses a Linux host and the network around it.
+Every finding carries a copy\-pasteable remediation command, and
+.B narc
+never runs it for you: it diagnoses, you remediate.
+.PP
+Start with
+.BR "narc doctor" ,
+which takes no arguments.
+.PP
+.B narc
+is Linux\-only by decision, not omission. Its depth comes from Linux kernel
+surface \(em netlink socket diagnostics, cgroup unit attribution, sysfs link
+counters, the remediation catalog \(em none of which has a portable equivalent.
+See
+.BR PORTING.md .
+.SH COMMANDS
+.SS Triage
+.TP
+.B doctor
+One command, no arguments. Works out where this machine sits, runs every cheap
+check concurrently under one deadline, and prints a ranked verdict.
+.B Start here.
+.TP
+.BI why " host" [: port ]
+Walk every layer between here and one destination \(em DNS, route, port, TLS,
+application, dependency, and what this host is doing to that peer \(em and name
+the first one that broke.
+.SS The layers
+.TP
+.B nic
+The physical layer every other command sits on: wire errors (CRC, frame), duplex
+mismatch, host\-side drops, link flap. Judged as change over a sampling window
+rather than as lifetime totals.
+.TP
+.B conflicts
+Duplicate addresses, an address of this host answered by something else, and
+devices on this wire using addresses from another network. Read from the ARP
+cache; sends nothing.
+.TP
+.BI path " host"
+Hops, the real path MTU including silently blackholed packets, and whether the
+configured resolvers agree.
+.TP
+.BI subnet " CIDR"
+Live sweep dashboard. Hosts are badged NEW, GONE or CHANGED against the previous
+sweep.
+.TP
+.B conns
+Socket inspector: state, owning process and systemd unit, queue depths, and the
+anomalies that mean something is wrong \(em CLOSE_WAIT pileups, port exhaustion,
+SYN storms, and half\-open connections to a peer that has stopped answering.
+.TP
+.BI db " engine"
+Database health over a single read\-only connection: open and idle transactions,
+blocking chains, orphaned prepared transactions, replication lag. Postgres,
+MySQL and MSSQL.
+.SS Change over time
+.TP
+.B baseline
+Record this machine's posture while it is known good.
+.B baseline save --host user@host
+collects a remote Linux host over SSH without installing anything on it.
+.TP
+.B drift
+What changed since the baseline: services that appeared or stopped, links that
+renegotiated, error counters accumulated since commissioning.
+.TP
+.BI compare " a b"
+Diff two recorded baselines \(em the machine that works against the one that
+does not.
+.TP
+.B timeline
+Every sweep and baseline narc has recorded, newest first, on one axis.
+.TP
+.BI log " CIDR"
+.TQ
+.BI diff " CIDR"
+The stored sweeps for one network, and the full difference between two of them.
+.SS Industrial
+.TP
+.BI ot " host" " --yes"
+Ask industrial devices to identify themselves \(em Modbus/TCP, EtherNet/IP,
+OPC UA. Read\-only requests only, one connection and one request per device.
+.B This is the only narc command that sends data to plant equipment
+and it requires
+.BR --yes .
+.SS Reporting
+.TP
+.B bundle
+Everything narc can determine, in one emailable archive \(em including an
+explicit account of what it could
+.B not
+determine. Redacted by default.
+.TP
+.B caps
+What this build can do on this host, and what each gap costs.
+.TP
+.B snapshots
+List, prune or purge the sweep history narc keeps on disk.
+.SH EXIT STATUS
+Most diagnostic commands use a common scheme:
+.TP
+.B 0
+clean
+.TP
+.B 1
+something worth knowing
+.TP
+.B 2
+broken
+.PP
+.B subnet --json
+adds
+.B 124
+when
+.B --deadline
+was reached and
+.B 130
+when interrupted, printing partial output in both cases.
+Run
+.BI "narc " command " --help"
+for each command's exact contract.
+.SH ENVIRONMENT
+.TP
+.B NARC_DSN
+Database connection string for
+.B db
+and
+.BR doctor .
+Preferred over passing one on the command line, where it is visible in
+.BR ps (1)
+and saved in shell history.
+.TP
+.B XDG_DATA_HOME
+Where sweep snapshots and baselines are stored. Defaults to
+.IR ~/.local/share/narc .
+.SH FILES
+.TP
+.I ~/.local/share/narc/snapshots
+Sweep history, one directory per network. Holds hostnames and MAC addresses.
+.TP
+.I ~/.local/share/narc/baselines
+Recorded known\-good postures. Not subject to snapshot retention.
+.SH EXAMPLES
+.TP
+Triage a machine you know nothing about:
+.B sudo narc doctor
+.TP
+Find which layer broke for one destination:
+.B narc why db\-prod.corp.lan:5432
+.TP
+Alert only on critical findings, from cron:
+.B narc doctor --quiet || notify\-send "narc found problems"
+.TP
+Record a known\-good state, then compare later:
+.B narc baseline save --note "commissioned" && narc drift
+.SH SEE ALSO
+.BR ss (8),
+.BR ip (8),
+.BR ethtool (8),
+.BR nmap (1)
+.PP
+Full documentation:
+.I https://github.com/Andrea-Hasanllari/narc
+.br
+Use cases by symptom:
+.I https://github.com/Andrea-Hasanllari/narc/blob/main/examples.md
+.SH LICENSE
+MIT.

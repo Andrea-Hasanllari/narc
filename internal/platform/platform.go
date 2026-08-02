@@ -13,11 +13,11 @@ import (
 	"runtime"
 	"sync"
 
-	"narc/internal/conflict"
-	"narc/internal/conns"
-	"narc/internal/nic"
-	"narc/internal/path"
-	"narc/internal/scan"
+	"github.com/Andrea-Hasanllari/narc/internal/conflict"
+	"github.com/Andrea-Hasanllari/narc/internal/conns"
+	"github.com/Andrea-Hasanllari/narc/internal/nic"
+	"github.com/Andrea-Hasanllari/narc/internal/path"
+	"github.com/Andrea-Hasanllari/narc/internal/scan"
 )
 
 // Capability is one facility narc uses, whether it's available on this host, and

@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"narc/internal/path"
-	"narc/internal/why"
+	"github.com/Andrea-Hasanllari/narc/internal/path"
+	"github.com/Andrea-Hasanllari/narc/internal/why"
 )
 
 // Path implements `narc path <target>`: what's between here and there, and

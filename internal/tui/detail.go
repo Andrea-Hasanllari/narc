@@ -6,8 +6,8 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
-	"narc/internal/hostdetail"
-	"narc/internal/scan"
+	"github.com/Andrea-Hasanllari/narc/internal/hostdetail"
+	"github.com/Andrea-Hasanllari/narc/internal/scan"
 )
 
 // startDetail opens the drilldown for h: an nmap/banner service probe + TLS

@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"narc/internal/db"
-	"narc/internal/path"
+	"github.com/Andrea-Hasanllari/narc/internal/db"
+	"github.com/Andrea-Hasanllari/narc/internal/path"
 )
 
 func TestParseTarget(t *testing.T) {

@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"narc/internal/scan"
+	"github.com/Andrea-Hasanllari/narc/internal/scan"
 )
 
 func nb(ip, mac, dev string) scan.Neighbor {

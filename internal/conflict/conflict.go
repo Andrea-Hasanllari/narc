@@ -34,7 +34,7 @@ import (
 	"strings"
 	"time"
 
-	"narc/internal/scan"
+	"github.com/Andrea-Hasanllari/narc/internal/scan"
 )
 
 // Severity mirrors doctor's levels without importing it.

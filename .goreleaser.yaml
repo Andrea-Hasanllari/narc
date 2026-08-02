@@ -1,0 +1,125 @@
+# goreleaser builds the release artefacts. It runs in CI on a tag; nothing here
+# needs a local Go toolchain, which this project doesn't have (see CONTRIBUTING).
+#
+#   git tag -a v0.1.0 -m "…" && git push origin v0.1.0
+#
+# Locally, ./build.sh produces the same two Linux binaries plus SHA256SUMS. This
+# file exists for the release path: checksums, signatures, changelog, and the
+# Homebrew formula.
+version: 2
+
+project_name: narc
+
+before:
+  hooks:
+    - go mod tidy
+
+builds:
+  - id: narc
+    main: .
+    binary: narc
+    env:
+      - CGO_ENABLED=0
+    # Linux only, and that is a decision rather than an omission — narc's depth
+    # is Linux kernel surface with no portable equivalent. See PORTING.md.
+    # The darwin/windows cross-builds in CI are a boundary lint, not a target.
+    goos: [linux]
+    goarch: [amd64, arm64]
+    flags:
+      - -trimpath
+    ldflags:
+      # Matches build.sh, so a release binary and a locally built one report
+      # their version the same way.
+      - -s -w -X main.version={{.Version}}
+
+archives:
+  - id: narc
+    formats: [tar.gz]
+    name_template: "narc_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files:
+      - README.md
+      - examples.md
+      - LICENSE
+      - PORTING.md
+      - src: docs/narc.1
+        dst: man/narc.1
+      - src: completions/*
+        dst: completions
+
+checksum:
+  name_template: "SHA256SUMS"
+  algorithm: sha256
+
+# Signing is opt-in: it only runs when a cosign key is present, so a release
+# from a fork or a local dry run doesn't fail on a missing secret.
+signs:
+  - cmd: cosign
+    artifacts: checksum
+    signature: "${artifact}.sig"
+    certificate: "${artifact}.pem"
+    output: true
+    args:
+      - sign-blob
+      - "--yes"
+      - "--output-signature=${signature}"
+      - "--output-certificate=${certificate}"
+      - "${artifact}"
+
+changelog:
+  # The tag-to-tag list is generated; the curated, human account lives in
+  # CHANGELOG.md and is what the release notes point at.
+  use: github
+  sort: asc
+  groups:
+    - title: Features
+      regexp: '^[a-z]+: (add|ship|introduce)'
+      order: 0
+    - title: Fixes and corrections
+      regexp: '^[a-z]+: (fix|correct)'
+      order: 1
+    - title: Other
+      order: 99
+  filters:
+    exclude:
+      - "^docs:"
+      - "^chore:"
+
+release:
+  draft: false
+  prerelease: auto
+  footer: |
+    ## Install
+
+    ```bash
+    curl -sSfL https://raw.githubusercontent.com/Andrea-Hasanllari/narc/main/install.sh | sh
+    ```
+
+    or download a tarball below and verify it:
+
+    ```bash
+    sha256sum -c SHA256SUMS --ignore-missing
+    ```
+
+    **narc is Linux-only by decision** — see [PORTING.md](https://github.com/Andrea-Hasanllari/narc/blob/main/PORTING.md).
+
+brews:
+  - name: narc
+    repository:
+      owner: Andrea-Hasanllari
+      name: homebrew-tap
+    directory: Formula
+    homepage: "https://github.com/Andrea-Hasanllari/narc"
+    description: "One command tells you what's broken on your network, and the exact command to fix it"
+    license: "MIT"
+    # Homebrew on macOS would install a binary that refuses to run: every
+    # collector is Linux-only. The formula is Linux-only too, so `brew install`
+    # on a Mac says so instead of shipping something useless.
+    skip_upload: auto
+    install: |
+      bin.install "narc"
+      man1.install "man/narc.1"
+      bash_completion.install "completions/narc.bash" => "narc"
+      zsh_completion.install "completions/narc.zsh" => "_narc"
+      fish_completion.install "completions/narc.fish"
+    test: |
+      system "#{bin}/narc", "version"

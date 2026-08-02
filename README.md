@@ -4,6 +4,11 @@
 
 *The tool that snitches on your network.*
 
+[![CI](https://github.com/Andrea-Hasanllari/narc/actions/workflows/ci.yml/badge.svg)](https://github.com/Andrea-Hasanllari/narc/actions/workflows/ci.yml)
+[![Go Reference](https://pkg.go.dev/badge/github.com/Andrea-Hasanllari/narc.svg)](https://pkg.go.dev/github.com/Andrea-Hasanllari/narc)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+![Linux only](https://img.shields.io/badge/platform-linux-informational)
+
 ![narc doctor finding a socket leak and printing the fix](docs/narc-doctor.gif)
 
 <details>
@@ -62,10 +67,71 @@ See [ROADMAP.md](ROADMAP.md) for the design and milestones, and
 [analysis.md](analysis.md) for the current known-issues list and ordered plan.
 [HANDOFF.md](HANDOFF.md) is the cold-start briefing: the environment knowledge that isn't
 discoverable from the code, and the decisions that shouldn't be relitigated.
+[CHANGELOG.md](CHANGELOG.md) is the user-facing history, and
+[CONTRIBUTING.md](CONTRIBUTING.md) explains the one rule (*verify against real state*)
+and how to build without a Go toolchain.
 
 ---
 
-## Install / build
+## How narc differs from the tools you already have
+
+narc doesn't replace any of these. It answers a question none of them do:
+**which layer is broken, and what do I type to fix it.**
+
+| | what it tells you | what narc adds |
+|---|---|---|
+| `nmap` | what's listening on a host | *why* you can't reach it — and whether the fault is DNS, route, MTU, TLS, the app or the dependency behind it |
+| `ss` / `netstat` | the socket table | which **systemd unit** owns each socket, which ones are anomalies, and the half-open ones whose peer is already gone |
+| `ethtool` / `ip -s link` | interface counters | counters judged as *change over a window*, correlated with everything above the wire, with the cable-vs-ring-buffer distinction made for you |
+| `mtr` / `traceroute` | the hop list | whether the path is **silently** eating large packets — the MTU blackhole that looks perfectly healthy at every other layer |
+| `pg_activity` / `pg_stat_activity` | database internals | the same facts folded into one verdict with the network, so "the network is fine and the database is blocked" is one sentence |
+| `arp` / `ip neigh` | the ARP cache | duplicate addresses and netmask disagreements, sampled over time so a VRRP failover isn't mistaken for a conflict |
+| Nagios / Zabbix / Prometheus | that something is wrong, continuously | what is wrong, once, on a machine you just walked up to — no agent, no server, no config |
+| `netdisco` | a persistent inventory | a stateless one-shot you carry on a USB stick |
+
+Three things narc does that none of them do at all:
+
+- **Names the first broken layer and stops.** A dead route is not also reported
+  as a database problem.
+- **Says what it could not check.** A gap never renders as health — that's what
+  [`narc bundle`](#bundle--one-file-and-an-honest-list-of-what-it-doesnt-know)
+  is built around.
+- **Prints the fix, and never runs it.** Every finding carries a
+  copy-pasteable `→` line, including the actual systemd unit name.
+
+---
+
+## Install
+
+```bash
+curl -sSfL https://raw.githubusercontent.com/Andrea-Hasanllari/narc/main/install.sh | sh
+```
+
+Downloads the release for your architecture, **verifies its SHA256 against the
+published checksums**, and installs to `~/.local/bin` (override with `BINDIR=`).
+No root needed.
+
+Other ways:
+
+```bash
+go install github.com/Andrea-Hasanllari/narc@latest    # needs Go 1.26+
+brew install Andrea-Hasanllari/tap/narc                # Linux only, see below
+```
+
+Or grab a tarball from [Releases](https://github.com/Andrea-Hasanllari/narc/releases)
+and check it:
+
+```bash
+sha256sum -c SHA256SUMS --ignore-missing
+```
+
+**Linux only, by decision.** The installer refuses to run on macOS or Windows
+rather than putting a binary there that every collector would decline to use —
+narc's depth is Linux kernel surface with no portable equivalent
+([PORTING.md](PORTING.md)). You can still diagnose Linux hosts *from* those
+platforms once narc is on one of them.
+
+### Build from source
 
 ```bash
 ./build.sh --dev     # ./narc for this machine

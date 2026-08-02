@@ -1,0 +1,80 @@
+# Changelog
+
+All notable changes to narc, for people who use it.
+
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
+narc uses [semantic versioning](https://semver.org/). Until 1.0 the CLI surface
+may still change; anything that would break a script is called out explicitly.
+
+> A much longer engineering account — what was tried, what was measured, what
+> turned out to be wrong — lives in [ROADMAP.md](ROADMAP.md)'s changelog. This
+> file is the user-facing summary.
+
+## [Unreleased]
+
+### Added
+
+- **`narc doctor`** — one command, no arguments, ranked verdict. Works out where
+  the machine sits, runs every cheap check concurrently under one deadline. Every
+  finding carries a copy-pasteable fix.
+- **`narc why <host[:port]>`** — walks DNS → L3 → L4 → TLS → APP → DEP plus what
+  this host is doing to the peer, and names the *first* broken layer. Everything
+  after it reads `not reached`.
+- **`narc nic`** — the physical layer every other command sits on. Wire errors
+  (CRC, frame alignment), duplex mismatch, host-side drops, link flap. Judged as
+  change over a sampling window, never as lifetime totals.
+- **`narc conflicts`** — duplicate addresses, an address of this host answered by
+  something else, and devices on this wire from another network. Reads the ARP
+  cache; sends nothing. Recognises VRRP/HSRP/CARP failover and does not alarm on it.
+- **`narc path <host>`** — hop walk, real path MTU including *silent* blackholes,
+  and whether the configured resolvers agree. No root required.
+- **`narc conns`** — socket inspector with owning process **and systemd unit**.
+  CLOSE_WAIT pileups, port exhaustion, SYN storms, and **half-open connections to
+  a peer that has stopped answering** — the anomaly no other tool reports.
+- **`narc baseline` / `narc drift`** — record the machine while it is known good,
+  then report what changed: services that appeared or stopped, links that
+  renegotiated, error counters accumulated since commissioning.
+- **`narc baseline save --host user@host`** — collect a remote Linux host over
+  SSH with nothing installed on it, in one round trip.
+- **`narc compare <a> <b>`** — diff two recorded baselines, suppressing what two
+  machines are supposed to disagree about.
+- **`narc timeline`** — every sweep and baseline on one axis.
+- **`narc bundle`** — one emailable archive with an explicit account of what narc
+  could **not** determine. Redacted by default.
+- **`narc ot <host> --yes`** — read-only identification for Modbus/TCP,
+  EtherNet/IP and OPC UA. Opt-in per run; never reached by `doctor`.
+- **`narc subnet --ports ot`** — the industrial port set, opt-in.
+- **`narc subnet --json --snapshot`** — record a headless sweep so scheduled runs
+  build history for `log` and `diff`.
+- **`narc caps`** — what this build can do on this host, and what each gap costs.
+- Shell completions (bash, zsh, fish), a man page, and an install script.
+
+### Notes on behaviour that surprises people
+
+- **`CHANGED` means identity or exposure** — ports, MAC, hostname. Never
+  reachability: a host that stops answering is `GONE`, a different fact.
+- **`--json` records nothing by default.** Pass `--snapshot` when a scheduled run
+  should build history.
+- **A partial sweep is never recorded**, so the next run cannot report the
+  missing hosts as `NEW`.
+- **narc never acts.** No kills, no RST injection, no service restarts, and no
+  writes to an industrial device — enforced by tests over the request bytes.
+
+### Known limitations
+
+Stated plainly, because a diagnostic tool that overstates itself is worse than
+one that admits a gap:
+
+- narc has **never been run against real industrial equipment**, failing physical
+  hardware, a real address collision, or a real remote host over a network. All
+  four are staged in [`docs/demo/`](docs/demo/) and those scripts say so.
+- Remote collection covers `baseline save --host` only. `doctor`, `conns`, `why`
+  and sweeps are local-only.
+- A remote posture has listeners without an owning process or systemd unit — pid
+  and cgroup attribution cannot survive a file read.
+- `narc path` is IPv4 only. `narc nic` assumes Ethernet: wireless links are shown
+  but never judged, and bond members are not walked.
+- `drift` does not compare certificates.
+- Linux only, by decision. See [PORTING.md](PORTING.md).
+
+[Unreleased]: https://github.com/Andrea-Hasanllari/narc/commits/main

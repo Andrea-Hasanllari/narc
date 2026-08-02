@@ -10,13 +10,13 @@ import (
 	"strings"
 	"time"
 
-	"narc/internal/conflict"
-	"narc/internal/conns"
-	"narc/internal/db"
-	"narc/internal/hostdetail"
-	"narc/internal/nic"
-	"narc/internal/platform"
-	"narc/internal/scan"
+	"github.com/Andrea-Hasanllari/narc/internal/conflict"
+	"github.com/Andrea-Hasanllari/narc/internal/conns"
+	"github.com/Andrea-Hasanllari/narc/internal/db"
+	"github.com/Andrea-Hasanllari/narc/internal/hostdetail"
+	"github.com/Andrea-Hasanllari/narc/internal/nic"
+	"github.com/Andrea-Hasanllari/narc/internal/platform"
+	"github.com/Andrea-Hasanllari/narc/internal/scan"
 )
 
 func hostname() string {

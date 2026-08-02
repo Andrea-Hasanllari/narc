@@ -7,7 +7,7 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"narc/internal/snapshot"
+	"github.com/Andrea-Hasanllari/narc/internal/snapshot"
 )
 
 // Snapshots implements `narc snapshots`: see, bound, and delete what narc has

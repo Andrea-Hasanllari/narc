@@ -5,7 +5,7 @@ import (
 	"strings"
 	"time"
 
-	"narc/internal/db"
+	"github.com/Andrea-Hasanllari/narc/internal/db"
 )
 
 // db panel column widths

@@ -1,0 +1,48 @@
+# Cuts a release from a tag. Nothing here needs a local Go toolchain, which this
+# project deliberately does not have — see CONTRIBUTING.md.
+#
+#   git tag -a v0.1.0 -m "first release" && git push origin v0.1.0
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+  id-token: write   # cosign keyless signing
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # goreleaser needs history for the changelog
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      # The full gate runs again here rather than trusting that CI passed on the
+      # commit: a tag can point anywhere, and a broken release is far more
+      # expensive than ninety seconds of CI.
+      - name: gate
+        run: |
+          test -z "$(gofmt -l .)" || { echo "::error::gofmt"; gofmt -l .; exit 1; }
+          go vet ./...
+          go test -race ./...
+          GOOS=darwin go build ./...
+          GOOS=windows go build ./...
+
+      - uses: sigstore/cosign-installer@v3
+
+      - uses: goreleaser/goreleaser-action@v6
+        with:
+          version: "~> v2"
+          args: release --clean
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Optional: only set if a homebrew-tap repo exists. Without it
+          # goreleaser skips the formula rather than failing the release.
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}

@@ -14,8 +14,8 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
-	"narc/internal/db"
-	"narc/internal/tui"
+	"github.com/Andrea-Hasanllari/narc/internal/db"
+	"github.com/Andrea-Hasanllari/narc/internal/tui"
 )
 
 // DB implements `narc db <engine> <conn>`: a read-only database-health one-shot.

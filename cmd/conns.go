@@ -14,8 +14,8 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
-	"narc/internal/conns"
-	"narc/internal/tui"
+	"github.com/Andrea-Hasanllari/narc/internal/conns"
+	"github.com/Andrea-Hasanllari/narc/internal/tui"
 )
 
 // Conns implements `narc conns`: a read-only socket/connection inspector that

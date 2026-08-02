@@ -10,8 +10,8 @@ import (
 	"syscall"
 	"time"
 
-	"narc/internal/conflict"
-	"narc/internal/doctor"
+	"github.com/Andrea-Hasanllari/narc/internal/conflict"
+	"github.com/Andrea-Hasanllari/narc/internal/doctor"
 )
 
 // Conflicts implements `narc conflicts`: the self-inflicted wounds.

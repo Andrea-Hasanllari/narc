@@ -8,9 +8,9 @@ import (
 	"strconv"
 	"strings"
 
-	"narc/internal/conns"
-	"narc/internal/doctor"
-	"narc/internal/nic"
+	"github.com/Andrea-Hasanllari/narc/internal/conns"
+	"github.com/Andrea-Hasanllari/narc/internal/doctor"
+	"github.com/Andrea-Hasanllari/narc/internal/nic"
 )
 
 // BuildPosture turns a collection into the inputs baseline.Capture wants. It

@@ -8,7 +8,7 @@ import (
 	"runtime"
 	"text/tabwriter"
 
-	"narc/internal/platform"
+	"github.com/Andrea-Hasanllari/narc/internal/platform"
 )
 
 // Caps implements `narc caps`: what this build can and can't do on this host,

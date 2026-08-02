@@ -11,12 +11,12 @@ import (
 	"syscall"
 	"time"
 
-	"narc/internal/baseline"
-	"narc/internal/bundle"
-	"narc/internal/conns"
-	"narc/internal/doctor"
-	"narc/internal/nic"
-	"narc/internal/platform"
+	"github.com/Andrea-Hasanllari/narc/internal/baseline"
+	"github.com/Andrea-Hasanllari/narc/internal/bundle"
+	"github.com/Andrea-Hasanllari/narc/internal/conns"
+	"github.com/Andrea-Hasanllari/narc/internal/doctor"
+	"github.com/Andrea-Hasanllari/narc/internal/nic"
+	"github.com/Andrea-Hasanllari/narc/internal/platform"
 )
 
 // Bundle implements `narc bundle`: everything narc can find out about this

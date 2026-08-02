@@ -1,9 +1,9 @@
 package remote
 
 import (
-	"narc/internal/conns"
-	"narc/internal/doctor"
-	"narc/internal/nic"
+	"github.com/Andrea-Hasanllari/narc/internal/conns"
+	"github.com/Andrea-Hasanllari/narc/internal/doctor"
+	"github.com/Andrea-Hasanllari/narc/internal/nic"
 )
 
 // Posture is what narc could establish about a remote host from one SSH

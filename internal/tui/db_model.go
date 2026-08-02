@@ -6,7 +6,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
-	"narc/internal/db"
+	"github.com/Andrea-Hasanllari/narc/internal/db"
 )
 
 // ---- messages -------------------------------------------------------------

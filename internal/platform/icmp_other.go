@@ -6,7 +6,7 @@ import (
 	"os"
 	"runtime"
 
-	"narc/internal/scan"
+	"github.com/Andrea-Hasanllari/narc/internal/scan"
 )
 
 // icmpSupport outside Linux decides the same way: by sending a probe. There's no

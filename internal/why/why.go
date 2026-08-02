@@ -28,7 +28,7 @@ import (
 	"strings"
 	"time"
 
-	"narc/internal/doctor"
+	"github.com/Andrea-Hasanllari/narc/internal/doctor"
 )
 
 // Status is one layer's standing in the walk.

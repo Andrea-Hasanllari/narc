@@ -1,4 +1,4 @@
-module narc
+module github.com/Andrea-Hasanllari/narc
 
 go 1.26.4
 

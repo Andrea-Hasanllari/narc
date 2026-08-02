@@ -13,13 +13,13 @@ import (
 	"syscall"
 	"time"
 
-	"narc/internal/conns"
-	"narc/internal/db"
-	"narc/internal/doctor"
-	"narc/internal/hostdetail"
-	"narc/internal/path"
-	"narc/internal/platform"
-	"narc/internal/scan"
+	"github.com/Andrea-Hasanllari/narc/internal/conns"
+	"github.com/Andrea-Hasanllari/narc/internal/db"
+	"github.com/Andrea-Hasanllari/narc/internal/doctor"
+	"github.com/Andrea-Hasanllari/narc/internal/hostdetail"
+	"github.com/Andrea-Hasanllari/narc/internal/path"
+	"github.com/Andrea-Hasanllari/narc/internal/platform"
+	"github.com/Andrea-Hasanllari/narc/internal/scan"
 )
 
 // walk carries the state of one traversal.

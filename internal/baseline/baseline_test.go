@@ -5,9 +5,9 @@ import (
 	"testing"
 	"time"
 
-	"narc/internal/conns"
-	"narc/internal/nic"
-	"narc/internal/scan"
+	"github.com/Andrea-Hasanllari/narc/internal/conns"
+	"github.com/Andrea-Hasanllari/narc/internal/nic"
+	"github.com/Andrea-Hasanllari/narc/internal/scan"
 )
 
 func link(name string, opts ...func(*nic.Link)) nic.Link {

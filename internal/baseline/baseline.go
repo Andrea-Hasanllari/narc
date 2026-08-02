@@ -37,11 +37,11 @@ import (
 	"sort"
 	"time"
 
-	"narc/internal/conns"
-	"narc/internal/doctor"
-	"narc/internal/nic"
-	"narc/internal/scan"
-	"narc/internal/snapshot"
+	"github.com/Andrea-Hasanllari/narc/internal/conns"
+	"github.com/Andrea-Hasanllari/narc/internal/doctor"
+	"github.com/Andrea-Hasanllari/narc/internal/nic"
+	"github.com/Andrea-Hasanllari/narc/internal/scan"
+	"github.com/Andrea-Hasanllari/narc/internal/snapshot"
 )
 
 // Schema identifies the on-disk format.
