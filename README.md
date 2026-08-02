@@ -1130,8 +1130,15 @@ processes under pressure:
 
 Anomaly flags: **CLOSE_WAIT pileup** (app leaking sockets), **TIME_WAIT / ephemeral-port
 pressure** (port exhaustion), **SYN_SENT storm** (path to a peer broken) / **SYN_RECV
-storm** (accept-backlog stall or SYN flood), and **socket-hog** fd pressure — each
-with a copy-pasteable `→` remediation line.
+storm** (accept-backlog stall or SYN flood), **socket-hog** fd pressure, and
+**half-open connections to a dead peer** — each with a copy-pasteable `→`
+remediation line.
+
+That last one is the socket anomaly no other tool reports. A peer that vanished
+leaves this side `ESTABLISHED` indefinitely; `ss` and your application both show
+it healthy while it holds a pool slot. narc reads the kernel's own
+retransmit/backoff state out of `tcp_info` and says so. It will not fire on an
+idle pooled connection — see [the discriminator](examples.md#the-half-open-connection-nothing-else-reports).
 
 **Who owns a socket.** narc answers this two ways, and they fail independently:
 

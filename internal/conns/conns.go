@@ -53,11 +53,58 @@ type Socket struct {
 	Flags      []string `json:"flags,omitempty"`  // per-socket anomalies
 	Remedy     string   `json:"remedy,omitempty"` // copy-pasteable fix — NOT executed by narc
 
+	// Info is the kernel's own view of a TCP connection's health, from
+	// INET_DIAG_INFO. Only present on the netlink path — /proc/net/tcp carries
+	// none of it — and only for TCP.
+	Info *TCPInfo `json:"tcp_info,omitempty"`
+
 	// cgroupID is what the kernel reports over netlink; cgroupPath is that id
 	// resolved against the cgroup tree. Both are unset on the /proc fallback
 	// path, which has no cgroup information to offer.
 	cgroupID   uint64
 	cgroupPath string
+}
+
+// TCPInfo is the subset of struct tcp_info that says something about whether
+// the far end is still there.
+//
+// This is what makes the half-open dead-peer flag possible, and it is the one
+// socket anomaly no general-purpose tool reports. A connection whose peer has
+// vanished — the machine was powered off, a firewall dropped the state, a NAT
+// table expired — stays ESTABLISHED on this side indefinitely. `ss` shows it as
+// healthy. The application shows it as healthy. It is holding a slot in a
+// connection pool and will do so until the kernel gives up, which can be
+// fifteen minutes or never.
+//
+// The kernel already knows. It has been retransmitting the same segment with
+// exponential backoff and getting nothing back, and these counters say so.
+type TCPInfo struct {
+	// CAState is the congestion-control state: 0 open, 1 disorder, 2 CWR,
+	// 3 recovery, 4 loss. 4 means the kernel has given up on fast recovery.
+	CAState uint8 `json:"ca_state"`
+	// Retransmits is how many times the *current* segment has been retried.
+	// This resets on success, so a non-zero value means trouble right now
+	// rather than trouble at some point in the past.
+	Retransmits uint8 `json:"retransmits"`
+	// Probes is unanswered zero-window probes: the peer said "my buffer is
+	// full" and has not since said otherwise.
+	Probes  uint8 `json:"probes"`
+	Backoff uint8 `json:"backoff"`
+
+	RTO uint32 `json:"rto_us"`
+	RTT uint32 `json:"rtt_us"`
+	// Unacked is segments in flight that have not been acknowledged. Zero means
+	// we are not waiting on the peer for anything, which is the single most
+	// important distinction this struct supports — see analyzeTCPInfo.
+	Unacked      uint32 `json:"unacked"`
+	Retrans      uint32 `json:"retrans"`
+	TotalRetrans uint32 `json:"total_retrans"`
+
+	// Milliseconds since each event. LastAckRecv is the one that matters: it is
+	// how long the far end has been silent while we were waiting for it.
+	LastDataSent uint32 `json:"last_data_sent_ms"`
+	LastDataRecv uint32 `json:"last_data_recv_ms"`
+	LastAckRecv  uint32 `json:"last_ack_recv_ms"`
 }
 
 // ProcPressure aggregates one process's socket footprint when it trips a
@@ -91,6 +138,14 @@ type Options struct {
 	SocketHog     int  // total sockets on one process at or above this → fd pressure
 	IncludeListen bool // include LISTEN sockets (off by default: they're not the problem)
 	IncludeUDP    bool // include UDP sockets
+
+	// DeadPeerRetransmits is how many times the *current* segment must have been
+	// retried before narc will call a peer dead. Three is roughly 7 seconds of
+	// exponential backoff, which no healthy path produces.
+	DeadPeerRetransmits uint8
+	// DeadPeerSilence is how long the far end must have gone without acking
+	// data that is in flight. Both conditions are required.
+	DeadPeerSilence time.Duration
 }
 
 // DefaultOptions returns field-sane thresholds.
@@ -101,6 +156,9 @@ func DefaultOptions() Options {
 		SynSent:   20,
 		SynRecv:   100,
 		SocketHog: 200,
+
+		DeadPeerRetransmits: 3,
+		DeadPeerSilence:     15 * time.Second,
 	}
 }
 
@@ -188,6 +246,78 @@ func restartAdvice(pid int, unit, cgroupPath string) string {
 	return fmt.Sprintf("kill %d   (or: systemctl restart <svc>)", pid)
 }
 
+// peerVerdict is what tcp_info says about the far end.
+type peerVerdict int
+
+const (
+	peerFine peerVerdict = iota
+	peerStalled
+	peerDead
+)
+
+// judgeTCPInfo is the half-open dead-peer check — the socket anomaly no
+// general-purpose tool reports, and the reason narc asks the kernel for
+// INET_DIAG_INFO at all.
+//
+// A peer that vanished (powered off, firewall state dropped, NAT entry expired)
+// leaves this side ESTABLISHED indefinitely. `ss` shows it healthy. The
+// application shows it healthy. It holds a connection-pool slot until the kernel
+// finally gives up, which can be fifteen minutes or never.
+//
+// # The false positive that would sink this
+//
+// An idle connection looks superficially identical: nothing received for a long
+// time. A database pool holds dozens of them, deliberately, for hours. If narc
+// flagged those it would fire on every healthy server in existence and be turned
+// off within a day.
+//
+// The distinction is **Unacked**. A connection with nothing in flight is not
+// waiting on the peer for anything, so the peer's silence proves nothing — it
+// was never asked. Only when we have unacknowledged data *and* the kernel has
+// retried it *and* nothing has come back is the far end demonstrably gone. All
+// three are required, and the retry count is the current segment's (it resets on
+// success), so this reports trouble now rather than trouble at some point in the
+// past.
+func judgeTCPInfo(s *Socket, o Options) peerVerdict {
+	if s.Info == nil || s.State != "ESTABLISHED" {
+		return peerFine
+	}
+	i := s.Info
+
+	// The peer said "my buffer is full" and has not since said otherwise. That
+	// is the far *application* not reading its socket, which is a different
+	// fault from the peer being gone and gets its own flag.
+	if i.Probes > 0 {
+		s.Flags = append(s.Flags, "zero-window")
+		s.Remedy = fmt.Sprintf("the peer at %s:%d has advertised a full receive buffer and stopped draining it "+
+			"— the application on that side is stuck or too slow, not the network", s.RemoteAddr, s.RemotePort)
+		return peerStalled
+	}
+
+	if i.Unacked == 0 {
+		// Idle. Nothing is in flight, so the peer owes us nothing and its
+		// silence says nothing. This is the branch that keeps every pooled
+		// connection on every healthy server out of the output.
+		return peerFine
+	}
+
+	silence := time.Duration(i.LastAckRecv) * time.Millisecond
+	switch {
+	case i.Retransmits >= o.DeadPeerRetransmits && silence >= o.DeadPeerSilence:
+		s.Flags = append(s.Flags, "dead-peer")
+		s.Remedy = fmt.Sprintf("half-open: %s:%d stopped answering %s ago with %d segment(s) still in flight, "+
+			"retried %d times. The peer is gone (powered off, firewall state dropped, NAT entry expired) but this "+
+			"side still reads ESTABLISHED. Restart the client or shorten its keepalive: "+
+			"net.ipv4.tcp_keepalive_time / SO_KEEPALIVE on the socket",
+			s.RemoteAddr, s.RemotePort, silence.Round(time.Second), i.Unacked, i.Retransmits)
+		return peerDead
+	case i.Retransmits > 0 && silence >= 2*time.Second:
+		s.Flags = append(s.Flags, "peer-slow")
+		return peerStalled
+	}
+	return peerFine
+}
+
 // analyze walks the collected sockets, computes per-process pressure, and
 // stamps flags + copy-pasteable remediation onto sockets and the report.
 //
@@ -204,6 +334,7 @@ func (r *Report) analyze(o Options) {
 	byPID := map[int]*agg{}
 	var timeWait, synRecv int
 
+	var deadPeers, stalled int
 	for i := range r.Sockets {
 		s := &r.Sockets[i]
 		switch s.State {
@@ -211,6 +342,12 @@ func (r *Report) analyze(o Options) {
 			timeWait++
 		case "SYN_RECV", "NEW_SYN_RECV":
 			synRecv++
+		}
+		switch judgeTCPInfo(s, o) {
+		case peerDead:
+			deadPeers++
+		case peerStalled:
+			stalled++
 		}
 		if s.PID == 0 {
 			continue
@@ -280,6 +417,11 @@ func (r *Report) analyze(o Options) {
 
 	if timeWait >= o.TimeWait {
 		r.Flags = append(r.Flags, fmt.Sprintf("time-wait: %d sockets — ephemeral-port pressure; widen net.ipv4.ip_local_port_range or enable net.ipv4.tcp_tw_reuse", timeWait))
+	}
+	if deadPeers > 0 {
+		r.Flags = append(r.Flags, fmt.Sprintf(
+			"half-open: %d connection(s) ESTABLISHED to a peer that has stopped answering — "+
+				"they look healthy to the application and to ss, and will hold a pool slot until the kernel gives up", deadPeers))
 	}
 	if synRecv >= o.SynRecv {
 		r.Flags = append(r.Flags, fmt.Sprintf("syn-recv: %d half-open inbound — accept() backlog stall or SYN flood; check the listener + net.ipv4.tcp_max_syn_backlog", synRecv))

@@ -142,8 +142,38 @@ func checkSockets(ctx context.Context, r *Report, _ Options) {
 		return
 	}
 
+	// Half-open connections are per-socket, not per-process, so they are counted
+	// separately — the early return below used to skip them entirely, and a host
+	// with a dead peer and no leak was reported as "no leaks or port pressure".
+	// True, and the wrong answer.
+	dead := map[string]int{}
+	for _, s := range rep.Sockets {
+		for _, f := range s.Flags {
+			if f == "dead-peer" {
+				dead[s.RemoteAddr]++
+			}
+		}
+	}
+	for peer, n := range dead {
+		// One is a broken connection the application does not know about.
+		// Several to the same peer is that host having gone away and taken its
+		// connections with it, which is systemic rather than incidental.
+		sev := Warning
+		if n >= 3 {
+			sev = Critical
+		}
+		r.add(NewFinding(sev, "sockets",
+			fmt.Sprintf("%d connection(s) to %s are half-open — ESTABLISHED here, no answer there", n, peer),
+			fmt.Sprintf("the peer stopped answering with data in flight. Restart the client holding them, "+
+				"or shorten detection: SO_KEEPALIVE on the socket, or net.ipv4.tcp_keepalive_time")).
+			WithDetail("they look healthy to the application and to ss, and hold a connection-pool slot " +
+				"until the kernel gives up — which can be 15 minutes or never"))
+	}
+
 	if len(rep.Pressure) == 0 {
-		r.ok("%d sockets, no leaks or port pressure", len(rep.Sockets))
+		if len(dead) == 0 {
+			r.ok("%d sockets, no leaks, port pressure or half-open peers", len(rep.Sockets))
+		}
 		return
 	}
 	for _, p := range rep.Pressure {

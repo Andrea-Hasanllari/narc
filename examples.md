@@ -303,7 +303,45 @@ Two independent attribution paths, and they fail independently:
 
 Flags it raises: CLOSE_WAIT pileup (app not closing sockets), TIME_WAIT /
 ephemeral-port exhaustion, SYN_SENT storm (path to a peer broken), SYN_RECV storm
-(accept-backlog stall or flood), and socket-hog fd pressure.
+(accept-backlog stall or flood), socket-hog fd pressure, and **half-open
+connections to a dead peer**.
+
+### The half-open connection nothing else reports
+
+A peer that disappears — powered off, firewall state dropped, NAT entry expired —
+leaves this side `ESTABLISHED` **forever**. `ss` shows it healthy. Your
+application shows it healthy. It holds a connection-pool slot until the kernel
+gives up, which can be fifteen minutes or never.
+
+```
+✗ CRITICAL  3 connection(s) to 10.0.0.9 are half-open — ESTABLISHED here, no answer there
+      they look healthy to the application and to ss, and hold a connection-pool
+      slot until the kernel gives up — which can be 15 minutes or never
+      → the peer stopped answering with data in flight. Restart the client
+        holding them, or shorten detection: SO_KEEPALIVE, or
+        net.ipv4.tcp_keepalive_time
+```
+
+The kernel knew all along — it had been retransmitting the same segment with
+exponential backoff and getting nothing. narc reads that out of `tcp_info`.
+
+**Why this doesn't fire on your connection pool.** An idle connection looks
+identical from the outside: silent for a long time. Here are both, staged for
+real, 25 seconds of silence each:
+
+| | `unacked` | `retransmits` | `last_ack` | narc says |
+|---|---|---|---|---|
+| idle pooled connection | 0 | 0 | 24994 ms | *nothing* |
+| genuinely dead peer | 10 | 6 | 25011 ms | `dead-peer` |
+
+A connection with **nothing in flight was never asked anything**, so the peer's
+silence proves nothing about it. narc needs unacknowledged data *and* repeated
+retransmits *and* prolonged silence before it will call a peer dead. Reproduce
+both with [`docs/demo/deadpeer.sh`](docs/demo/).
+
+A peer whose *application* has stopped reading (rather than vanished) is a
+separate `zero-window` flag with a different fix — the far side is stuck, not the
+network.
 
 Live panel: `sudo narc conns --watch`. Only flagged sockets: `--flagged`.
 

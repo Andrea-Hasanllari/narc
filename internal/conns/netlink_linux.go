@@ -131,7 +131,14 @@ func (c *diagConn) dump(ctx context.Context, req diagRequest, out []Socket) ([]S
 	body := msg[unix.SizeofNlMsghdr:]
 	body[0] = req.family
 	body[1] = req.protocol
-	body[2] = 0 // idiag_ext: no extensions requested
+	// idiag_ext is a bitmap indexed from 1, so INET_DIAG_INFO is bit 1. This is
+	// what makes the dead-peer flag possible: without it the kernel returns the
+	// socket but not its health. It is requested for TCP only — UDP has no
+	// tcp_info and asking for it just wastes bytes.
+	body[2] = 0
+	if !req.udp {
+		body[2] = 1 << (inetDiagInfo - 1)
+	}
 	body[3] = 0 // pad
 	binary.LittleEndian.PutUint32(body[4:8], allStates)
 	// The rest is inet_diag_sockid, left zeroed: an empty filter means "all".
@@ -254,9 +261,64 @@ func parseDiagSocket(p []byte, req diagRequest) (Socket, bool) {
 			if len(a.data) >= 8 {
 				s.cgroupID = binary.LittleEndian.Uint64(a.data[0:8])
 			}
+		case inetDiagInfo:
+			if info, ok := parseTCPInfo(a.data); ok {
+				s.Info = info
+			}
 		}
 	}
 	return s, true
+}
+
+// Offsets into struct tcp_info (linux/tcp.h). They are hardcoded rather than
+// mirrored as a Go struct on purpose: the kernel has appended fields to this
+// struct many times over the years, so its length varies by kernel version —
+// 280 bytes on the 7.1.5 this was written against, less on older ones. Reading
+// by offset with a length check means an older kernel yields fewer fields
+// instead of a decode failure, and a newer one is simply longer than we need.
+const (
+	tiCAState      = 1
+	tiRetransmits  = 2
+	tiProbes       = 3
+	tiBackoff      = 4
+	tiRTO          = 8
+	tiUnacked      = 24
+	tiRetrans      = 36
+	tiLastDataSent = 44
+	tiLastDataRecv = 52
+	tiLastAckRecv  = 56
+	tiRTT          = 68
+	tiTotalRetrans = 100
+
+	// The shortest prefix narc needs. Everything past LastAckRecv is optional.
+	tcpInfoMinLen = tiLastAckRecv + 4
+)
+
+// parseTCPInfo decodes the fields narc judges on, tolerating a short struct.
+func parseTCPInfo(b []byte) (*TCPInfo, bool) {
+	if len(b) < tcpInfoMinLen {
+		return nil, false
+	}
+	u32 := func(off int) uint32 {
+		if off+4 > len(b) {
+			return 0
+		}
+		return binary.LittleEndian.Uint32(b[off : off+4])
+	}
+	return &TCPInfo{
+		CAState:      b[tiCAState],
+		Retransmits:  b[tiRetransmits],
+		Probes:       b[tiProbes],
+		Backoff:      b[tiBackoff],
+		RTO:          u32(tiRTO),
+		RTT:          u32(tiRTT),
+		Unacked:      u32(tiUnacked),
+		Retrans:      u32(tiRetrans),
+		TotalRetrans: u32(tiTotalRetrans),
+		LastDataSent: u32(tiLastDataSent),
+		LastDataRecv: u32(tiLastDataRecv),
+		LastAckRecv:  u32(tiLastAckRecv),
+	}, true
 }
 
 // diagAttr is one netlink attribute (struct nlattr plus its payload).
