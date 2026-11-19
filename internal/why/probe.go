@@ -27,6 +27,9 @@ type walk struct {
 	report *Report
 	target Target
 	opts   Options
+	// alt is the first address of the other IP family, for a dual-stacked
+	// name — the one the walk does not use — or "".
+	alt string
 }
 
 func (w *walk) add(l Layer) { w.report.Layers = append(w.report.Layers, l) }
@@ -64,7 +67,31 @@ func (w *walk) run(ctx context.Context) {
 	w.report.IP = ip
 	ipCh <- ip
 
+	// A dual-stacked name is walked over the family this host's applications
+	// try first (IPv6, when there is a route for it), and the other family is
+	// checked alongside. Walking only IPv4 — as narc used to — reported
+	// "healthy" for the path nobody was using whenever IPv6 was the broken half.
+	altCh := make(chan bool, 1)
+	if w.alt != "" {
+		go func() { altCh <- w.reaches(ctx, w.alt) }()
+	}
 	ev := w.gather(ctx, ip)
+	if w.alt != "" {
+		altOK := <-altCh
+		primaryOK := reached(ev, w.target.Port)
+		switch {
+		case !primaryOK && altOK:
+			// The preferred family is the broken one. Walk the one that works,
+			// so TLS and APP still get judged, and lead with the stall.
+			broken := ip
+			ip = w.alt
+			w.report.IP = ip
+			ev = w.gather(ctx, ip)
+			defer func() { w.familyFinding(broken, ip, true) }()
+		case primaryOK && !altOK:
+			defer func() { w.familyFinding(w.alt, ip, false) }()
+		}
+	}
 	l3, l4 := classify(ev, w.target.Port)
 	// "Unreachable" is a much more useful answer when it says *where*. Only walk
 	// the path once L3 has actually failed — on a working path it would be pure
@@ -197,20 +224,10 @@ func (w *walk) probeDNS(ctx context.Context) (string, bool) {
 		return "", false
 	}
 
-	// Prefer IPv4: it is what the rest of the walk (ICMP via pro-bing, the ARP
-	// table, most remedies) is best at, and picking silently would make a
-	// dual-stacked target's result depend on resolver ordering.
-	pick := addrs[0]
-	for _, a := range addrs {
-		if ip := net.ParseIP(a); ip != nil && ip.To4() != nil {
-			pick = a
-			break
-		}
-	}
-	detail := pick
-	if len(addrs) > 1 {
-		detail = fmt.Sprintf("%s (%d addresses: %s)", pick, len(addrs), strings.Join(addrs, ", "))
-	}
+	w.report.Addresses = addrs
+	pick, alt := pickFamily(addrs, routable)
+	w.alt = alt
+	detail := dnsDetail(pick, addrs)
 	w.add(Layer{Name: LayerDNS, Subject: w.target.Host, Status: OK, Detail: detail})
 	return pick, true
 }

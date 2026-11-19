@@ -106,9 +106,12 @@ type Layer struct {
 
 // Report is one `narc why` run.
 type Report struct {
-	Target    string        `json:"target"`
-	Host      string        `json:"host"`           // as typed
-	IP        string        `json:"ip,omitempty"`   // what it resolved to
+	Target string `json:"target"`
+	Host   string `json:"host"`         // as typed
+	IP     string `json:"ip,omitempty"` // the address the walk used
+	// Addresses is everything the name resolved to, in resolver order. The
+	// DNS row shows a count; a dual-stacked CDN name has a dozen of them.
+	Addresses []string      `json:"addresses"`
 	Port      int           `json:"port,omitempty"` // 0 = no port named
 	StartedAt time.Time     `json:"started_at"`
 	Elapsed   time.Duration `json:"elapsed_ns"`
@@ -278,6 +281,13 @@ func verdict(r *Report) (culprit, sentence string) {
 	for _, l := range r.Layers {
 		if l.Status == Degraded {
 			degraded = append(degraded, l.Name)
+		}
+	}
+	// A degraded layer that wrote its own sentence knows more than the generic
+	// one: "works over IPv4, stalls over IPv6" beats "L3 needs attention".
+	for _, l := range r.Layers {
+		if l.Status == Degraded && l.Verdict != "" {
+			return "", l.Verdict
 		}
 	}
 	if len(degraded) > 0 {
