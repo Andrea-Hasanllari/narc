@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -59,8 +60,8 @@ func TestDoctorTabLogsAppearAndClear(t *testing.T) {
 	a.Update(doctorReportMsg{&doctor.Report{Findings: []doctor.Finding{f}}})
 	a.Update(doctorReportMsg{&doctor.Report{}})
 	v := ansi.Strip(a.View())
-	if !strings.Contains(v, "appeared gateway 192.0.2.1 is not answering") ||
-		!strings.Contains(v, "cleared gateway 192.0.2.1 is not answering") {
+	if !regexp.MustCompile(`appeared +gateway 192.0.2.1 is not answering`).MatchString(v) ||
+		!regexp.MustCompile(`cleared +gateway 192.0.2.1 is not answering`).MatchString(v) {
 		t.Errorf("event log missing the fault:\n%s", v)
 	}
 }

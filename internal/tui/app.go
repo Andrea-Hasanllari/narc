@@ -47,7 +47,7 @@ const chrome = 3
 func NewApp(doctorOpts doctor.Options, interval time.Duration, coll conns.Collector, scanOpts scan.Options) *App {
 	return &App{
 		tabs:     []string{"Doctor", "Hosts", "Conns"},
-		doctor:   NewDoctorModel(doctorOpts, interval),
+		doctor:   NewDoctorModel(doctorOpts, interval, scanOpts),
 		conns:    NewConnsModel(coll, 2*time.Second, 5*time.Second),
 		scanOpts: scanOpts,
 	}
@@ -234,6 +234,7 @@ func (a *App) openWhy(host string, port int) tea.Cmd {
 }
 
 func (a *App) quit() (tea.Model, tea.Cmd) {
+	a.doctor.Close()
 	if a.why != nil {
 		a.why.Close()
 	}
@@ -245,12 +246,13 @@ func (a *App) quit() (tea.Model, tea.Cmd) {
 
 func (a *App) View() string {
 	var b strings.Builder
-	b.WriteString(a.titleBar() + "\n")
+	b.WriteString(highlight(a.titleBar(), a.width) + "\n")
 	b.WriteString(a.tabStrip() + "\n\n")
 	switch {
 	case a.why != nil:
 		b.WriteString(a.why.View())
 	case a.active == tabDoctor:
+		a.doctor.SetSockets(a.conns.report)
 		b.WriteString(a.doctor.View())
 	case a.active == tabHosts:
 		if a.hosts == nil {

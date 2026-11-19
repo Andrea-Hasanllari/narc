@@ -2,7 +2,12 @@ package tui
 
 import (
 	"context"
+
 	"fmt"
+	"github.com/Andrea-Hasanllari/narc/internal/conns"
+	"github.com/Andrea-Hasanllari/narc/internal/scan"
+	"github.com/charmbracelet/lipgloss"
+	"net"
 	"sort"
 	"strings"
 	"time"
@@ -30,6 +35,19 @@ type DoctorModel struct {
 	events  []doctorEvent
 	active  map[string]doctor.Finding // findings in the latest run, by title
 
+	// The LIVE panel: a once-a-second ping to the gateway and, when it is a
+	// different machine, the resolver. Started when the first run has located
+	// them; stopped by Close.
+	scanOpts   scan.Options
+	liveIPs    []string
+	live       map[string]*hostHist
+	liveCancel context.CancelFunc
+	liveCh     <-chan scan.Sample
+
+	// sockets is the Conns tab's latest report, lent by the app for the
+	// SOCKETS panel; nil until one has been read.
+	sockets *conns.Report
+
 	width, height int
 }
 
@@ -41,13 +59,59 @@ type doctorEvent struct {
 
 type doctorReportMsg struct{ r *doctor.Report }
 type doctorTickMsg time.Time
+type doctorSampleMsg scan.Sample
 
 // maxEvents bounds the log; it is a view, not a record (that is `baseline`).
 const maxEvents = 200
 
-func NewDoctorModel(opts doctor.Options, interval time.Duration) *DoctorModel {
-	return &DoctorModel{opts: opts, interval: interval, active: map[string]doctor.Finding{}}
+func NewDoctorModel(opts doctor.Options, interval time.Duration, scanOpts scan.Options) *DoctorModel {
+	return &DoctorModel{opts: opts, interval: interval, scanOpts: scanOpts,
+		active: map[string]doctor.Finding{}, live: map[string]*hostHist{}}
 }
+
+// startLive begins sampling the gateway and resolver once doctor has said
+// what they are. A loopback resolver (systemd-resolved's 127.0.0.53) is this
+// machine, and pinging it would only measure the kernel.
+func (m *DoctorModel) startLive(r *doctor.Report) tea.Cmd {
+	if m.liveCancel != nil || r.Gateway == "" {
+		return nil
+	}
+	m.liveIPs = []string{r.Gateway}
+	for _, res := range r.Resolvers {
+		if ip := net.ParseIP(res); ip != nil && !ip.IsLoopback() && res != r.Gateway {
+			m.liveIPs = append(m.liveIPs, res)
+			break
+		}
+	}
+	for _, ip := range m.liveIPs {
+		m.live[ip] = &hostHist{}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	m.liveCancel = cancel
+	m.liveCh = (&scan.Monitor{IPs: m.liveIPs, Interval: time.Second, Opts: m.scanOpts}).Run(ctx)
+	return m.waitLive()
+}
+
+func (m *DoctorModel) waitLive() tea.Cmd {
+	ch := m.liveCh
+	return func() tea.Msg {
+		s, ok := <-ch
+		if !ok {
+			return nil
+		}
+		return doctorSampleMsg(s)
+	}
+}
+
+// Close stops the LIVE sampling.
+func (m *DoctorModel) Close() {
+	if m.liveCancel != nil {
+		m.liveCancel()
+	}
+}
+
+// SetSockets lends the tab the latest socket report for its SOCKETS panel.
+func (m *DoctorModel) SetSockets(r *conns.Report) { m.sockets = r }
 
 func (m *DoctorModel) Init() tea.Cmd {
 	m.running = true
@@ -75,7 +139,13 @@ func (m *DoctorModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.last = time.Now()
 		m.diff(msg.r)
 		m.report = msg.r
-		return m, tea.Tick(m.interval, func(t time.Time) tea.Msg { return doctorTickMsg(t) })
+		next := tea.Tick(m.interval, func(t time.Time) tea.Msg { return doctorTickMsg(t) })
+		return m, tea.Batch(next, m.startLive(msg.r))
+	case doctorSampleMsg:
+		if h, ok := m.live[msg.IP]; ok {
+			h.add(scan.Sample(msg))
+		}
+		return m, m.waitLive()
 	case doctorTickMsg:
 		if !m.running {
 			m.running = true
@@ -118,15 +188,86 @@ func (m *DoctorModel) diff(r *doctor.Report) {
 
 func (m *DoctorModel) View() string { return clampFrame(m.render(), m.width, m.height) }
 
+// render lays the tab out as panels: what doctor found on the left; on the
+// right, the live readings, the socket table in one paragraph, and the log.
+// Below 96 columns the panels stack.
 func (m *DoctorModel) render() string {
-	var b strings.Builder
 	if m.report == nil {
-		b.WriteString(cDim.Render("  running doctor — link, gateway, DNS, sockets, conflicts, TLS…"))
-		return b.String()
+		return cDim.Render("  running doctor — link, gateway, DNS, sockets, conflicts, TLS…")
 	}
-	r := m.report
+	w, h := m.width, m.height
+	if w < 40 {
+		w = 40
+	}
+	if h < 12 {
+		h = 12
+	}
+	if w < 96 {
+		live := m.liveLines(w - 4)
+		socks := m.socketLines(w - 4)
+		left := m.verdictLines(w - 4)
+		// No room for the log as its own panel; it is the reason to leave the
+		// tab open, so it goes first under the verdict rather than nowhere.
+		left = append(left[:2:2], append(append([]string{cHead.Render("CHANGES")}, m.eventLines(w - 4)[:1]...), left[2:]...)...)
+		rest := h - (len(live) + 2) - (len(socks) + 2)
+		return strings.Join([]string{
+			panel("DOCTOR", left, w, maxInt(rest, 5)),
+			panel("LIVE", live, w, len(live)+2),
+			panel("SOCKETS", socks, w, len(socks)+2),
+		}, "\n")
+	}
+	lw := w * 9 / 20
+	rw := w - lw - 1
+	live := m.liveLines(rw - 4)
+	socks := m.socketLines(rw - 4)
+	logH := h - (len(live) + 2) - (len(socks) + 2)
+	right := strings.Join([]string{
+		panel("LIVE", live, rw, len(live)+2),
+		panel("SOCKETS", socks, rw, len(socks)+2),
+		panel("CHANGES WHILE WATCHING", m.eventLines(rw-4), rw, maxInt(logH, 3)),
+	}, "\n")
+	left := panel("DOCTOR", m.verdictLines(lw-4), lw, h)
+	return lipgloss.JoinHorizontal(lipgloss.Top, left, " ", right)
+}
 
-	// Verdict line.
+func maxInt(a, b int) int {
+	if a > b {
+		return a
+	}
+	return b
+}
+
+// panel draws lines in a rounded box exactly w wide and h tall, with the
+// title set into the top edge.
+func panel(title string, lines []string, w, h int) string {
+	inner := w - 4
+	if inner < 1 || h < 2 {
+		return ""
+	}
+	t := " " + title + " "
+	fill := w - 3 - textWidth(t)
+	if fill < 0 {
+		t, fill = "", w-3
+	}
+	var b strings.Builder
+	b.WriteString(cBorder.Render("╭─") + cHead.Render(t) + cBorder.Render(strings.Repeat("─", fill)+"╮") + "\n")
+	for i := 0; i < h-2; i++ {
+		line := ""
+		if i < len(lines) {
+			line = lines[i]
+		}
+		if i == h-3 && len(lines) > h-2 {
+			line = cDim.Render(fmt.Sprintf("… %d more", len(lines)-(h-3)))
+		}
+		b.WriteString(cBorder.Render("│") + " " + pad(line, inner) + " " + cBorder.Render("│") + "\n")
+	}
+	b.WriteString(cBorder.Render("╰" + strings.Repeat("─", w-2) + "╯"))
+	return b.String()
+}
+
+func (m *DoctorModel) verdictLines(w int) []string {
+	r := m.report
+	var out []string
 	crit, warn := 0, 0
 	for _, f := range r.Findings {
 		switch f.Severity {
@@ -138,28 +279,22 @@ func (m *DoctorModel) render() string {
 	}
 	switch {
 	case crit > 0:
-		b.WriteString(cRed.Bold(true).Render(fmt.Sprintf("  ✗ %d critical", crit)))
+		v := cRed.Bold(true).Render(fmt.Sprintf("✗ %d critical", crit))
 		if warn > 0 {
-			b.WriteString(cYellow.Render(fmt.Sprintf("  ·  %d warning", warn)))
+			v += cYellow.Render(fmt.Sprintf(" · %d warning", warn))
 		}
+		out = append(out, v)
 	case warn > 0:
-		b.WriteString(cYellow.Bold(true).Render(fmt.Sprintf("  ⚠ %d warning", warn)))
+		out = append(out, cYellow.Bold(true).Render(fmt.Sprintf("⚠ %d warning", warn)))
 	default:
-		b.WriteString(cGreen.Bold(true).Render("  ✓ nothing wrong found"))
+		out = append(out, cGreen.Bold(true).Render("✓ nothing wrong found"))
 	}
-	status := fmt.Sprintf("checked %s ago · every %s", time.Since(m.last).Truncate(time.Second), m.interval)
+	status := fmt.Sprintf("checked %s ago · every %s · r re-run", time.Since(m.last).Truncate(time.Second), m.interval)
 	if m.running {
 		status = "checking…"
 	}
-	b.WriteString(cDim.Render("   " + status))
-	b.WriteString("\n\n")
+	out = append(out, cDim.Render(status), "")
 
-	w := m.width - 4
-	if w < 20 {
-		w = 20
-	}
-
-	// Findings, worst first, each with its fix.
 	fs := append([]doctor.Finding(nil), r.Findings...)
 	sort.SliceStable(fs, func(i, j int) bool { return fs[i].Severity > fs[j].Severity })
 	for _, f := range fs {
@@ -167,43 +302,151 @@ func (m *DoctorModel) render() string {
 		if f.Severity == doctor.Critical {
 			mark, st = cRed.Render("✗"), cRed
 		}
-		b.WriteString("  " + mark + " " + st.Render(pad(f.Title, w-2)) + "\n")
-		for _, line := range wrapText(f.Remedy, w-4) {
-			b.WriteString("      " + cCyan.Render(line) + "\n")
+		for i, line := range wrapText(f.Title, w-2) {
+			if i == 0 {
+				out = append(out, mark+" "+st.Render(line))
+			} else {
+				out = append(out, "  "+st.Render(line))
+			}
+		}
+		for _, line := range wrapText("→ "+f.Remedy, w-4) {
+			out = append(out, "  "+cCyan.Render(line))
 		}
 	}
 	if len(fs) > 0 {
-		b.WriteString("\n")
+		out = append(out, "")
 	}
-
-	// What passed: the reassurance on an incident call.
-	b.WriteString(cHead.Render("  CHECKED") + "\n")
-	for _, ok := range r.OK {
-		b.WriteString("  " + cGreen.Render("✓") + " " + cDim.Render(pad(ok, w-2)) + "\n")
-	}
-	for _, s := range r.Skipped {
-		b.WriteString("  " + cYellow.Render("?") + " " + cDim.Render(pad(s, w-2)) + "\n")
-	}
-
-	// The event log, newest first.
-	b.WriteString("\n" + cHead.Render("  CHANGES WHILE WATCHING") + "\n")
-	if len(m.events) == 0 {
-		b.WriteString(cDim.Render(fmt.Sprintf("  none in %d run%s — leave this open to catch an intermittent fault", m.runs, plural(m.runs))) + "\n")
-	}
-	for i := len(m.events) - 1; i >= 0; i-- {
-		e := m.events[i]
-		when := cDim.Render(e.at.Format("15:04:05"))
-		if e.cleared {
-			b.WriteString("  " + when + " " + cGreen.Render("cleared ") + cDim.Render(pad(e.f.Title, w-20)) + "\n")
-		} else {
-			st := cYellow
-			if e.f.Severity == doctor.Critical {
-				st = cRed
+	item := func(mark, text string) {
+		for i, line := range wrapText(text, w-2) {
+			if i == 0 {
+				out = append(out, mark+" "+cDim.Render(line))
+			} else {
+				out = append(out, "  "+cDim.Render(line))
 			}
-			b.WriteString("  " + when + " " + st.Render("appeared") + " " + pad(e.f.Title, w-20) + "\n")
 		}
 	}
-	return b.String()
+	for _, ok := range r.OK {
+		item(cGreen.Render("✓"), ok)
+	}
+	for _, sk := range r.Skipped {
+		item(cYellow.Render("?"), sk)
+	}
+	return out
+}
+
+// liveLines is a latency strip per address doctor depends on — the gateway,
+// and the resolver when it is a different machine — sampled once a second.
+func (m *DoctorModel) liveLines(w int) []string {
+	if len(m.liveIPs) == 0 {
+		return []string{cDim.Render("no gateway located — nothing to sample")}
+	}
+	var out []string
+	for i, ip := range m.liveIPs {
+		label := "GATEWAY"
+		if i > 0 {
+			label = "DNS"
+		}
+		hist := m.live[ip]
+		now := "…"
+		if last, ok := hist.last(); ok {
+			now = "lost"
+			if last.Up {
+				now = last.RTT.Truncate(100 * time.Microsecond).String()
+			}
+		}
+		head := cHead.Render(pad(label, 8)) + cDim.Render(pad(ip, 16))
+		tail := fmt.Sprintf(" %3.0f%% %s", hist.lossPct(0), pad(now, 8))
+		sparkW := w - textWidth(head) - textWidth(tail)
+		if sparkW < 4 {
+			out = append(out, head+tail)
+			continue
+		}
+		cells := hist.samples
+		if len(cells) > sparkW {
+			cells = cells[len(cells)-sparkW:]
+		}
+		var sp strings.Builder
+		sp.WriteString(cDim.Render(strings.Repeat("·", sparkW-len(cells))))
+		for _, c := range cells {
+			sp.WriteString(heatCell(c))
+		}
+		out = append(out, head+sp.String()+tail)
+	}
+	return out
+}
+
+// socketLines is the socket table in two lines: totals by state, and who
+// holds them. The Conns tab has the rows.
+func (m *DoctorModel) socketLines(w int) []string {
+	r := m.sockets
+	if r == nil {
+		return []string{cDim.Render("reading the socket table…")}
+	}
+	states, procs := map[string]int{}, map[string]int{}
+	for _, s := range r.Sockets {
+		states[s.State]++
+		if s.Process != "" {
+			procs[s.Process]++
+		}
+	}
+	line1 := fmt.Sprintf("%d sockets", len(r.Sockets))
+	for _, kv := range topN(states, 4) {
+		line1 += fmt.Sprintf(" · %s %d", kv.k, kv.n)
+	}
+	top := "top:"
+	for _, kv := range topN(procs, 4) {
+		top += fmt.Sprintf(" %s %d ·", kv.k, kv.n)
+	}
+	out := []string{line1, cDim.Render(strings.TrimSuffix(top, " ·"))}
+	if len(r.Flags) > 0 {
+		out = append(out, cRed.Render("⚠ "+strings.Join(r.Flags, " · ")))
+	}
+	return out
+}
+
+type kn struct {
+	k string
+	n int
+}
+
+func topN(m map[string]int, n int) []kn {
+	var out []kn
+	for k, v := range m {
+		out = append(out, kn{k, v})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].n != out[j].n {
+			return out[i].n > out[j].n
+		}
+		return out[i].k < out[j].k
+	})
+	if len(out) > n {
+		out = out[:n]
+	}
+	return out
+}
+
+func (m *DoctorModel) eventLines(w int) []string {
+	if len(m.events) == 0 {
+		return []string{cDim.Render(fmt.Sprintf("nothing yet in %d run%s.", m.runs, plural(m.runs))),
+			cDim.Render("leave this open: a fault that comes and goes"),
+			cDim.Render("leaves a line here when it appears and clears.")}
+	}
+	var out []string
+	for i := len(m.events) - 1; i >= 0; i-- {
+		e := m.events[i]
+		when := cDim.Render(e.at.Format("15:04:05") + " ")
+		if e.cleared {
+			out = append(out, when+cGreen.Render("cleared  ")+cDim.Render(e.f.Title))
+			continue
+		}
+		st := cYellow
+		if e.f.Severity == doctor.Critical {
+			st = cRed
+		}
+		out = append(out, when+st.Render("appeared ")+e.f.Title)
+	}
+	return out
 }
 
 func plural(n int) string {
