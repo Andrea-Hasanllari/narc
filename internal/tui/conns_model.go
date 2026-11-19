@@ -333,3 +333,16 @@ func (m *ConnsModel) flaggedCount() int {
 	}
 	return n
 }
+
+// Capturing reports whether the panel is taking typed text (the filter).
+func (m *ConnsModel) Capturing() bool { return m.filtering }
+
+// SelectedTarget is the far end of the socket under the cursor, for `why`.
+// A listening socket has no far end, and ok is false.
+func (m *ConnsModel) SelectedTarget() (host string, port int, ok bool) {
+	s, found := m.selectedSocket()
+	if !found || s.RemoteAddr == "" || s.RemotePort == 0 {
+		return "", 0, false
+	}
+	return s.RemoteAddr, s.RemotePort, true
+}

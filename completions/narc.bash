@@ -4,7 +4,7 @@ _narc() {
     local cur prev cmds
     cur="${COMP_WORDS[COMP_CWORD]}"
     prev="${COMP_WORDS[COMP_CWORD-1]}"
-    cmds="doctor why path nic subnet db conns ot timeline compare conflicts baseline drift bundle caps snapshots log diff version help  version help"
+    cmds="ui doctor why path nic subnet db conns ot timeline compare conflicts baseline drift bundle caps snapshots log diff version help  version help"
 
     if [ "$COMP_CWORD" -eq 1 ]; then
         COMPREPLY=( $(compgen -W "$cmds" -- "$cur") )

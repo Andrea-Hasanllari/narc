@@ -3,6 +3,7 @@
 _narc() {
   local -a cmds
   cmds=(
+    'ui:the live console — Doctor, Hosts, Conns, why on any row'
     'doctor:one command, no arguments — start here'
     'why:walk every layer to one destination and name what broke'
     'nic:physical layer — wire errors, duplex, link flap'

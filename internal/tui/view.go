@@ -30,6 +30,7 @@ var (
 	cCyan   = lipgloss.NewStyle().Foreground(ac("30", "80"))
 	cOrange = lipgloss.NewStyle().Foreground(ac("166", "208"))
 	cSelBg  = lipgloss.NewStyle().Background(ac("254", "236"))
+	cTab    = lipgloss.NewStyle().Bold(true).Foreground(ac("231", "231")).Background(ac("56", "63"))
 )
 
 // column widths

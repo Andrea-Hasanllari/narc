@@ -1,6 +1,7 @@
 # fish completion for narc
 complete -c narc -f
 
+complete -c narc -n __fish_use_subcommand -a ui        -d "the live console — Doctor, Hosts, Conns, why on any row"
 complete -c narc -n __fish_use_subcommand -a doctor    -d "one command, no arguments — start here"
 complete -c narc -n __fish_use_subcommand -a why       -d "walk every layer to one destination"
 complete -c narc -n __fish_use_subcommand -a nic       -d "physical layer: wire errors, duplex, link flap"

@@ -20,6 +20,7 @@ var version = "dev"
 // dispatch, `narc help <command>` and the did-you-mean suggestion all read it,
 // so a command cannot exist for one and not the others.
 var commands = map[string]func([]string) error{
+	"ui":        cmd.App,
 	"doctor":    cmd.Doctor,
 	"why":       cmd.Why,
 	"path":      cmd.Path,
@@ -42,8 +43,14 @@ var commands = map[string]func([]string) error{
 
 func main() {
 	if len(os.Args) < 2 {
-		usage()
-		os.Exit(2)
+		// On a terminal, bare `narc` is the live console. Anywhere else —
+		// a script, a pipe — it is still the usage, and still exit 2.
+		if fi, err := os.Stdout.Stat(); err == nil && fi.Mode()&os.ModeCharDevice != 0 {
+			os.Args = append(os.Args, "ui")
+		} else {
+			usage()
+			os.Exit(2)
+		}
 	}
 
 	// The build stamp lives in this package so `-X main.version` keeps working;
@@ -108,6 +115,8 @@ func usage() {
 usage: narc <command> [args]
 
 commands:
+  (none)             on a terminal: the live console — Doctor, Hosts, Conns, and
+                     'why' on any row. Same as 'narc ui'
   doctor             triage this host + network: what's wrong, and the fix for each
                      (start here) — exit 0 clean · 1 warnings · 2 critical
   why <host[:port]>  walk every layer to one destination — name, route, port,

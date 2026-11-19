@@ -108,3 +108,6 @@ func clampFrame(frame string, w, h int) string {
 	}
 	return strings.Join(lines, "\n")
 }
+
+// textWidth is the width of s in terminal cells, ignoring escape codes.
+func textWidth(s string) int { return ansi.StringWidth(s) }

@@ -1,0 +1,205 @@
+package tui
+
+import (
+	"context"
+	"net"
+	"strings"
+	"time"
+
+	"github.com/Andrea-Hasanllari/narc/internal/why"
+	tea "github.com/charmbracelet/bubbletea"
+)
+
+// WhyModel is `narc why` inside the app: the layer walk for whatever row the
+// cursor was on, drawn as it happens.
+//
+// It is the reason the panels live in one program. A sweep finds a host, the
+// conns table shows a connection; the next question is always "so is it
+// working?", and answering it used to mean leaving the panel, copying an
+// address and typing a second command.
+type WhyModel struct {
+	host    string // as asked, for "run again"
+	port    int
+	target  string
+	cancel  context.CancelFunc
+	events  chan why.Progress
+	done    chan *why.Report
+	p       why.Progress
+	report  *why.Report
+	started time.Time
+	frame   int
+
+	width, height int
+}
+
+type whyProgressMsg why.Progress
+type whyDoneMsg struct{ r *why.Report }
+type whySpinMsg struct{}
+
+// NewWhyModel starts a walk to host (and port, when non-zero).
+func NewWhyModel(host string, port int) *WhyModel {
+	t := why.Target{Host: host, Port: port, IsAddr: net.ParseIP(host) != nil}
+	m := &WhyModel{
+		target:  t.String(),
+		events:  make(chan why.Progress, 64),
+		done:    make(chan *why.Report, 1),
+		started: time.Now(),
+		p:       why.Progress{Target: t.String(), Active: why.LayerDNS},
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	m.cancel = cancel
+	opts := why.DefaultOptions()
+	opts.Progress = func(p why.Progress) {
+		select {
+		case m.events <- p:
+		default: // a slow screen drops frames, never the walk
+		}
+	}
+	go func() { m.done <- why.Run(ctx, t, opts) }()
+	return m
+}
+
+func (m *WhyModel) Init() tea.Cmd {
+	return tea.Batch(m.wait(), whySpin())
+}
+
+func (m *WhyModel) wait() tea.Cmd {
+	return func() tea.Msg {
+		select {
+		case p := <-m.events:
+			return whyProgressMsg(p)
+		case r := <-m.done:
+			return whyDoneMsg{r}
+		}
+	}
+}
+
+func whySpin() tea.Cmd {
+	return tea.Tick(80*time.Millisecond, func(time.Time) tea.Msg { return whySpinMsg{} })
+}
+
+// Close abandons a walk still in flight.
+func (m *WhyModel) Close() { m.cancel() }
+
+func (m *WhyModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg := msg.(type) {
+	case tea.WindowSizeMsg:
+		m.width, m.height = msg.Width, msg.Height
+	case whyProgressMsg:
+		m.p = why.Progress(msg)
+		return m, m.wait()
+	case whyDoneMsg:
+		m.report = msg.r
+	case whySpinMsg:
+		if m.report == nil {
+			m.frame++
+			return m, whySpin()
+		}
+	}
+	return m, nil
+}
+
+var whySpinner = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
+
+var whyRows = []string{why.LayerDNS, why.LayerL3, why.LayerL4, why.LayerTLS, why.LayerApp, why.LayerDep, why.LayerSelf}
+
+func (m *WhyModel) View() string { return clampFrame(m.render(), m.width, m.height) }
+
+func (m *WhyModel) render() string {
+	var b strings.Builder
+	elapsed := time.Since(m.started)
+	layers := m.p.Layers
+	if m.report != nil {
+		layers, elapsed = m.report.Layers, m.report.Elapsed
+	}
+	b.WriteString(cTitle.Render("  why ") + cCyan.Render(m.target) +
+		cDim.Render("   "+elapsed.Round(100*time.Millisecond).String()) + "\n\n")
+
+	decided := map[string]why.Layer{}
+	for _, l := range layers {
+		decided[l.Name] = l
+	}
+	inFlight := map[string]bool{m.p.Active: true}
+	switch m.p.Active {
+	case why.LayerL3:
+		inFlight[why.LayerL4] = true
+	case why.LayerTLS:
+		inFlight[why.LayerApp] = true
+	}
+	detailW := m.width - 4 - 5 - 26 - 4
+	if detailW < 10 {
+		detailW = 10
+	}
+	for _, name := range whyRows {
+		l, ok := decided[name]
+		switch {
+		case ok:
+			subject := l.Subject
+			if subject == "" {
+				subject = "—"
+			}
+			b.WriteString("  " + cHead.Render(pad(name, 5)) + cDim.Render(pad(subject, 26)) + "  " +
+				whyMark(l.Status) + " " + pad(whyText(l), detailW) + "\n")
+			if l.Finding != nil && (l.Status == why.Broken || l.Status == why.Degraded) {
+				for _, line := range wrapText("→ "+l.Finding.Remedy, m.width-10) {
+					b.WriteString("        " + cCyan.Render(line) + "\n")
+				}
+			}
+		case m.report == nil && (inFlight[name] || name == why.LayerSelf):
+			b.WriteString("  " + cHead.Render(pad(name, 5)) + pad("", 26) + "  " +
+				cCyan.Render(whySpinner[m.frame%len(whySpinner)]) + cDim.Render(" …") + "\n")
+		default:
+			b.WriteString("  " + cDim.Render(pad(name, 5)+pad("", 26)+"  ·") + "\n")
+		}
+	}
+
+	if m.report != nil {
+		b.WriteString("\n")
+		st, mark := cGreen, "✓"
+		switch {
+		case m.report.Culprit != "":
+			st, mark = cRed, "✗"
+		case m.report.ExitCode() == 1:
+			st, mark = cYellow, "⚠"
+		}
+		for i, line := range wrapText(m.report.Verdict, m.width-14) {
+			lead := "            "
+			if i == 0 {
+				lead = "  " + st.Render(mark) + cDim.Render(" verdict ")
+			}
+			b.WriteString(lead + st.Bold(true).Render(line) + "\n")
+		}
+	}
+	b.WriteString("\n" + cDim.Render("  esc back   r run again"))
+	return b.String()
+}
+
+func whyMark(s why.Status) string {
+	switch s {
+	case why.Broken:
+		return cRed.Render("✗")
+	case why.Degraded:
+		return cYellow.Render("⚠")
+	case why.Skipped:
+		return cYellow.Render("?")
+	case why.Unreached, why.NA:
+		return cDim.Render("·")
+	}
+	return cGreen.Render("✓")
+}
+
+func whyText(l why.Layer) string {
+	if l.Finding != nil && (l.Status == why.Broken || l.Status == why.Degraded) {
+		return l.Finding.Title
+	}
+	if l.Detail != "" {
+		return l.Detail
+	}
+	switch l.Status {
+	case why.Unreached:
+		return "not reached — an earlier layer broke"
+	case why.NA:
+		return "n/a"
+	}
+	return ""
+}

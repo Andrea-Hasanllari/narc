@@ -551,3 +551,53 @@ func portsString(ports []int) string {
 	}
 	return strings.Join(s, ",")
 }
+
+// Close stops everything the panel has running: a sweep, a watch, a detail
+// probe. The app calls it on quit; the standalone panel does it in quit().
+func (m *Model) Close() {
+	m.stopWatch()
+	m.stopDetail()
+	if m.cancel != nil {
+		m.cancel()
+	}
+}
+
+// Capturing reports whether the panel is taking typed text (the filter), so a
+// parent must pass every key through rather than read '1' or 'q' as its own.
+func (m *Model) Capturing() bool { return m.filtering }
+
+// SelectedTarget is what `why` should be pointed at for the row under the
+// cursor: the host's address, and a port worth asking about — 443 if it is
+// open, else the first open port, else none. ok is false with no host.
+func (m *Model) SelectedTarget() (host string, port int, ok bool) {
+	ip := m.detailIP
+	if !m.detailing {
+		if m.watching {
+			if len(m.watchHosts) == 0 {
+				return "", 0, false
+			}
+			m.wcur.clamp(len(m.watchHosts))
+			ip = m.watchHosts[m.wcur.sel].IP
+		} else {
+			rows := m.visibleRows()
+			if len(rows) == 0 {
+				return "", 0, false
+			}
+			m.cur.clamp(len(rows))
+			ip = m.hosts[rows[m.cur.sel]].IP
+		}
+	}
+	i, found := m.byIP[ip]
+	if !found {
+		return ip, 0, ip != ""
+	}
+	for _, p := range m.hosts[i].OpenPorts {
+		if p == 443 {
+			return ip, 443, true
+		}
+	}
+	if len(m.hosts[i].OpenPorts) > 0 {
+		return ip, m.hosts[i].OpenPorts[0], true
+	}
+	return ip, 0, true
+}
