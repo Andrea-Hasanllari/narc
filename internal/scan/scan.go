@@ -442,3 +442,16 @@ func Finalize(hosts []Host) {
 		}
 	}
 }
+
+// AnsweredARP reports whether ip answered an ARP (or NDP) request within the
+// last maxAge, and with which MAC. It reads the kernel's neighbour table, so it
+// sees the resolution the kernel did on narc's behalf whenever narc sent
+// anything to an on-link address.
+//
+// The answer separates two failures that look identical from above: a device
+// that is on the wire but drops everything narc sends, and an address nothing
+// on the segment claims at all.
+func AnsweredARP(ip string, maxAge time.Duration) (mac string, ok bool) {
+	mac, ok = confirmedNeighbors(maxAge)[ip]
+	return mac, ok
+}

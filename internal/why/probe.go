@@ -69,8 +69,14 @@ func (w *walk) run(ctx context.Context) {
 	// "Unreachable" is a much more useful answer when it says *where*. Only walk
 	// the path once L3 has actually failed — on a working path it would be pure
 	// cost, and the hop list belongs in `narc path` anyway.
-	if l3.Status == Broken && l3.Verdict == "" && !w.opts.NoPath {
-		w.addLastHop(ctx, ip, &l3)
+	if l3.Status == Broken && l3.Verdict == "" {
+		if seg, ok := onLink(ip, localSegments()); ok {
+			// No router to find: ask the neighbour table what the kernel heard.
+			mac, answered := scan.AnsweredARP(ip, time.Since(w.report.StartedAt)+time.Second)
+			onLinkLayer(&l3, w.target.String(), ip, seg, mac, answered)
+		} else if !w.opts.NoPath {
+			w.addLastHop(ctx, ip, &l3)
+		}
 	}
 	w.add(l3)
 	w.add(l4)
@@ -127,6 +133,15 @@ func (w *walk) addLastHop(ctx context.Context, ip string, l *Layer) {
 	if !ok {
 		l.Verdict = fmt.Sprintf("%s isn't reachable, and nothing on the path answered either — "+
 			"the break is on this side, at the first hop.", w.target.String())
+		return
+	}
+	if last.Unreach != "" && isOwnAddress(last.IP) {
+		// The "router" is this machine: its own kernel gave up before a packet
+		// left. Blaming it as a hop on the path would send the reader to look at
+		// a router that does not exist.
+		l.Finding.Detail = fmt.Sprintf("this host reports %q for it", last.Unreach)
+		l.Verdict = fmt.Sprintf("%s isn't reachable, and the refusal comes from this host itself (%s): "+
+			"it has no working way to send there. check `ip route get %s`.", w.target.String(), last.Unreach, ip)
 		return
 	}
 	if last.Unreach != "" {
