@@ -435,3 +435,33 @@ func TestFitHostPortKeepsThePort(t *testing.T) {
 		t.Errorf("an address that fits was altered: %q", got)
 	}
 }
+
+// A host found only by its ARP answer ignores ping by definition. Watching it
+// by ping showed a red ✗ at 100% loss — a device that looked dead and was not.
+func TestWatchDoesNotCallAnARPOnlyHostDown(t *testing.T) {
+	m := sweepModel(3)
+	resize(m, 120, 36)
+	m.hosts[1].Flags = []string{scan.FlagARPOnly}
+	m.watching, m.watchHosts, m.hist = true, m.hosts, map[string]*hostHist{}
+	for _, h := range m.hosts {
+		hh := &hostHist{}
+		for i := 0; i < 30; i++ {
+			hh.add(scan.Sample{IP: h.IP, Up: h.IP != m.hosts[1].IP, RTT: time.Millisecond})
+		}
+		m.hist[h.IP] = hh
+	}
+	row := ansi.Strip(m.watchRow(m.hosts[1], m.heatWidth()))
+	if strings.Contains(row, "✗") || strings.Contains(row, "100%") {
+		t.Errorf("arp-only host rendered as down: %q", row)
+	}
+	if !strings.Contains(row, "ignores ping") {
+		t.Errorf("arp-only host should say why it has no history: %q", row)
+	}
+	assertFits(t, m.View(), 120, 36)
+
+	// Once it answers a ping it is watched like any other host.
+	m.hist[m.hosts[1].IP].add(scan.Sample{IP: m.hosts[1].IP, Up: true, RTT: time.Millisecond})
+	if row := ansi.Strip(m.watchRow(m.hosts[1], m.heatWidth())); strings.Contains(row, "ignores ping") {
+		t.Errorf("a host that answered a ping is not arp-only any more: %q", row)
+	}
+}

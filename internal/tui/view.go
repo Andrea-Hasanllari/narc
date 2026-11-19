@@ -442,6 +442,23 @@ func (m *Model) watchRow(h scan.Host, heatW int) string {
 		name = "—"
 	}
 
+	// A host the sweep found only by its ARP answer is known not to answer
+	// ping. Watching it by ping can only ever show it "down", and a red row at
+	// 100% loss reads as a device that just died — when it is sitting there,
+	// fine, ignoring ICMP as it did during the sweep. Say that instead, until
+	// it answers a ping (then it is an ordinary row).
+	if hasFlag(h, scan.FlagARPOnly) && !hist.everUp() {
+		note := "answers ARP only — ignores ping, so it can't be watched this way"
+		return strings.Join([]string{
+			cDim.Render("◌") + strings.Repeat(" ", wStat-1),
+			pad(h.IP, wIP),
+			pad(name, m.watchHostWidth()),
+			cDim.Render(pad(note, heatW)),
+			cDim.Render(pad("   —", wLoss)),
+			pad("-", wWatchRTT),
+		}, " ")
+	}
+
 	cells := hist.samples
 	if len(cells) > heatW {
 		cells = cells[len(cells)-heatW:]
@@ -479,6 +496,15 @@ func (m *Model) watchRow(h scan.Host, heatW int) string {
 		lossStr,
 		pad(rtt, wWatchRTT),
 	}, " ")
+}
+
+func hasFlag(h scan.Host, flag string) bool {
+	for _, f := range h.Flags {
+		if f == flag {
+			return true
+		}
+	}
+	return false
 }
 
 // heatCell colors one ping by liveness and latency: green→yellow→orange as RTT

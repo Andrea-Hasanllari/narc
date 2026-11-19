@@ -27,6 +27,16 @@ func (h *hostHist) add(s scan.Sample) {
 	}
 }
 
+// everUp reports whether any sample in the history answered.
+func (h *hostHist) everUp() bool {
+	for _, s := range h.samples {
+		if s.Up {
+			return true
+		}
+	}
+	return false
+}
+
 func (h *hostHist) last() (scan.Sample, bool) {
 	if len(h.samples) == 0 {
 		return scan.Sample{}, false
