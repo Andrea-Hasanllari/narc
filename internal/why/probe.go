@@ -32,8 +32,13 @@ type walk struct {
 func (w *walk) add(l Layer) { w.report.Layers = append(w.report.Layers, l) }
 
 func (w *walk) run(ctx context.Context) {
-	// SELF is about this host and needs nothing from the target, so it runs
-	// alongside the walk rather than after it.
+	// SELF is about this host, so its slow half — reading the socket table —
+	// runs alongside the walk rather than after it. The one thing it needs from
+	// the walk is the resolved address, and it is handed that over a channel
+	// rather than left to read it from the report: it used to do the latter, and
+	// whenever the socket table was read faster than DNS answered it reported
+	// "target never resolved" about a target that resolved a moment later.
+	ipCh := make(chan string, 1)
 	selfCh := make(chan Layer, 1)
 	go func() {
 		defer func() {
@@ -46,16 +51,18 @@ func (w *walk) run(ctx context.Context) {
 			selfCh <- Layer{Name: LayerSelf, Status: NA, Detail: "not checked (--no-self)"}
 			return
 		}
-		selfCh <- w.probeSelf(ctx)
+		selfCh <- w.probeSelf(ctx, ipCh)
 	}()
 	defer func() { w.add(<-selfCh) }()
 
 	ip, ok := w.probeDNS(ctx)
 	if !ok {
+		ipCh <- ""
 		w.unreachedFrom(LayerL3)
 		return
 	}
 	w.report.IP = ip
+	ipCh <- ip
 
 	ev := w.gather(ctx, ip)
 	l3, l4 := classify(ev, w.target.Port)
@@ -80,10 +87,15 @@ func (w *walk) run(ctx context.Context) {
 		return
 	}
 
-	// One probe feeds both TLS and APP: a blind TLS handshake and a service/
-	// version identification on the same port, which is exactly what hostdetail
-	// already does for the host-detail drilldown.
-	det := hostdetail.Probe(ctx, ip, []int{w.target.Port}, hostdetail.Options{Timeout: 2 * time.Second})
+	// One probe feeds both TLS and APP. It is handed the name the user typed as
+	// well as the address: the name goes out as SNI and is what the certificate
+	// is verified against, and the address is where the packets go, so TLS is
+	// judged on the same path L3 and L4 just measured.
+	det := hostdetail.Probe(ctx, ip, []int{w.target.Port}, hostdetail.Options{
+		Timeout:    2 * time.Second,
+		ServerName: w.target.Host,
+		Deep:       w.opts.Deep,
+	})
 	tlsLayer := w.probeTLS(det)
 	w.add(tlsLayer)
 	appLayer := w.probeApp(det)
@@ -467,6 +479,12 @@ func intsCSV(v []int) string {
 // probeTLS reads the certificate hostdetail already fetched. A port that isn't
 // TLS simply produced no cert, which is n/a rather than a failure — narc probes
 // blind precisely so it finds TLS on non-standard ports.
+//
+// Two separate questions are answered here, and they used to be one. "Has it
+// expired" is a date comparison. "Would a client accept it" is verification:
+// right name, trusted issuer, complete chain. narc used to print "valid" on the
+// strength of the first alone, and — because it sent no SNI — often about a
+// certificate no real client is ever shown.
 func (w *walk) probeTLS(det *hostdetail.Report) Layer {
 	l := Layer{Name: LayerTLS, Subject: portSubject(w.target.Port)}
 	if len(det.Certs) == 0 {
@@ -479,6 +497,7 @@ func (w *walk) probeTLS(det *hostdetail.Report) Layer {
 	if l.Subject == "" {
 		l.Subject = "certificate"
 	}
+	host := w.target.Host
 
 	switch {
 	case days < 0:
@@ -487,6 +506,40 @@ func (w *walk) probeTLS(det *hostdetail.Report) Layer {
 			"renew it — every verifying client is already failing").
 			WithDetail("issuer %q, expired %s", c.Issuer, c.NotAfter.Format("2006-01-02"))
 		l.Status, l.Finding = Broken, &f
+
+	case c.Trust == hostdetail.TrustNameMismatch && !w.target.IsAddr:
+		// Only a verdict when the user gave a name. Reached by address, the
+		// server never learned which site was wanted, so a certificate for some
+		// other name is the expected answer rather than a fault.
+		f := doctor.NewFinding(doctor.Critical, "tls",
+			fmt.Sprintf("the certificate is for %s, not %s", certNames(c), host),
+			fmt.Sprintf("serve a certificate whose names include %s — every verifying client is refusing this one", host)).
+			WithDetail("issuer %q", c.Issuer)
+		l.Status, l.Finding = Broken, &f
+		l.Verdict = fmt.Sprintf("the network and the port are fine. %s is presenting a certificate for %s, "+
+			"so every client that checks the name refuses it.", w.report.Target, certNames(c))
+
+	case c.Trust == hostdetail.TrustExpired:
+		f := doctor.NewFinding(doctor.Critical, "tls",
+			"a certificate in the chain has expired",
+			"replace the intermediate the server sends — the leaf is in date, the chain above it is not").
+			WithDetail("issuer %q", c.Issuer)
+		l.Status, l.Finding = Broken, &f
+
+	case c.Trust == hostdetail.TrustUnknownAuthority:
+		// Degraded, not broken: a private CA is a legitimate setup and its
+		// clients have the root narc lacks. But a public site that forgot its
+		// intermediate looks identical from here, and that one is an outage for
+		// every client without a cached copy — so it is said, with both readings.
+		title := fmt.Sprintf("this host does not trust the issuer %q", c.Issuer)
+		remedy := "if that is your private CA, clients need its root installed; otherwise the server is not sending its intermediate — fix the chain file"
+		if c.ChainLen == 1 {
+			title = fmt.Sprintf("the server sent only its own certificate, and this host does not trust the issuer %q", c.Issuer)
+			remedy = "configure the server with the full chain (leaf + intermediate) — clients without the intermediate cached are failing"
+		}
+		f := doctor.NewFinding(doctor.Warning, "tls", title, remedy)
+		l.Status, l.Finding = Degraded, &f
+
 	case days < 7:
 		f := doctor.NewFinding(doctor.Critical, "tls",
 			fmt.Sprintf("the certificate expires in %d days", days),
@@ -499,12 +552,51 @@ func (w *walk) probeTLS(det *hostdetail.Report) Layer {
 		l.Status, l.Finding = Degraded, &f
 	default:
 		l.Status = OK
-		l.Detail = fmt.Sprintf("valid %d more days, issuer %q", days, c.Issuer)
-	}
-	if c.SelfSigned && l.Status == OK {
-		l.Detail += " · self-signed"
+		l.Detail = tlsDetail(c, days, w.target.IsAddr)
 	}
 	return l
+}
+
+// tlsDetail words a working TLS layer, claiming exactly what was established.
+// "trusted" is only said when verification passed; anything less says which
+// part was and was not checked.
+func tlsDetail(c hostdetail.Cert, days int, byAddr bool) string {
+	expiry := fmt.Sprintf("%d more days", days)
+	var d string
+	switch c.Trust {
+	case hostdetail.TrustOK:
+		covers := "covers the name"
+		if byAddr {
+			covers = "covers this address"
+		}
+		return fmt.Sprintf("trusted, %s, %s, issuer %q", covers, expiry, c.Issuer)
+	case hostdetail.TrustSelfSigned:
+		d = fmt.Sprintf("self-signed — no client trusts it without being told to · in date %s", expiry)
+	case hostdetail.TrustNameMismatch:
+		// Only reachable for an address target; see probeTLS.
+		return fmt.Sprintf("in date %s, issuer %q · the server's default certificate "+
+			"(no SNI is sent for an address), and it is not for this address", expiry, c.Issuer)
+	case hostdetail.TrustInvalid:
+		d = fmt.Sprintf("in date %s, issuer %q · failed verification: %s", expiry, c.Issuer, truncate(c.TrustErr, 60))
+	default:
+		d = fmt.Sprintf("in date %s, issuer %q · not verified", expiry, c.Issuer)
+	}
+	if byAddr && !c.SNI {
+		d += " · the server's default certificate (no SNI is sent for an address)"
+	}
+	return d
+}
+
+// certNames is the short list of names a certificate is actually for.
+func certNames(c hostdetail.Cert) string {
+	names := c.SANs
+	if len(names) == 0 {
+		return c.Subject
+	}
+	if len(names) > 3 {
+		return strings.Join(names[:3], ", ") + fmt.Sprintf(" (+%d more)", len(names)-3)
+	}
+	return strings.Join(names, ", ")
 }
 
 // ---- APP -------------------------------------------------------------------
@@ -530,6 +622,22 @@ func (w *walk) probeApp(det *hostdetail.Report) Layer {
 	l.Subject = name
 
 	switch {
+	case s.State == "open" && s.HTTPStatus >= 502 && s.HTTPStatus <= 504:
+		// A gateway-class status is a web server saying, in so many words, that
+		// the thing behind it is not answering. Every layer narc walked to get
+		// here is healthy, which is exactly why it is worth a verdict: this is
+		// the outage that gets blamed on the network.
+		f := doctor.NewFinding(doctor.Critical, "app",
+			fmt.Sprintf("the server answers %s", s.Banner),
+			"the proxy is up and the application behind it is not — check the upstream service and its logs, not the network")
+		l.Status, l.Finding, l.Detail = Broken, &f, s.Banner
+		l.Verdict = fmt.Sprintf("the network, the port and TLS are fine, and %s is answering — with %s. "+
+			"the web server is up; the application behind it is not.", w.report.Target, s.Banner)
+	case s.State == "open" && s.HTTPStatus >= 500:
+		f := doctor.NewFinding(doctor.Warning, "app",
+			fmt.Sprintf("the server answers %s to a request for /", s.Banner),
+			"check the application's own logs — it is reachable and it is erroring")
+		l.Status, l.Finding, l.Detail = Degraded, &f, s.Banner
 	case s.State == "open" && s.Banner != "":
 		l.Status, l.Detail = OK, "answering: "+truncate(s.Banner, 60)
 	case s.State == "open":
@@ -539,21 +647,13 @@ func (w *walk) probeApp(det *hostdetail.Report) Layer {
 		// run otherwise — so a probe that then finds it not-open is two
 		// observations disagreeing, not a verdict. Surface that rather than
 		// silently trusting either one.
-		//
-		// This used to say "accepting connections" whenever nmap was absent,
-		// asserting the healthy reading of evidence that pointed the other way.
-		// It only became visible with ⑲: before that the banner probe called
-		// every failure "closed", so the disagreement it reported was always
-		// the same word regardless of what actually happened.
-		src := "narc's banner probe"
-		if det.NmapAvailable {
-			src = "nmap"
-		}
 		l.Status = Skipped
-		l.Detail = fmt.Sprintf("%s reports the port %s though narc's own connect succeeded", src, s.State)
+		l.Detail = fmt.Sprintf("narc's second connection found the port %s though its first succeeded", s.State)
 	}
-	if !det.NmapAvailable && l.Status == OK {
-		l.Detail += " · install nmap for version detection"
+	if l.Status == OK && s.Source == "port" && s.Name != "" && s.Name != "unknown" {
+		// Nothing identified it; the name is only what usually lives on this
+		// port. Say so rather than let a guess read as an observation.
+		l.Detail += " · not identified, named from the port number"
 	}
 	return l
 }
@@ -890,7 +990,7 @@ func sameHost(dsnHost, targetHost, targetIP string) bool {
 // row no other single command produces: the far end can be perfectly healthy
 // while this side has hundreds of sockets stuck against it, and that is a
 // completely different fix from anything the layers above suggest.
-func (w *walk) probeSelf(ctx context.Context) Layer {
+func (w *walk) probeSelf(ctx context.Context, resolved <-chan string) Layer {
 	l := Layer{Name: LayerSelf, Subject: "sockets from here"}
 
 	c, err := conns.Local(conns.DefaultOptions())
@@ -905,9 +1005,14 @@ func (w *walk) probeSelf(ctx context.Context) Layer {
 		return l
 	}
 
-	// Match on the resolved IP when we have it; otherwise the walk hasn't got
-	// that far and there is nothing to correlate against.
-	ip := w.report.IP
+	// Match on the resolved IP. The table above was read before narc opened a
+	// single connection of its own, which is deliberate: it is a picture of what
+	// this host was doing to the target before narc started asking.
+	var ip string
+	select {
+	case ip = <-resolved:
+	case <-ctx.Done():
+	}
 	if ip == "" {
 		l.Status, l.Detail = Skipped, "target never resolved, nothing to correlate"
 		return l
@@ -916,12 +1021,16 @@ func (w *walk) probeSelf(ctx context.Context) Layer {
 	byState := map[string]int{}
 	procs := map[string]int{}
 	total := 0
+	self := os.Getpid()
 	for _, s := range rep.Sockets {
 		if s.RemoteAddr != ip {
 			continue
 		}
 		if w.target.Port != 0 && s.RemotePort != w.target.Port {
 			continue
+		}
+		if s.PID == self {
+			continue // narc's own probes are not the host's behaviour
 		}
 		total++
 		byState[s.State]++

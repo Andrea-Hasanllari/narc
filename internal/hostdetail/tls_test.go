@@ -1,0 +1,215 @@
+package hostdetail
+
+import (
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"math/big"
+	"net"
+	"testing"
+	"time"
+)
+
+// testCA mints certificates for the tests below. Nothing here touches the
+// network or the host's trust store.
+type testCA struct {
+	cert *x509.Certificate
+	key  *ecdsa.PrivateKey
+	pool *x509.CertPool
+}
+
+func newTestCA(t *testing.T) *testCA {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber:          big.NewInt(1),
+		Subject:               pkix.Name{CommonName: "narc test CA"},
+		NotBefore:             time.Now().Add(-time.Hour),
+		NotAfter:              time.Now().Add(24 * time.Hour),
+		IsCA:                  true,
+		BasicConstraintsValid: true,
+		KeyUsage:              x509.KeyUsageCertSign,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert, _ := x509.ParseCertificate(der)
+	pool := x509.NewCertPool()
+	pool.AddCert(cert)
+	return &testCA{cert: cert, key: key, pool: pool}
+}
+
+// leaf issues a server certificate. A nil ca makes it self-signed.
+func (ca *testCA) leaf(t *testing.T, cn string, notAfter time.Time, names ...string) tls.Certificate {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(time.Now().UnixNano()),
+		Subject:      pkix.Name{CommonName: cn},
+		NotBefore:    time.Now().Add(-2 * time.Hour),
+		NotAfter:     notAfter,
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	for _, n := range names {
+		if ip := net.ParseIP(n); ip != nil {
+			tmpl.IPAddresses = append(tmpl.IPAddresses, ip)
+		} else {
+			tmpl.DNSNames = append(tmpl.DNSNames, n)
+		}
+	}
+	parent, signer := tmpl, key
+	if ca != nil {
+		parent, signer = ca.cert, ca.key
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, parent, &key.PublicKey, signer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, _ := x509.ParseCertificate(der)
+	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key, Leaf: parsed}
+}
+
+// sniServer serves site to a client that names it and placeholder to one that
+// names nothing — which is how every CDN and shared host on the internet
+// behaves, and what narc got wrong.
+func sniServer(t *testing.T, site string, siteCert, placeholder tls.Certificate) int {
+	t.Helper()
+	ln, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{
+		GetCertificate: func(h *tls.ClientHelloInfo) (*tls.Certificate, error) {
+			if h.ServerName == site {
+				return &siteCert, nil
+			}
+			return &placeholder, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				_ = c.(*tls.Conn).Handshake()
+				c.Close()
+			}()
+		}
+	}()
+	return ln.Addr().(*net.TCPAddr).Port
+}
+
+// The regression test for the bug that had `narc why www.google.com:443`
+// report Google's certificate as self-signed and issued by "invalid2.invalid":
+// narc dialled the address, sent no SNI, and described the placeholder.
+func TestProbeCertSendsSNIAndGetsTheRealCertificate(t *testing.T) {
+	ca := newTestCA(t)
+	site := ca.leaf(t, "site.test", time.Now().Add(time.Hour), "site.test")
+	placeholder := (*testCA)(nil).leaf(t, "invalid.invalid", time.Now().Add(time.Hour))
+	port := sniServer(t, "site.test", site, placeholder)
+
+	c, ok := probeCert(context.Background(), "127.0.0.1", "site.test", port, time.Second)
+	if !ok {
+		t.Fatal("no certificate from a TLS port")
+	}
+	if c.Subject != "site.test" {
+		t.Errorf("subject = %q: narc described the placeholder, not the site it was asked about", c.Subject)
+	}
+	if !c.SNI {
+		t.Error("SNI not recorded as sent for a hostname")
+	}
+	if c.SelfSigned {
+		t.Error("a CA-signed certificate reported as self-signed")
+	}
+	// The test CA is not in the host's store, so the honest answer is "unknown
+	// authority" — and specifically not "ok", and not a name mismatch.
+	if c.Trust != TrustUnknownAuthority {
+		t.Errorf("trust = %q, want %q", c.Trust, TrustUnknownAuthority)
+	}
+}
+
+// Reached by address there is no name to send. narc must say that this is the
+// nameless-client certificate rather than present it as the site's.
+func TestProbeCertByAddressSendsNoSNI(t *testing.T) {
+	ca := newTestCA(t)
+	site := ca.leaf(t, "site.test", time.Now().Add(time.Hour), "site.test")
+	placeholder := (*testCA)(nil).leaf(t, "invalid.invalid", time.Now().Add(time.Hour))
+	port := sniServer(t, "site.test", site, placeholder)
+
+	c, ok := probeCert(context.Background(), "127.0.0.1", "127.0.0.1", port, time.Second)
+	if !ok {
+		t.Fatal("no certificate")
+	}
+	if c.SNI {
+		t.Error("SNI recorded as sent for an IP literal; crypto/tls never sends one")
+	}
+	if c.Subject != "invalid.invalid" {
+		t.Errorf("subject = %q, want the placeholder", c.Subject)
+	}
+	if c.Trust != TrustNameMismatch {
+		t.Errorf("trust = %q, want %q", c.Trust, TrustNameMismatch)
+	}
+}
+
+// A blind sweep has no name, so it must judge nothing rather than guess.
+func TestScanCertsWithoutANameVerifiesNothing(t *testing.T) {
+	cert := (*testCA)(nil).leaf(t, "whatever", time.Now().Add(time.Hour))
+	port := sniServer(t, "unused", cert, cert)
+	certs := ScanCerts(context.Background(), "127.0.0.1", []int{port}, time.Second)
+	if len(certs) != 1 {
+		t.Fatalf("got %d certs, want 1", len(certs))
+	}
+	if certs[0].Trust != TrustUnchecked {
+		t.Errorf("trust = %q on a blind scan, want unchecked", certs[0].Trust)
+	}
+}
+
+func TestVerifyChain(t *testing.T) {
+	ca := newTestCA(t)
+	other := newTestCA(t)
+	now := time.Now()
+	good := ca.leaf(t, "site.test", now.Add(time.Hour), "site.test", "10.1.2.3")
+	selfSigned := (*testCA)(nil).leaf(t, "site.test", now.Add(time.Hour), "site.test")
+	expired := ca.leaf(t, "site.test", now.Add(-time.Minute), "site.test")
+
+	cases := []struct {
+		name  string
+		cert  tls.Certificate
+		host  string
+		roots *x509.CertPool
+		want  Trust
+	}{
+		{"trusted and named", good, "site.test", ca.pool, TrustOK},
+		{"trusted, by IP SAN", good, "10.1.2.3", ca.pool, TrustOK},
+		{"wrong name", good, "other.test", ca.pool, TrustNameMismatch},
+		{"wrong name beats unknown issuer", good, "other.test", other.pool, TrustNameMismatch},
+		{"issuer not trusted here", good, "site.test", other.pool, TrustUnknownAuthority},
+		{"self-signed", selfSigned, "site.test", ca.pool, TrustSelfSigned},
+		{"expired", expired, "site.test", ca.pool, TrustExpired},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, why := verifyChain([]*x509.Certificate{tc.cert.Leaf}, tc.host, now, tc.roots)
+			if got != tc.want {
+				t.Errorf("trust = %q (%s), want %q", got, why, tc.want)
+			}
+			if got != TrustOK && why == "" {
+				t.Error("a failed verification must say why")
+			}
+		})
+	}
+}

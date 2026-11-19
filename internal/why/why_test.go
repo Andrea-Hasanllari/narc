@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/Andrea-Hasanllari/narc/internal/db"
+	"github.com/Andrea-Hasanllari/narc/internal/hostdetail"
 	"github.com/Andrea-Hasanllari/narc/internal/path"
 )
 
@@ -505,5 +506,102 @@ func TestClassifyDoesNotInventBlackholes(t *testing.T) {
 	}
 	if l4.Status != Unreached {
 		t.Errorf("L4 = %v, want Unreached", l4.Status)
+	}
+}
+
+// ---- TLS and APP verdicts ---------------------------------------------------
+
+func tlsWalk(host string, isAddr bool) *walk {
+	t := Target{Host: host, Port: 443, IsAddr: isAddr}
+	return &walk{report: &Report{Target: t.String()}, target: t}
+}
+
+func certReport(c hostdetail.Cert) *hostdetail.Report {
+	c.Port = 443
+	if c.NotAfter.IsZero() {
+		c.NotAfter = time.Now().Add(90 * 24 * time.Hour)
+	}
+	return &hostdetail.Report{Certs: []hostdetail.Cert{c}}
+}
+
+// "valid" used to mean only "not expired". Each way a certificate can be in
+// date and still refused must now produce its own answer.
+func TestProbeTLSJudgesTrustSeparatelyFromExpiry(t *testing.T) {
+	cases := []struct {
+		name   string
+		cert   hostdetail.Cert
+		isAddr bool
+		want   Status
+		says   string
+	}{
+		{"trusted", hostdetail.Cert{Subject: "a.test", Trust: hostdetail.TrustOK, SNI: true}, false, OK, "trusted, covers the name"},
+		{"wrong name", hostdetail.Cert{Subject: "b.test", SANs: []string{"b.test"}, Trust: hostdetail.TrustNameMismatch, SNI: true}, false, Broken, "is for b.test, not a.test"},
+		{"issuer unknown here", hostdetail.Cert{Subject: "a.test", Issuer: "Corp CA", Trust: hostdetail.TrustUnknownAuthority, ChainLen: 2, SNI: true}, false, Degraded, "does not trust the issuer"},
+		{"leaf only", hostdetail.Cert{Subject: "a.test", Issuer: "R11", Trust: hostdetail.TrustUnknownAuthority, ChainLen: 1, SNI: true}, false, Degraded, "sent only its own certificate"},
+		{"self-signed", hostdetail.Cert{Subject: "a.test", Trust: hostdetail.TrustSelfSigned, SelfSigned: true, SNI: true}, false, OK, "self-signed"},
+		{"expired", hostdetail.Cert{Subject: "a.test", NotAfter: time.Now().Add(-48 * time.Hour), Trust: hostdetail.TrustExpired, SNI: true}, false, Broken, "expired"},
+		// By address the server was never told which site was wanted, so a
+		// certificate for some other name is the expected answer, not a fault.
+		{"by address, default cert", hostdetail.Cert{Subject: "b.test", Trust: hostdetail.TrustNameMismatch}, true, OK, "default certificate"},
+		{"unverified blind read", hostdetail.Cert{Subject: "a.test"}, false, OK, "not verified"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			host := "a.test"
+			if tc.isAddr {
+				host = "10.0.0.5"
+			}
+			l := tlsWalk(host, tc.isAddr).probeTLS(certReport(tc.cert))
+			if l.Status != tc.want {
+				t.Errorf("status = %s, want %s (%s)", l.Status, tc.want, layerText(l))
+			}
+			if !strings.Contains(layerText(l), tc.says) {
+				t.Errorf("missing %q in: %s", tc.says, layerText(l))
+			}
+			if (l.Status == Broken || l.Status == Degraded) && (l.Finding == nil || l.Finding.Remedy == "") {
+				t.Error("a broken or degraded TLS layer must carry a remedy")
+			}
+			// The word that started this: never "trusted" unless it was verified.
+			if tc.cert.Trust != hostdetail.TrustOK && strings.Contains(l.Detail, "trusted,") {
+				t.Errorf("claims trust it did not establish: %s", l.Detail)
+			}
+		})
+	}
+}
+
+func TestProbeAppReadsTheStatusLine(t *testing.T) {
+	svc := func(status int, banner, source string) *hostdetail.Report {
+		return &hostdetail.Report{Services: []hostdetail.Service{{
+			Port: 443, State: "open", Name: "https", Product: "nginx", HTTPStatus: status, Banner: banner, Source: source,
+		}}}
+	}
+	cases := []struct {
+		name string
+		rep  *hostdetail.Report
+		want Status
+	}{
+		{"200", svc(200, "HTTP/1.1 200 OK", "native"), OK},
+		{"404 is the app answering", svc(404, "HTTP/1.1 404 Not Found", "native"), OK},
+		{"500", svc(500, "HTTP/1.1 500 Internal Server Error", "native"), Degraded},
+		{"502", svc(502, "HTTP/1.1 502 Bad Gateway", "native"), Broken},
+		{"503", svc(503, "HTTP/1.1 503 Service Unavailable", "native"), Broken},
+		{"504", svc(504, "HTTP/1.1 504 Gateway Timeout", "native"), Broken},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			l := tlsWalk("a.test", false).probeApp(tc.rep)
+			if l.Status != tc.want {
+				t.Errorf("status = %s, want %s", l.Status, tc.want)
+			}
+			if l.Status == Broken && (l.Finding == nil || l.Finding.Remedy == "" || l.Verdict == "") {
+				t.Error("a broken APP layer needs a remedy and a verdict sentence")
+			}
+		})
+	}
+
+	// A name that came only from the port table must be labelled as a guess.
+	guess := &hostdetail.Report{Services: []hostdetail.Service{{Port: 445, State: "open", Name: "microsoft-ds", Source: "port"}}}
+	if l := tlsWalk("a.test", false).probeApp(guess); !strings.Contains(l.Detail, "named from the port number") {
+		t.Errorf("a port-table guess read as an observation: %s", l.Detail)
 	}
 }

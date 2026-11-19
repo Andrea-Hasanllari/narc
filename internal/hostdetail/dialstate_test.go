@@ -101,6 +101,7 @@ func TestDialStateClassification(t *testing.T) {
 // race often enough to be noticed. A nil context must not panic either — the
 // classification is still meaningful without one.
 func TestDialStateNilContextStillClassifies(t *testing.T) {
+	//lint:ignore SA1012 the nil context is the point of this test
 	if got := dialState(nil, &net.OpError{Op: "dial", Err: syscall.ECONNREFUSED}); got != "closed" {
 		t.Errorf("got %q with a nil context, want closed", got)
 	}
@@ -132,7 +133,7 @@ func TestGrabBannerReportsRefusedAsClosed(t *testing.T) {
 	addr := ln.Addr().(*net.TCPAddr)
 	ln.Close()
 
-	s := grabBanner(context.Background(), "127.0.0.1", addr.Port)
+	s := identify(context.Background(), "127.0.0.1", addr.Port, Options{}, nil)
 	if s.State == "open" {
 		t.Fatalf("closed port reported open: %+v", s)
 	}
@@ -164,7 +165,7 @@ func TestGrabBannerReportsOpen(t *testing.T) {
 		}
 	}()
 
-	s := grabBanner(context.Background(), "127.0.0.1", ln.Addr().(*net.TCPAddr).Port)
+	s := identify(context.Background(), "127.0.0.1", ln.Addr().(*net.TCPAddr).Port, Options{}, nil)
 	if s.State != "open" {
 		t.Errorf("state = %q, want open", s.State)
 	}

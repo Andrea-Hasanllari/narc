@@ -10,7 +10,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 	"unicode"
@@ -64,17 +63,6 @@ var otPorts = map[int]bool{
 	102: true, 502: true, 1911: true, 2222: true, 4840: true, 5007: true,
 	5094: true, 9600: true, 20000: true, 34962: true, 34963: true,
 	34964: true, 44818: true, 47808: true,
-}
-
-// scanServices identifies each port's service, preferring nmap -sV and
-// falling back to a passive/minimal-active banner grab if nmap isn't on PATH.
-func scanServices(ctx context.Context, ip string, ports []int) ([]Service, bool) {
-	if _, err := exec.LookPath("nmap"); err == nil {
-		if svcs, err := runNmapVersionScan(ctx, ip, ports); err == nil {
-			return svcs, true
-		}
-	}
-	return bannerScan(ctx, ip, ports), false
 }
 
 func runNmapVersionScan(ctx context.Context, ip string, ports []int) ([]Service, error) {
@@ -158,55 +146,6 @@ func parseNmapOS(out []byte) ([]OSMatch, error) {
 	}
 	sort.Slice(matches, func(i, j int) bool { return matches[i].Accuracy > matches[j].Accuracy })
 	return matches, nil
-}
-
-// ---- banner-grab fallback -------------------------------------------------
-
-// httpPorts get a minimal HEAD request when a passive read comes back empty —
-// most HTTP servers say nothing until spoken to.
-var httpPorts = map[int]bool{80: true, 8080: true, 8000: true, 8888: true, 3000: true, 5000: true, 9090: true}
-
-func bannerScan(ctx context.Context, ip string, ports []int) []Service {
-	svcs := make([]Service, len(ports))
-	var wg sync.WaitGroup
-	for i, port := range ports {
-		wg.Add(1)
-		go func(i, port int) {
-			defer wg.Done()
-			svcs[i] = grabBanner(ctx, ip, port)
-		}(i, port)
-	}
-	wg.Wait()
-	sort.Slice(svcs, func(i, j int) bool { return svcs[i].Port < svcs[j].Port })
-	return svcs
-}
-
-func grabBanner(ctx context.Context, ip string, port int) Service {
-	s := Service{Port: port, Proto: "tcp", Name: wellKnown[port]}
-	d := net.Dialer{Timeout: 1500 * time.Millisecond}
-	conn, err := d.DialContext(ctx, "tcp", net.JoinHostPort(ip, strconv.Itoa(port)))
-	if err != nil {
-		s.State = dialState(ctx, err)
-		return s
-	}
-	defer conn.Close()
-	s.State = "open"
-
-	buf := make([]byte, 256)
-	_ = conn.SetReadDeadline(time.Now().Add(400 * time.Millisecond))
-	n, _ := conn.Read(buf)
-	if n == 0 && httpPorts[port] {
-		_, _ = conn.Write([]byte("HEAD / HTTP/1.0\r\n\r\n"))
-		_ = conn.SetReadDeadline(time.Now().Add(600 * time.Millisecond))
-		n, _ = conn.Read(buf)
-	}
-	if n > 0 {
-		s.Banner = firstLine(buf[:n])
-	}
-	if s.Name == "" {
-		s.Name = "unknown"
-	}
-	return s
 }
 
 // dialState names why a connect failed, in nmap's vocabulary (⑲).

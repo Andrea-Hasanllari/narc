@@ -7,6 +7,8 @@ package hostdetail
 
 import (
 	"context"
+	"os/exec"
+	"sort"
 	"sync"
 	"time"
 )
@@ -17,10 +19,17 @@ type Service struct {
 	Proto     string
 	State     string // open | closed | filtered
 	Name      string // e.g. "ssh", "https" — from nmap or a well-known-port guess
-	Product   string // e.g. "OpenSSH" (nmap only)
-	Version   string // e.g. "8.9p1" (nmap only)
+	Product   string // e.g. "OpenSSH"
+	Version   string // e.g. "8.9p1"
 	ExtraInfo string
-	Banner    string // first line read back when nmap is unavailable
+	Banner    string // first line the service said, sanitised for a terminal
+	// Source says who identified it: "native" (narc's own probe), "nmap", or
+	// "port" when nothing answered and the name is only the well-known guess.
+	Source string
+	// HTTPStatus is the status code an HTTP server answered narc's HEAD with,
+	// or 0. A 502/503/504 is the difference between "the site is up" and "the
+	// proxy is up and the thing behind it is not".
+	HTTPStatus int
 }
 
 // Cert is a TLS certificate observed on one open port.
@@ -33,6 +42,23 @@ type Cert struct {
 	SANs       []string
 	SelfSigned bool
 	Err        string // set instead of the fields above if the handshake failed
+
+	// ALPN is the application protocol the server chose ("h2", "http/1.1"), or
+	// "" when it chose none. It identifies an HTTPS port without sending it a
+	// single byte of HTTP.
+	ALPN string
+	// ChainLen is how many certificates the server sent. One, on a certificate
+	// that is not self-signed, is the signature of a missing intermediate.
+	ChainLen int
+	// ServerName is the name narc verified against, and SNI whether it was sent
+	// in the handshake — it is not for an IP literal, in which case this is the
+	// certificate the server shows to nameless clients, which may not be the one
+	// any real client is served.
+	ServerName string
+	SNI        bool
+	// Trust is what verification established; TrustErr is the library's reason.
+	Trust    Trust
+	TrustErr string
 }
 
 // DaysLeft is how many whole days remain until the cert expires (negative if expired).
@@ -51,13 +77,22 @@ type Report struct {
 	IP            string
 	Services      []Service
 	Certs         []Cert
-	NmapAvailable bool
+	NmapAvailable bool // nmap is installed here
+	DeepScanned   bool // and it was actually run for this report
 	ProbedAt      time.Time
 }
 
 // Options tunes a Probe.
 type Options struct {
 	Timeout time.Duration // per-port dial/handshake timeout; zero = sane default
+	// ServerName is the hostname the user typed, when there is one. It is sent
+	// as SNI, used as the HTTP Host, and is what certificates are verified
+	// against. Empty for a blind sweep, which then verifies nothing.
+	ServerName string
+	// Deep also runs `nmap -sV` where nmap is installed, for product and
+	// version strings narc's own probe does not know. It costs seconds, so it
+	// is for a drill-down someone asked for, never for a verdict.
+	Deep bool
 }
 
 func (o Options) timeout() time.Duration {
@@ -67,23 +102,75 @@ func (o Options) timeout() time.Duration {
 	return 1500 * time.Millisecond
 }
 
-// Probe runs service and TLS-cert detection on the given ports in parallel and
-// returns once both finish (or ctx is done).
+// Probe identifies the service and reads the TLS certificate on each port.
+//
+// Identification is narc's own (see identify.go) and takes about one round trip
+// per port. nmap is consulted only when opts.Deep asks for it: it used to be on
+// the path of every call, which put a six-second floor under `narc why` and, on
+// anything further than the LAN, ran out of budget and left the answer blank.
 func Probe(ctx context.Context, ip string, ports []int, opts Options) *Report {
-	r := &Report{IP: ip, ProbedAt: time.Now()}
+	r := &Report{IP: ip, ProbedAt: time.Now(), NmapAvailable: NmapInstalled()}
 	if len(ports) == 0 {
 		return r
 	}
+
+	// TLS first, because whether a port speaks TLS decides how to identify it.
+	r.Certs = ScanCertsFor(ctx, ip, opts.ServerName, ports, opts.timeout())
+	sort.Slice(r.Certs, func(i, j int) bool { return r.Certs[i].Port < r.Certs[j].Port })
+	certFor := map[int]*Cert{}
+	for i := range r.Certs {
+		certFor[r.Certs[i].Port] = &r.Certs[i]
+	}
+
+	r.Services = make([]Service, len(ports))
 	var wg sync.WaitGroup
-	wg.Add(2)
-	go func() {
-		defer wg.Done()
-		r.Services, r.NmapAvailable = scanServices(ctx, ip, ports)
-	}()
-	go func() {
-		defer wg.Done()
-		r.Certs = ScanCerts(ctx, ip, ports, opts.timeout())
-	}()
+	for i, port := range ports {
+		wg.Add(1)
+		go func(i, port int) {
+			defer wg.Done()
+			r.Services[i] = identify(ctx, ip, port, opts, certFor[port])
+		}(i, port)
+	}
 	wg.Wait()
+	sort.Slice(r.Services, func(i, j int) bool { return r.Services[i].Port < r.Services[j].Port })
+
+	if opts.Deep && r.NmapAvailable {
+		if deep, err := runNmapVersionScan(ctx, ip, ports); err == nil {
+			mergeDeep(r.Services, deep)
+			r.DeepScanned = true
+		}
+	}
 	return r
+}
+
+// NmapInstalled reports whether nmap is on PATH. It is a fact about this
+// machine, not about any one probe, so it is answered the same way whether or
+// not there were ports to look at.
+func NmapInstalled() bool {
+	_, err := exec.LookPath("nmap")
+	return err == nil
+}
+
+// mergeDeep lays nmap's product and version over narc's own identification
+// wherever nmap knew more, and never lets it downgrade a port narc itself
+// connected to: two observers disagreeing about "open" is narc's to report, not
+// nmap's to overrule.
+func mergeDeep(svcs, deep []Service) {
+	byPort := map[int]Service{}
+	for _, d := range deep {
+		byPort[d.Port] = d
+	}
+	for i := range svcs {
+		d, ok := byPort[svcs[i].Port]
+		if !ok || d.State != "open" {
+			continue
+		}
+		if d.Product != "" {
+			svcs[i].Product, svcs[i].Version, svcs[i].ExtraInfo = d.Product, d.Version, d.ExtraInfo
+			svcs[i].Source = "nmap"
+		}
+		if d.Name != "" && d.Name != "unknown" && (svcs[i].Name == "" || svcs[i].Name == "unknown") {
+			svcs[i].Name = d.Name
+		}
+	}
 }

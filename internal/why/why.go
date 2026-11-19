@@ -95,7 +95,7 @@ type Layer struct {
 	Status  Status           `json:"status"`
 	Detail  string           `json:"detail,omitempty"` // the measurement: "0.8ms, 0% loss"
 	Finding *doctor.Finding  `json:"finding,omitempty"`
-	Extra   []doctor.Finding `json:"extra,omitempty"` // non-culprit findings on a working layer
+	Extra   []doctor.Finding `json:"extra"` // non-culprit findings on a working layer
 	// Verdict is the sentence this layer contributes when it turns out to be the
 	// culprit. It is written where the diagnosis is made, because that is the
 	// only place that knows *which* failure of this layer happened — "nothing is
@@ -127,11 +127,15 @@ type Options struct {
 	DSN     string        // dependency health, when the target is that database
 	NoSelf  bool          // skip the local socket correlation
 	NoPath  bool          // skip the path-MTU probe and the hop walk
+	// Deep also asks nmap for a product and version string. narc identifies the
+	// service itself in about a round trip; nmap takes seconds and adds only
+	// detail, so it is opt-in and never decides the verdict.
+	Deep bool
 }
 
-// DefaultOptions returns field-sane defaults. Ten seconds is chosen so the whole
-// walk — including an nmap version probe on one port — finishes inside the
-// patience of someone reading it during an incident.
+// DefaultOptions returns field-sane defaults. Ten seconds is a ceiling for a
+// target that is timing out at every layer, not what a walk costs: against
+// something reachable it finishes in about a second.
 func DefaultOptions() Options {
 	return Options{Timeout: 10 * time.Second}
 }
