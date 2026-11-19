@@ -122,9 +122,20 @@ func Conns(args []string) error {
 // Anything flagged is always listed in full either way.
 func printConns(r *conns.Report, flaggedOnly, all bool) {
 	fmt.Printf("%s  %d sockets  %s\n", dash(r.Host), len(r.Sockets), r.CollectedAt.Format("15:04:05"))
-	if len(r.Flags) == 0 {
+	flagged := 0
+	for _, s := range r.Sockets {
+		if len(s.Flags) > 0 {
+			flagged++
+		}
+	}
+	switch {
+	case len(r.Flags) == 0 && flagged > 0:
+		// No report-level flag, but a socket carries one: "no red flags"
+		// above "1 flagged socket:" contradicted itself.
+		fmt.Println("\n⚠ no host-wide problem, but a socket is flagged — listed below")
+	case len(r.Flags) == 0:
 		fmt.Println("\n✓ no red flags")
-	} else {
+	default:
 		fmt.Println("\n⚠ " + join(r.Flags, "\n⚠ "))
 	}
 

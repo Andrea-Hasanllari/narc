@@ -58,3 +58,16 @@ func TestAppsHistoryForgetsClosedApps(t *testing.T) {
 		t.Errorf("spotify history = %d samples, want 31", len(m.appHist["spotify"]))
 	}
 }
+
+// A socket-level flag with no host-wide one is not "no red flags".
+func TestFlagLineDoesNotContradictItself(t *testing.T) {
+	m := NewConnsModel(nil, 0, 0)
+	m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
+	r := appsReport(2)
+	r.Sockets[0].Flags = []string{"zero-window"}
+	m.Update(connsReportMsg{report: r})
+	v := ansi.Strip(m.View())
+	if strings.Contains(v, "no red flags") || !strings.Contains(v, "1 socket flagged") {
+		t.Errorf("flag line contradicts the table:\n%s", v)
+	}
+}

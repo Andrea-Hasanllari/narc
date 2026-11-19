@@ -333,7 +333,7 @@ func (a *App) tabStrip() string {
 		}
 	}
 	hint := "y why   h hops   tab switch   q quit"
-	if a.active != tabHosts && a.active != tabConns {
+	if (a.active != tabHosts && a.active != tabConns) || (a.active == tabConns && a.conns.byApp) {
 		hint = "tab switch   q quit"
 	}
 	if a.why != nil {

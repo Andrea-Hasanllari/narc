@@ -142,20 +142,27 @@ func (m *ConnsModel) connsFlags() string {
 		return cDim.Render("…")
 	}
 	counts := fmt.Sprintf("%d sockets", len(m.report.Sockets))
-	if n := m.flaggedCount(); n > 0 {
-		counts += fmt.Sprintf(" · %d flagged", n)
-	}
+	flagged := m.flaggedCount()
 	if n := len(m.report.Pressure); n > 0 {
 		counts += fmt.Sprintf(" · %d under pressure", n)
 	}
-	m.visibleSockets() // settles hiddenTW for this frame
-	if m.hiddenTW > 0 {
+	m.visibleSockets()              // settles hiddenTW for this frame
+	if m.hiddenTW > 0 && !m.byApp { // the apps view counts TIME_WAIT in
 		counts += fmt.Sprintf(" · %d TIME_WAIT not listed (t)", m.hiddenTW)
 	}
 	countStr := cDim.Render(counts)
 
 	if len(m.report.Flags) == 0 {
+		// No report-level red flag is not "nothing wrong": a single socket
+		// can still carry one (a zero window, a stuck queue). Saying "no red
+		// flags" beside "2 flagged" contradicted itself.
+		if flagged > 0 {
+			return cYellow.Render(fmt.Sprintf("⚠ %d socket%s flagged", flagged, plural(flagged))) + cDim.Render(" (a shows only those)") + "   " + countStr
+		}
 		return cGreen.Render("✓ no red flags") + "   " + countStr
+	}
+	if flagged > 0 {
+		countStr = cDim.Render(counts + fmt.Sprintf(" · %d flagged", flagged))
 	}
 	// Report-level flags are full sentences; stack them so they stay readable.
 	var b strings.Builder
