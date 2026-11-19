@@ -92,6 +92,44 @@ func editDistance(a, b string) int {
 	return prev[len(b)]
 }
 
+// parseInterleaved parses flags that may appear before or after the positional
+// arguments, and returns the positionals. The flag package stops at the first
+// non-flag, so `narc baseline save known-good --note x` would otherwise leave
+// --note unparsed.
+func parseInterleaved(fs *flag.FlagSet, args []string) ([]string, error) {
+	var positional []string
+	rest := args
+	for {
+		if err := fs.Parse(rest); err != nil {
+			return nil, err
+		}
+		if fs.NArg() == 0 {
+			return positional, nil
+		}
+		positional = append(positional, fs.Arg(0))
+		rest = fs.Args()[1:]
+	}
+}
+
+// nameArg reconciles a name given as a positional with the same name given as
+// a flag. Either works; both must agree; anything more is refused rather than
+// dropped — dropping it is how `narc baseline save known-good` used to save,
+// and later compare against, a baseline called "default".
+func nameArg(positional []string, fs *flag.FlagSet, flagName string) (string, error) {
+	v := fs.Lookup(flagName).Value.String()
+	set := false
+	fs.Visit(func(f *flag.Flag) { set = set || f.Name == flagName })
+	switch {
+	case len(positional) == 0:
+		return v, nil
+	case len(positional) > 1:
+		return "", fmt.Errorf("one name at a time — got %s", strings.Join(positional, ", "))
+	case set && positional[0] != v:
+		return "", fmt.Errorf("two names given: %q and --%s %q — pick one", positional[0], flagName, v)
+	}
+	return positional[0], nil
+}
+
 // rejectIgnoredFlags fails when the user typed a flag that mode has no way to
 // honour, naming each one and what to do instead.
 //

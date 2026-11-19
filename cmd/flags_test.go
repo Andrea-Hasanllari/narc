@@ -169,3 +169,45 @@ func TestCountsCSVFoldsTheTail(t *testing.T) {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }
+
+// `narc baseline save known-good` used to save "default": the positional was
+// dropped without a word.
+func TestNameArg(t *testing.T) {
+	newFS := func() *flag.FlagSet {
+		fs := flag.NewFlagSet("t", flag.ContinueOnError)
+		fs.String("name", "default", "")
+		fs.String("note", "", "")
+		return fs
+	}
+	cases := []struct {
+		args    []string
+		want    string
+		wantErr string
+	}{
+		{nil, "default", ""},
+		{[]string{"known-good"}, "known-good", ""},
+		{[]string{"known-good", "--note", "x"}, "known-good", ""},
+		{[]string{"--note", "x", "known-good"}, "known-good", ""},
+		{[]string{"--name", "pre"}, "pre", ""},
+		{[]string{"pre", "--name", "pre"}, "pre", ""},
+		{[]string{"a", "--name", "b"}, "", "two names"},
+		{[]string{"a", "b"}, "", "one name at a time"},
+	}
+	for _, c := range cases {
+		fs := newFS()
+		pos, err := parseInterleaved(fs, c.args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := nameArg(pos, fs, "name")
+		if c.wantErr != "" {
+			if err == nil || !strings.Contains(err.Error(), c.wantErr) {
+				t.Errorf("%v: err = %v, want %q", c.args, err, c.wantErr)
+			}
+			continue
+		}
+		if err != nil || got != c.want {
+			t.Errorf("%v: got %q, %v; want %q", c.args, got, err, c.want)
+		}
+	}
+}

@@ -53,7 +53,7 @@ whole trick; a baseline captured during an outage records the outage.
 
   narc baseline save                      capture this host's posture
   narc baseline save --sweep 10.4.0.0/24  also inventory the segment
-  narc baseline save --name pre-upgrade   keep more than one
+  narc baseline save pre-upgrade          keep more than one (or --name)
   narc baseline list                      what's stored
   narc baseline show [name]               print one as JSON
   narc baseline rm <name>                 delete one
@@ -75,7 +75,11 @@ func baselineSave(args []string) error {
 		sshTO = fs.Duration("ssh-timeout", 30*time.Second, "budget for the remote collection")
 	)
 	fs.Usage = baselineUsage
-	if err := fs.Parse(args); err != nil {
+	positional, err := parseInterleaved(fs, args)
+	if err != nil {
+		return err
+	}
+	if *name, err = nameArg(positional, fs, "name"); err != nil {
 		return err
 	}
 	if err := baseline.ValidName(*name); err != nil {
@@ -165,7 +169,11 @@ func baselineSave(args []string) error {
 	if *host != "" {
 		fmt.Printf("  %s\n", dRemedy.Render("→ diff it against another machine with: narc compare <a> <b>"))
 	} else {
-		fmt.Printf("  %s\n", dRemedy.Render("→ compare against it later with: narc drift"))
+		later := "narc drift"
+		if *name != baseline.DefaultName {
+			later += " " + *name
+		}
+		fmt.Printf("  %s\n", dRemedy.Render("→ compare against it later with: "+later))
 	}
 	return nil
 }
@@ -298,7 +306,7 @@ func Drift(args []string) error {
 		jsonOut = fs.Bool("json", false, "machine-readable")
 	)
 	fs.Usage = func() {
-		fmt.Fprint(os.Stderr, `usage: narc drift [--baseline name]
+		fmt.Fprint(os.Stderr, `usage: narc drift [name]
 
 Compares this machine against a baseline taken while it was known good, and
 reports what appeared, what vanished, and what changed identity.
@@ -327,7 +335,11 @@ flags:
 `)
 		printFlags(fs)
 	}
-	if err := fs.Parse(args); err != nil {
+	positional, err := parseInterleaved(fs, args)
+	if err != nil {
+		return err
+	}
+	if *name, err = nameArg(positional, fs, "baseline"); err != nil {
 		return err
 	}
 
