@@ -93,6 +93,11 @@ func (w *walk) run(ctx context.Context) {
 		}
 	}
 	l3, l4 := classify(ev, w.target.Port)
+	if !w.opts.NoPath && !ev.mtuProbed && family(ip) == "IPv6" && l3.Status == OK {
+		// The MTU probe is IPv4-only (see `narc path`). Say the blackhole check
+		// did not run rather than let a clean row imply it passed.
+		l3.Detail += " · path MTU not checked over IPv6"
+	}
 	// "Unreachable" is a much more useful answer when it says *where*. Only walk
 	// the path once L3 has actually failed — on a working path it would be pure
 	// cost, and the hop list belongs in `narc path` anyway.
