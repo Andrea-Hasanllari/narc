@@ -88,7 +88,15 @@ flags:
 		return err
 	}
 
+	var live *whyLive
+	if !*jsonOut && stdoutIsTTY() {
+		live = newWhyLive(target.String())
+		opts.Progress = live.update
+	}
 	rep := why.Run(context.Background(), target, opts)
+	if live != nil {
+		live.stop()
+	}
 
 	if *jsonOut {
 		if err := writeJSON("why", rep); err != nil {
@@ -130,8 +138,8 @@ func printWhy(r *why.Report) {
 		}
 		// Layer, what was probed, the mark, then the measurement. The mark sits
 		// in the middle so the ✓/✗ column scans vertically.
-		fmt.Printf("%s %s  %s %s\n",
-			wLayer.Render(pad3(l.Name)), dDim.Render(padRight(subject, 34)), mark, whyDetail(l))
+		printWrapped(fmt.Sprintf("%s %s  %s ", wLayer.Render(pad3(l.Name)), dDim.Render(padRight(subject, 34)), mark),
+			42, whyDetail(l), lipgloss.NewStyle())
 
 		if l.Finding != nil {
 			printWrapped("        "+dRemedy.Render("→")+" ", 10, l.Finding.Remedy, dRemedy)

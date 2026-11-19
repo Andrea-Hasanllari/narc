@@ -145,4 +145,5 @@ func (w *walk) familyFinding(brokenIP, workingIP string, preferredBroken bool) {
 	}
 	l.Finding = &f
 	l.Status = Degraded
+	w.emit()
 }

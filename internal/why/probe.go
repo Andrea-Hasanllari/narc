@@ -30,9 +30,35 @@ type walk struct {
 	// alt is the first address of the other IP family, for a dual-stacked
 	// name — the one the walk does not use — or "".
 	alt string
+	// active is the layer being probed now, for Options.Progress.
+	active string
 }
 
-func (w *walk) add(l Layer) { w.report.Layers = append(w.report.Layers, l) }
+func (w *walk) add(l Layer) {
+	w.report.Layers = append(w.report.Layers, l)
+	if l.Name == w.active {
+		w.active = ""
+	}
+	w.emit()
+}
+
+// start marks a layer as in flight, for Options.Progress.
+func (w *walk) start(name string) {
+	w.active = name
+	w.emit()
+}
+
+func (w *walk) emit() {
+	if w.opts.Progress == nil {
+		return
+	}
+	w.opts.Progress(Progress{
+		Target: w.report.Target,
+		IP:     w.report.IP,
+		Layers: append([]Layer(nil), w.report.Layers...),
+		Active: w.active,
+	})
+}
 
 func (w *walk) run(ctx context.Context) {
 	// SELF is about this host, so its slow half — reading the socket table —
@@ -58,6 +84,7 @@ func (w *walk) run(ctx context.Context) {
 	}()
 	defer func() { w.add(<-selfCh) }()
 
+	w.start(LayerDNS)
 	ip, ok := w.probeDNS(ctx)
 	if !ok {
 		ipCh <- ""
@@ -71,6 +98,7 @@ func (w *walk) run(ctx context.Context) {
 	// try first (IPv6, when there is a route for it), and the other family is
 	// checked alongside. Walking only IPv4 — as narc used to — reported
 	// "healthy" for the path nobody was using whenever IPv6 was the broken half.
+	w.start(LayerL3)
 	altCh := make(chan bool, 1)
 	if w.alt != "" {
 		go func() { altCh <- w.reaches(ctx, w.alt) }()
@@ -129,6 +157,7 @@ func (w *walk) run(ctx context.Context) {
 	// well as the address: the name goes out as SNI and is what the certificate
 	// is verified against, and the address is where the packets go, so TLS is
 	// judged on the same path L3 and L4 just measured.
+	w.start(LayerTLS)
 	det := hostdetail.Probe(ctx, ip, []int{w.target.Port}, hostdetail.Options{
 		Timeout:    2 * time.Second,
 		ServerName: w.target.Host,
@@ -143,6 +172,7 @@ func (w *walk) run(ctx context.Context) {
 		w.add(Layer{Name: LayerDep, Status: Unreached})
 		return
 	}
+	w.start(LayerDep)
 	w.add(w.probeDep(ctx, ip, det))
 }
 

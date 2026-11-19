@@ -134,6 +134,19 @@ type Options struct {
 	// service itself in about a round trip; nmap takes seconds and adds only
 	// detail, so it is opt-in and never decides the verdict.
 	Deep bool
+	// Progress, when set, is called as the walk advances: each time a layer
+	// starts and each time one is decided. It is how a terminal shows the walk
+	// as it happens rather than ten seconds of nothing (F22). It is called from
+	// the walk's own goroutine, with a copy it may keep.
+	Progress func(Progress)
+}
+
+// Progress is the walk so far.
+type Progress struct {
+	Target string
+	IP     string
+	Layers []Layer // decided so far, in walk order (SELF arrives last)
+	Active string  // the layer being probed now, or "" when the walk is done
 }
 
 // DefaultOptions returns field-sane defaults. Ten seconds is a ceiling for a
