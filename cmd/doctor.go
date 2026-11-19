@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"context"
-	"encoding/json"
 	"flag"
 	"fmt"
 	"os"
@@ -53,7 +52,7 @@ func Doctor(args []string) error {
 			"each finding. Read-only: narc never changes anything.\n\n"+
 			"Set $NARC_DSN to fold database health into the same verdict.\n\n"+
 			"exit status: 0 clean · 1 warnings · 2 critical\n\nflags:\n")
-		fs.PrintDefaults()
+		printFlags(fs)
 	}
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -66,9 +65,7 @@ func Doctor(args []string) error {
 	rep := doctor.Run(context.Background(), opts)
 
 	if *jsonOut {
-		enc := json.NewEncoder(os.Stdout)
-		enc.SetIndent("", "  ")
-		if err := enc.Encode(rep); err != nil {
+		if err := writeJSON("doctor", rep); err != nil {
 			return err
 		}
 	} else {

@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"context"
-	"encoding/json"
 	"flag"
 	"fmt"
 	"os"
@@ -29,6 +28,7 @@ func Why(args []string) error {
 		timeout = fs.Duration("timeout", 10*time.Second, "whole-walk budget")
 		noSelf  = fs.Bool("no-self", false, "skip the local socket correlation")
 		noPath  = fs.Bool("no-path", false, "skip the path-MTU probe and the hop walk")
+		deep    = fs.Bool("deep", false, "also run nmap -sV for a product/version string (adds seconds; needs nmap)")
 		dsnFile = fs.String("dsn-file", "", "read the database connection string from this file (\"-\" for stdin)")
 	)
 	fs.Usage = func() {
@@ -57,7 +57,7 @@ examples:
 
 flags:
 `)
-		fs.PrintDefaults()
+		printFlags(fs)
 	}
 
 	// Flags may appear before or after the target.
@@ -90,6 +90,7 @@ flags:
 	opts.Timeout = *timeout
 	opts.NoSelf = *noSelf
 	opts.NoPath = *noPath
+	opts.Deep = *deep
 	opts.DSN, err = whyDSN(*dsnFile)
 	if err != nil {
 		return err
@@ -98,9 +99,7 @@ flags:
 	rep := why.Run(context.Background(), target, opts)
 
 	if *jsonOut {
-		enc := json.NewEncoder(os.Stdout)
-		enc.SetIndent("", "  ")
-		if err := enc.Encode(rep); err != nil {
+		if err := writeJSON("why", rep); err != nil {
 			return err
 		}
 	} else {

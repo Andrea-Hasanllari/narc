@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"context"
-	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
@@ -44,7 +43,7 @@ func DB(args []string) error {
 			"      narc db pg\n\n"+
 			"or, without the password ever reaching argv, the environment or a file:\n"+
 			"      read -rs DSN && printf %%s \"$DSN\" | narc db pg --dsn-file -\n\nflags:\n")
-		fs.PrintDefaults()
+		printFlags(fs)
 	}
 
 	// Peel the two leading positionals (engine, conn) then parse flags.
@@ -110,9 +109,7 @@ func DB(args []string) error {
 	}
 
 	if *jsonOut {
-		enc := json.NewEncoder(os.Stdout)
-		enc.SetIndent("", "  ")
-		return enc.Encode(report)
+		return writeJSON("db", report)
 	}
 	printReport(report, *allSession)
 	return nil
@@ -153,6 +150,9 @@ func resolveDSN(positional []string, dsnFile string) (string, error) {
 // runDBLive opens the collector once and drives the live Bubble Tea panel,
 // which re-collects on its own interval until the user quits.
 func runDBLive(engine db.Engine, conn string, opts db.Options, interval, timeout time.Duration, showAll bool) error {
+	if !stdoutIsTTY() {
+		return needTTY("db --watch", "drop --watch for a one-shot report, or add --json")
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	c, err := db.Open(ctx, engine, conn, opts)
 	cancel() // the connect timeout shouldn't outlive Open; collects carry their own.

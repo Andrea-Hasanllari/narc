@@ -4,6 +4,7 @@ package main
 
 import (
 	"errors"
+	"flag"
 	"fmt"
 	"os"
 
@@ -15,6 +16,30 @@ import (
 //	go build -ldflags "-X main.version=$(git describe --tags --always --dirty)"
 var version = "dev"
 
+// commands maps each subcommand to its entry point. It is the single list:
+// dispatch, `narc help <command>` and the did-you-mean suggestion all read it,
+// so a command cannot exist for one and not the others.
+var commands = map[string]func([]string) error{
+	"doctor":    cmd.Doctor,
+	"why":       cmd.Why,
+	"path":      cmd.Path,
+	"nic":       cmd.Nic,
+	"subnet":    cmd.Subnet,
+	"db":        cmd.DB,
+	"conns":     cmd.Conns,
+	"ot":        cmd.OTProbe,
+	"timeline":  cmd.Timeline,
+	"compare":   cmd.Compare,
+	"conflicts": cmd.Conflicts,
+	"baseline":  cmd.Baseline,
+	"drift":     cmd.Drift,
+	"bundle":    cmd.Bundle,
+	"caps":      cmd.Caps,
+	"snapshots": cmd.Snapshots,
+	"log":       cmd.Log,
+	"diff":      cmd.Diff,
+}
+
 func main() {
 	if len(os.Args) < 2 {
 		usage()
@@ -25,56 +50,37 @@ func main() {
 	// commands that record it into an artefact read cmd.Version.
 	cmd.Version = version
 
-	var err error
-	switch os.Args[1] {
-	case "doctor":
-		err = cmd.Doctor(os.Args[2:])
-	case "why":
-		err = cmd.Why(os.Args[2:])
-	case "path":
-		err = cmd.Path(os.Args[2:])
-	case "nic":
-		err = cmd.Nic(os.Args[2:])
-	case "subnet":
-		err = cmd.Subnet(os.Args[2:])
-	case "db":
-		err = cmd.DB(os.Args[2:])
-	case "conns":
-		err = cmd.Conns(os.Args[2:])
-	case "ot":
-		err = cmd.OTProbe(os.Args[2:])
-	case "timeline":
-		err = cmd.Timeline(os.Args[2:])
-	case "compare":
-		err = cmd.Compare(os.Args[2:])
-	case "conflicts":
-		err = cmd.Conflicts(os.Args[2:])
-	case "baseline":
-		err = cmd.Baseline(os.Args[2:])
-	case "drift":
-		err = cmd.Drift(os.Args[2:])
-	case "bundle":
-		err = cmd.Bundle(os.Args[2:])
-	case "caps":
-		err = cmd.Caps(os.Args[2:])
-	case "snapshots":
-		err = cmd.Snapshots(os.Args[2:])
-	case "log":
-		err = cmd.Log(os.Args[2:])
-	case "diff":
-		err = cmd.Diff(os.Args[2:])
+	name, args := os.Args[1], os.Args[2:]
+	switch name {
 	case "version", "-v", "--version":
 		fmt.Printf("narc %s\n", version)
 		return
 	case "help", "-h", "--help":
-		usage()
-		return
-	default:
-		fmt.Fprintf(os.Stderr, "narc: unknown command %q\n\n", os.Args[1])
-		usage()
-		os.Exit(2)
+		// `narc help why` is the same question as `narc why --help`.
+		if len(args) == 0 {
+			usage()
+			return
+		}
+		name, args = args[0], []string{"--help"}
 	}
 
+	run, ok := commands[name]
+	if !ok {
+		fmt.Fprintf(os.Stderr, "narc: unknown command %q", name)
+		if guess := cmd.Nearest(name, commandNames()); guess != "" {
+			fmt.Fprintf(os.Stderr, " — did you mean %q?", guess)
+		}
+		fmt.Fprint(os.Stderr, "\n      run `narc help` for the list\n")
+		os.Exit(2)
+	}
+	err := run(args)
+
+	// Asking for help is not a failure. The flag package reports it as an
+	// error so the command stops, and narc used to pass that on: `narc doctor
+	// -h` printed the help, then "narc: flag: help requested", and exited 1.
+	if errors.Is(err, flag.ErrHelp) {
+		return
+	}
 	// A command may ask for a specific exit status instead of failing: `narc
 	// doctor` uses 1 for warnings and 2 for critical so cron and CI can branch
 	// on severity. It has already printed its report, so say nothing more.
@@ -86,6 +92,14 @@ func main() {
 		fmt.Fprintf(os.Stderr, "narc: %v\n", err)
 		os.Exit(1)
 	}
+}
+
+func commandNames() []string {
+	names := make([]string, 0, len(commands))
+	for n := range commands {
+		names = append(names, n)
+	}
+	return names
 }
 
 func usage() {

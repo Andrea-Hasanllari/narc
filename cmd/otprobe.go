@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"context"
-	"encoding/json"
 	"flag"
 	"fmt"
 	"os"
@@ -66,7 +65,7 @@ examples:
 
 flags:
 `)
-		fs.PrintDefaults()
+		printFlags(fs)
 	}
 	// Flags may come before or after the host, the way they can everywhere else
 	// in narc. Without this, `narc ot 10.4.0.10 --yes` parses as "no flags at
@@ -147,9 +146,7 @@ flags:
 	}
 
 	if *jsonOut {
-		enc := json.NewEncoder(os.Stdout)
-		enc.SetIndent("", "  ")
-		if err := enc.Encode(results); err != nil {
+		if err := writeJSON("ot", results); err != nil {
 			return err
 		}
 	} else {

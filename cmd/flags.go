@@ -4,8 +4,93 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"os"
+	"sort"
 	"strings"
 )
+
+// printFlags lists a command's flags the way narc's own documentation writes
+// them: two dashes, one aligned column, defaults in parentheses.
+//
+// flag.PrintDefaults prints `-json` and breaks each description onto a
+// tab-indented second line. Both are correct Go and neither matches a single
+// example in the README, so the help read as if it belonged to a different
+// program from the one being described.
+func printFlags(fs *flag.FlagSet) {
+	type row struct{ left, usage string }
+	var rows []row
+	width := 0
+	fs.VisitAll(func(f *flag.Flag) {
+		arg, usage := flag.UnquoteUsage(f)
+		left := "--" + f.Name
+		if len(f.Name) == 1 {
+			left = "-" + f.Name
+		}
+		if arg != "" {
+			left += " <" + arg + ">"
+		}
+		if d := f.DefValue; d != "" && d != "false" && d != "0" && d != "0s" {
+			usage += " (default " + d + ")"
+		}
+		rows = append(rows, row{left, usage})
+		if len(left) > width {
+			width = len(left)
+		}
+	})
+	for _, r := range rows {
+		fmt.Fprintf(os.Stderr, "  %-*s  %s\n", width, r.left, r.usage)
+	}
+}
+
+// stdoutIsTTY reports whether narc is writing to a terminal. A panel needs one;
+// a pipe or a file gets the plain report instead of a screen of escape codes or
+// — as it used to be — an error about /dev/tty.
+//
+// A variable so a test can stand in for a terminal it does not have.
+var stdoutIsTTY = func() bool {
+	fi, err := os.Stdout.Stat()
+	return err == nil && fi.Mode()&os.ModeCharDevice != 0
+}
+
+// needTTY is the refusal for a live panel with nowhere to draw.
+func needTTY(what, instead string) error {
+	return fmt.Errorf("%s is a live panel and stdout is not a terminal — %s", what, instead)
+}
+
+// Nearest returns the candidate closest to typo, or "" when nothing is close
+// enough to be worth suggesting. "Close" is at most two edits and no more than
+// half the word, so `docter` finds `doctor` and `xyz` finds nothing; a single
+// letter could be anything and is never guessed at.
+func Nearest(typo string, candidates []string) string {
+	sort.Strings(candidates) // a tie resolves the same way on every run
+	best, bestD := "", 3
+	for _, c := range candidates {
+		if d := editDistance(typo, c); d < bestD && d*2 <= len(c) && len(typo) > 1 {
+			best, bestD = c, d
+		}
+	}
+	return best
+}
+
+func editDistance(a, b string) int {
+	prev := make([]int, len(b)+1)
+	for j := range prev {
+		prev[j] = j
+	}
+	for i := 1; i <= len(a); i++ {
+		cur := make([]int, len(b)+1)
+		cur[0] = i
+		for j := 1; j <= len(b); j++ {
+			cost := 1
+			if a[i-1] == b[j-1] {
+				cost = 0
+			}
+			cur[j] = min(prev[j]+1, cur[j-1]+1, prev[j-1]+cost)
+		}
+		prev = cur
+	}
+	return prev[len(b)]
+}
 
 // rejectIgnoredFlags fails when the user typed a flag that mode has no way to
 // honour, naming each one and what to do instead.

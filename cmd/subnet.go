@@ -3,14 +3,16 @@ package cmd
 
 import (
 	"context"
-	"encoding/json"
 	"flag"
 	"fmt"
+	"net/netip"
 	"os"
 	"os/signal"
+	"sort"
 	"strconv"
 	"strings"
 	"syscall"
+	"text/tabwriter"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -62,7 +64,7 @@ PORT SETS (--ports). Numbers and set names, mixed freely:
 
 flags:
 `)
-		fs.PrintDefaults()
+		printFlags(fs)
 	}
 	// Allow flags before and/or after the positional CIDR by repeatedly
 	// parsing and peeling off each leading positional.
@@ -106,6 +108,17 @@ flags:
 		opts.Ports = ports
 	}
 
+	// No terminal means no panel. A sweep piped into grep or redirected to a
+	// file gets the same batch run --json does, printed as a table: this used to
+	// fail with "could not open a new TTY", which is Bubble Tea's problem
+	// leaking out as narc's answer to a perfectly reasonable command.
+	if !*jsonOut && !stdoutIsTTY() {
+		if *snapshot && *noSnapshot {
+			return fmt.Errorf("--snapshot and --no-snapshot contradict each other")
+		}
+		return runBatch(cidr, opts, *deadline, *snapshot, false)
+	}
+
 	if *jsonOut {
 		if *snapshot && *noSnapshot {
 			return fmt.Errorf("--snapshot and --no-snapshot contradict each other")
@@ -115,11 +128,11 @@ flags:
 		}); err != nil {
 			return err
 		}
-		return runJSON(cidr, opts, *deadline, *snapshot)
+		return runBatch(cidr, opts, *deadline, *snapshot, true)
 	}
 
 	if *snapshot {
-		return fmt.Errorf("--snapshot is only meaningful with --json; the panel records every sweep already " +
+		return fmt.Errorf("--snapshot is only meaningful for a batch run (--json, or output to a pipe); the panel records every sweep already " +
 			"(use --no-snapshot to suppress that)")
 	}
 
@@ -144,7 +157,8 @@ flags:
 	return err
 }
 
-// runJSON sweeps and prints the result as a JSON array (⑰).
+// runBatch sweeps without a panel and prints the result — a JSON array (⑰), or
+// a plain table when asJSON is false.
 //
 // The point of this path is piping into jq and CI, which is exactly why it used
 // to fail badly: it swept under context.Background(), so Ctrl-C killed the
@@ -157,7 +171,7 @@ flags:
 // is written and the exit status says it is short: 130 for a signal and 124 for
 // the deadline, following the shell and GNU timeout conventions so a script can
 // tell "partial" from "clean" without parsing stderr.
-func runJSON(cidr string, opts scan.Options, deadline time.Duration, record bool) error {
+func runBatch(cidr string, opts scan.Options, deadline time.Duration, record, asJSON bool) error {
 	sc, err := scan.New(cidr, opts)
 	if err != nil {
 		return err
@@ -172,6 +186,7 @@ func runJSON(cidr string, opts scan.Options, deadline time.Duration, record bool
 		defer cancel()
 	}
 
+	started := time.Now()
 	var hosts []scan.Host
 	for h := range sc.Run(ctx) {
 		if h.Alive {
@@ -194,7 +209,9 @@ func runJSON(cidr string, opts scan.Options, deadline time.Duration, record bool
 	// has decided they want out really does kill narc.
 	stop()
 
+	hosts = scan.AddARPOnly(hosts, sc.IPs, started)
 	scan.Finalize(hosts)
+	prev, _ := snapshot.LoadLatest(cidr)
 
 	// Recording is opt-in here, and the default stays "leaves no trace": --json
 	// is the piping path and a pipeline shouldn't accumulate other people's
@@ -218,13 +235,17 @@ func runJSON(cidr string, opts scan.Options, deadline time.Duration, record bool
 		}
 	}
 
-	if hosts == nil {
-		hosts = []scan.Host{} // "[]", never "null": jq's length works on one
-	}
-	enc := json.NewEncoder(os.Stdout)
-	enc.SetIndent("", "  ")
-	if err := enc.Encode(hosts); err != nil {
-		return err
+	// Read before any save below would replace it: the diff is against the
+	// sweep before this one.
+	if asJSON {
+		if hosts == nil {
+			hosts = []scan.Host{} // "[]", never "null": jq's length works on one
+		}
+		if err := writeJSON("subnet", hosts); err != nil {
+			return err
+		}
+	} else {
+		printSweep(cidr, hosts, prev)
 	}
 
 	if code == 0 {
@@ -233,6 +254,65 @@ func runJSON(cidr string, opts scan.Options, deadline time.Duration, record bool
 	fmt.Fprintf(os.Stderr, "narc: %s — output is partial (%d host%s found so far)\n",
 		reason, len(hosts), plural(len(hosts)))
 	return ExitError{Code: code}
+}
+
+// printSweep is the sweep as plain text, for a pipe or a file: one host per
+// line, tab-aligned, no colour, with what changed since the previous recorded
+// sweep in the last column.
+func printSweep(cidr string, hosts []scan.Host, prev *snapshot.Snapshot) {
+	sort.Slice(hosts, func(i, j int) bool { return ipBefore(hosts[i].IP, hosts[j].IP) })
+	diff := snapshot.Diff(prev, hosts)
+
+	tw := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "IP\tHOSTNAME\tMAC\tRTT\tPORTS\tFLAGS")
+	for _, h := range hosts {
+		rtt := "-"
+		if h.ICMP {
+			rtt = h.RTT.Truncate(10 * time.Microsecond).String()
+		}
+		ports := make([]string, len(h.OpenPorts))
+		for i, p := range h.OpenPorts {
+			ports[i] = strconv.Itoa(p)
+		}
+		flags := append([]string(nil), h.Flags...)
+		switch diff[h.IP] {
+		case snapshot.New:
+			flags = append(flags, "NEW")
+		case snapshot.Changed:
+			flags = append(flags, "CHANGED")
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n",
+			h.IP, dash(h.Hostname), dash(h.MAC), rtt, dash(strings.Join(ports, ",")), strings.Join(flags, ","))
+	}
+	// A host that was there last time and is not now has no row of its own to
+	// carry the flag, so it gets one.
+	var gone []string
+	for ip, ch := range diff {
+		if ch == snapshot.Gone {
+			gone = append(gone, ip)
+		}
+	}
+	sort.Slice(gone, func(i, j int) bool { return ipBefore(gone[i], gone[j]) })
+	for _, ip := range gone {
+		fmt.Fprintf(tw, "%s\t-\t-\t-\t-\tGONE\n", ip)
+	}
+	tw.Flush()
+
+	summary := fmt.Sprintf("%d host%s on %s", len(hosts), plural(len(hosts)), cidr)
+	if prev == nil {
+		summary += " · no earlier sweep recorded to compare with"
+	}
+	fmt.Fprintln(os.Stderr, summary)
+}
+
+// ipBefore orders addresses numerically, so .9 sorts before .10.
+func ipBefore(a, b string) bool {
+	pa, errA := netip.ParseAddr(a)
+	pb, errB := netip.ParseAddr(b)
+	if errA != nil || errB != nil {
+		return a < b
+	}
+	return pa.Less(pb)
 }
 
 // parsePorts accepts numbers and named sets, mixed freely:

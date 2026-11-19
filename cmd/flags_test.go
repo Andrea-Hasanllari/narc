@@ -109,15 +109,25 @@ func TestParsePortsNamedSets(t *testing.T) {
 	}
 }
 
-// --snapshot only means something on the --json path; the panel records every
+// onTerminal makes the code under test believe stdout is (or is not) a
+// terminal, which decides between the panel and a batch run.
+func onTerminal(t *testing.T, tty bool) {
+	t.Helper()
+	old := stdoutIsTTY
+	stdoutIsTTY = func() bool { return tty }
+	t.Cleanup(func() { stdoutIsTTY = old })
+}
+
+// --snapshot only means something for a batch run; the panel records every
 // sweep already. Accepting it silently there would imply narc was about to do
 // something it wasn't.
-func TestSnapshotFlagIsRejectedWithoutJSON(t *testing.T) {
+func TestSnapshotFlagIsRejectedForThePanel(t *testing.T) {
+	onTerminal(t, true)
 	err := Subnet([]string{"--snapshot", "127.0.0.1/32"})
 	if err == nil {
-		t.Fatal("--snapshot without --json was accepted")
+		t.Fatal("--snapshot was accepted for the panel")
 	}
-	if !strings.Contains(err.Error(), "only meaningful with --json") {
+	if !strings.Contains(err.Error(), "only meaningful for a batch run") {
 		t.Errorf("error should explain why: %v", err)
 	}
 }
@@ -129,5 +139,33 @@ func TestSnapshotAndNoSnapshotContradict(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "contradict") {
 		t.Errorf("error should name the contradiction: %v", err)
+	}
+}
+
+func TestNearest(t *testing.T) {
+	cmds := []string{"doctor", "why", "path", "nic", "subnet", "db", "conns", "ot", "drift", "diff", "log"}
+	cases := map[string]string{
+		"docter":  "doctor",
+		"doctr":   "doctor",
+		"subnets": "subnet",
+		"con":     "conns",
+		"conn":    "conns",
+		"xyzzy":   "",
+		"wy":      "why",
+		"dif":     "diff",
+		"d":       "", // one letter could be anything
+	}
+	for typo, want := range cases {
+		if got := Nearest(typo, cmds); got != want {
+			t.Errorf("Nearest(%q) = %q, want %q", typo, got, want)
+		}
+	}
+}
+
+func TestCountsCSVFoldsTheTail(t *testing.T) {
+	got := countsCSV(map[string]int{"ESTABLISHED": 9, "TIME_WAIT": 4, "CLOSE_WAIT": 4, "LISTEN": 1, "SYN_SENT": 1}, 3)
+	want := "ESTABLISHED 9 · CLOSE_WAIT 4 · TIME_WAIT 4 · +2 more"
+	if got != want {
+		t.Errorf("got %q, want %q", got, want)
 	}
 }

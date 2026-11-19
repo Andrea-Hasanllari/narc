@@ -63,7 +63,7 @@ examples:
 
 flags:
 `)
-		fs.PrintDefaults()
+		printFlags(fs)
 	}
 	if err := fs.Parse(args); err != nil {
 		return err

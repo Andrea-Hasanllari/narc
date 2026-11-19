@@ -1,7 +1,6 @@
 package cmd
 
 import (
-	"encoding/json"
 	"flag"
 	"fmt"
 	"os"
@@ -20,7 +19,7 @@ func Caps(args []string) error {
 		fmt.Fprintf(os.Stderr, "usage: narc caps [--json]\n\n"+
 			"Reports every OS- or dependency-gated facility narc uses and whether\n"+
 			"this host provides it. Linux is the supported target.\n\nflags:\n")
-		fs.PrintDefaults()
+		printFlags(fs)
 	}
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -29,9 +28,7 @@ func Caps(args []string) error {
 	caps := platform.Capabilities()
 
 	if *jsonOut {
-		enc := json.NewEncoder(os.Stdout)
-		enc.SetIndent("", "  ")
-		return enc.Encode(map[string]any{
+		return writeJSON("caps", map[string]any{
 			"os":           runtime.GOOS,
 			"arch":         runtime.GOARCH,
 			"supported_os": platform.Supported(),

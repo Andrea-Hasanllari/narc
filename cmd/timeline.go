@@ -1,7 +1,6 @@
 package cmd
 
 import (
-	"encoding/json"
 	"flag"
 	"fmt"
 	"os"
@@ -40,7 +39,7 @@ examples:
 
 flags:
 `)
-		fs.PrintDefaults()
+		printFlags(fs)
 	}
 	cidr, err := oneArg(fs, args, "a CIDR, e.g. `narc log 192.168.1.0/24`")
 	if err != nil {
@@ -65,7 +64,7 @@ flags:
 		Gone    int              `json:"gone"`
 		Changed int              `json:"changed"`
 		First   bool             `json:"first,omitempty"` // nothing older to compare against
-		Deltas  []snapshot.Delta `json:"deltas,omitempty"`
+		Deltas  []snapshot.Delta `json:"deltas"`
 		Err     string           `json:"err,omitempty"`
 	}
 
@@ -99,9 +98,7 @@ flags:
 	}
 
 	if *jsonOut {
-		enc := json.NewEncoder(os.Stdout)
-		enc.SetIndent("", "  ")
-		return enc.Encode(out)
+		return writeJSON("log", out)
 	}
 
 	fmt.Printf("%s %s %s   %s\n", dTitle.Render("narc"), dDim.Render("· log ·"), dCyan.Render(cidr),
@@ -158,7 +155,7 @@ examples:
 
 flags:
 `)
-		fs.PrintDefaults()
+		printFlags(fs)
 	}
 
 	var positional []string
@@ -230,9 +227,7 @@ flags:
 		if deltas == nil {
 			deltas = []snapshot.Delta{}
 		}
-		enc := json.NewEncoder(os.Stdout)
-		enc.SetIndent("", "  ")
-		return enc.Encode(struct {
+		return writeJSON("diff", struct {
 			CIDR    string           `json:"cidr"`
 			From    time.Time        `json:"from"`
 			To      time.Time        `json:"to"`
@@ -375,7 +370,7 @@ exit status: 0 always (this is a report, not a verdict)
 
 flags:
 `)
-		fs.PrintDefaults()
+		printFlags(fs)
 	}
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -391,9 +386,7 @@ flags:
 	}
 
 	if *jsonOut {
-		enc := json.NewEncoder(os.Stdout)
-		enc.SetIndent("", "  ")
-		return enc.Encode(events)
+		return writeJSON("timeline", events)
 	}
 	printTimeline(events)
 	return nil

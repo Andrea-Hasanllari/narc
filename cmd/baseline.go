@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"context"
-	"encoding/json"
 	"flag"
 	"fmt"
 	"os"
@@ -242,9 +241,7 @@ func baselineList(args []string) error {
 		return err
 	}
 	if *jsonOut {
-		enc := json.NewEncoder(os.Stdout)
-		enc.SetIndent("", "  ")
-		return enc.Encode(entries)
+		return writeJSON("baseline.list", entries)
 	}
 	if len(entries) == 0 {
 		fmt.Println("no baselines stored")
@@ -277,9 +274,7 @@ func baselineShow(args []string) error {
 	if err != nil {
 		return err
 	}
-	enc := json.NewEncoder(os.Stdout)
-	enc.SetIndent("", "  ")
-	return enc.Encode(b)
+	return writeJSON("baseline", b)
 }
 
 func baselineRemove(args []string) error {
@@ -330,7 +325,7 @@ examples:
 
 flags:
 `)
-		fs.PrintDefaults()
+		printFlags(fs)
 	}
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -365,9 +360,7 @@ flags:
 	rep := b.Compare(links, listeners, hosts)
 
 	if *jsonOut {
-		enc := json.NewEncoder(os.Stdout)
-		enc.SetIndent("", "  ")
-		if err := enc.Encode(rep); err != nil {
+		if err := writeJSON("drift", rep); err != nil {
 			return err
 		}
 	} else {
@@ -462,7 +455,7 @@ examples:
   narc compare pre-upgrade post-upgrade --json
 
 `)
-		fs.PrintDefaults()
+		printFlags(fs)
 	}
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -486,9 +479,7 @@ examples:
 	rep := a.ComparePeer(b)
 
 	if *jsonOut {
-		enc := json.NewEncoder(os.Stdout)
-		enc.SetIndent("", "  ")
-		if err := enc.Encode(rep); err != nil {
+		if err := writeJSON("compare", rep); err != nil {
 			return err
 		}
 	} else {

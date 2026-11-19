@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"context"
-	"encoding/json"
 	"flag"
 	"fmt"
 	"net"
@@ -48,7 +47,7 @@ examples:
 
 flags:
 `)
-		fs.PrintDefaults()
+		printFlags(fs)
 	}
 
 	var positional []string
@@ -99,9 +98,7 @@ flags:
 	rep := path.Run(context.Background(), target.Host, ip, opts)
 
 	if *jsonOut {
-		enc := json.NewEncoder(os.Stdout)
-		enc.SetIndent("", "  ")
-		if err := enc.Encode(rep); err != nil {
+		if err := writeJSON("path", rep); err != nil {
 			return err
 		}
 	} else {

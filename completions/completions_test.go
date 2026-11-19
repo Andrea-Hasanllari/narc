@@ -21,8 +21,13 @@ func TestEveryCommandIsCompletable(t *testing.T) {
 		t.Fatal(err)
 	}
 	var cmds []string
-	for _, m := range regexp.MustCompile(`(?m)^\tcase "([a-z]+)"`).FindAllStringSubmatch(string(main), -1) {
-		cmds = append(cmds, m[1])
+	// The dispatch is a map of name → entry point, plus `version` and `help`
+	// handled ahead of it in a switch. Both shapes are read, so neither can
+	// grow a command the shells have not been told about.
+	for _, re := range []string{`(?m)^\t"([a-z]+)":\s+cmd\.`, `(?m)^\tcase "([a-z]+)"`} {
+		for _, m := range regexp.MustCompile(re).FindAllStringSubmatch(string(main), -1) {
+			cmds = append(cmds, m[1])
+		}
 	}
 	if len(cmds) < 10 {
 		t.Fatalf("only found %d commands in main.go — has the dispatch changed shape?", len(cmds))

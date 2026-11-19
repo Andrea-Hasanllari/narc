@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"context"
-	"encoding/json"
 	"flag"
 	"fmt"
 	"os"
@@ -56,7 +55,7 @@ examples:
 
 flags:
 `)
-		fs.PrintDefaults()
+		printFlags(fs)
 	}
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -83,9 +82,7 @@ flags:
 	}
 
 	if *jsonOut {
-		enc := json.NewEncoder(os.Stdout)
-		enc.SetIndent("", "  ")
-		if err := enc.Encode(rep); err != nil {
+		if err := writeJSON("nic", rep); err != nil {
 			return err
 		}
 	} else {
@@ -176,14 +173,12 @@ func printNic(r *nic.Report) {
 
 	fmt.Println()
 	for i, f := range r.Findings {
-		mark, style := dGreen.Render("✓"), dGreen
+		mark, style := dDim.Render("·"), dDim
 		switch f.Severity {
 		case nic.Critical:
 			mark, style = dRed.Render("✗"), dRed
 		case nic.Warning:
 			mark, style = dYellow.Render("⚠"), dYellow
-		default:
-			mark, style = dDim.Render("·"), dDim
 		}
 		fmt.Printf("%2d  %s %s %s\n", i+1, mark,
 			padRight(style.Render(f.Severity.String()), 9), f.Title)
