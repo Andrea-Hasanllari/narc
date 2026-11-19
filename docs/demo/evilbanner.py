@@ -13,7 +13,7 @@ move the cursor, and forge a green "everything is fine" into narc's own output.
     ./narc why 127.0.0.1:2222 | cat -v | grep answering
 
 A pre-fix binary shows `^[[2J^[[H^[[1;32m...`; the fixed one shows `?[2J?[H...`
-and emits no ESC bytes at all. See analysis.md §2.5.
+and emits no ESC bytes at all.
 """
 
 import socket

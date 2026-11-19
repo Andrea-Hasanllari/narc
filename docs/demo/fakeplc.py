@@ -26,7 +26,7 @@ WHAT THIS PROVES AND WHAT IT DOESN'T. It proves narc builds a well-formed
 read-only request, parses a well-formed reply, decodes exception codes, and
 degrades honestly when the far end is mute or speaking something else. It does
 NOT prove that a real PLC tolerates the request or answers the same way — narc
-has never been run against real industrial equipment, and HANDOFF.md says so.
+has never been run against real industrial equipment, and the README says so.
 Do not let that claim drift upward on the strength of this script.
 """
 import argparse

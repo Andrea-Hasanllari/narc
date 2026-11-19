@@ -16,7 +16,7 @@ loopback and waits.
     # terminal 2 — should return in well under a second
     time ./narc subnet 127.0.0.1/32 --json
 
-A pre-fix binary hangs until you kill it. See analysis.md §2.5.
+A pre-fix binary hangs until you kill it.
 """
 
 import socket

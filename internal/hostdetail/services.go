@@ -33,7 +33,7 @@ var wellKnown = map[int]string{
 	// important devices as anonymous open ports — a cell full of PLCs shows up
 	// as "502/tcp" and nothing else, which tells an operator nothing they
 	// didn't already know. Naming costs nothing and sends nothing; probing them
-	// is a separate, gated decision (ROADMAP.md M7.7).
+	// is a separate, gated decision.
 	//
 	// Several are primarily UDP (EtherNet/IP implicit I/O, BACnet, PROFINET).
 	// They are listed anyway: narc only reaches this table for a port it found

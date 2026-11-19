@@ -33,7 +33,7 @@ var DefaultPorts = []int{22, 80, 443, 445, 3389, 3306, 5432, 1433, 8080, 23}
 // So this set is opt-in per run (`--ports ot`), never in `doctor`'s sweep, and
 // narc only ever completes a TCP handshake and closes — it sends no protocol
 // payload of its own. Reading a device's registers is a separate decision that
-// has not been made; see ROADMAP.md M7.7.
+// has not been made.
 var OTPorts = []int{
 	102,   // S7comm — Siemens S7 (ISO-TSAP)
 	502,   // Modbus/TCP

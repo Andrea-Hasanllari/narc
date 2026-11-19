@@ -25,8 +25,8 @@ now regression tests:
 - A `net.Dialer` timeout is implemented *as a context deadline*, so filtered
   ports were being reported as `unknown` — but only under parallel load.
 
-If you cannot stage the real thing, say so in the code and in
-[HANDOFF.md](HANDOFF.md) §6 rather than implying it was verified.
+If you cannot stage the real thing, say so in the code and in the commit
+message rather than implying it was verified.
 
 ## Building without a Go toolchain
 
@@ -40,8 +40,7 @@ You do not need Go installed.
 `build.sh` re-runs itself inside a `golang:1.26` container via podman or docker
 when `go` is not on PATH. Output is owned by you, not by container root.
 
-With a local Go it just uses that. For the dev loop, the exact container
-invocation is in [HANDOFF.md](HANDOFF.md) §3.
+With a local Go it just uses that.
 
 ## The gate, exactly as CI runs it
 
@@ -117,12 +116,11 @@ project — several decisions are only recorded there.
 ## Where to start
 
 - [examples.md](examples.md) — what narc looks like in use, by symptom.
-- [ROADMAP.md](ROADMAP.md) §0 — where things stand and what is worth doing next.
-- [HANDOFF.md](HANDOFF.md) — environment knowledge and settled decisions. §6 is
-  the honest list of what is unverified; picking one of those and verifying it
-  against real hardware would be among the most valuable contributions possible.
-- [analysis.md](analysis.md) — the numbered review findings ①–㉒, which are the
-  shared vocabulary here.
+- [PORTING.md](PORTING.md) — what each collector needs from the OS, and what
+  degrades off Linux.
+- The README's "Not done, and said plainly" list — what has never been run
+  against real hardware. Verifying one of those would be among the most
+  valuable contributions possible.
 
 ## Reporting a bug
 

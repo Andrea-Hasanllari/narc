@@ -7,8 +7,8 @@ narc uses [semantic versioning](https://semver.org/). Until 1.0 the CLI surface
 may still change; anything that would break a script is called out explicitly.
 
 > A much longer engineering account — what was tried, what was measured, what
-> turned out to be wrong — lives in [ROADMAP.md](ROADMAP.md)'s changelog. This
-> file is the user-facing summary.
+> turned out to be wrong — lives in the commit messages. This file is the
+> user-facing summary.
 
 ## [Unreleased]
 

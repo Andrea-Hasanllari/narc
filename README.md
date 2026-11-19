@@ -63,10 +63,6 @@ that has no portable equivalent. Rationale and the full port surface:
 what just happened to you ("it's intermittent", "it worked yesterday", "two
 machines, one broken"), with real captured output and the exact next command.
 
-See [ROADMAP.md](ROADMAP.md) for the design and milestones, and
-[analysis.md](analysis.md) for the current known-issues list and ordered plan.
-[HANDOFF.md](HANDOFF.md) is the cold-start briefing: the environment knowledge that isn't
-discoverable from the code, and the decisions that shouldn't be relitigated.
 [CHANGELOG.md](CHANGELOG.md) is the user-facing history, and
 [CONTRIBUTING.md](CONTRIBUTING.md) explains the one rule (*verify against real state*)
 and how to build without a Go toolchain.
@@ -1373,5 +1369,3 @@ ends with "now find which port that MAC is on".
 **Not done, and said plainly:** narc has never been run against real industrial
 equipment, failing physical hardware, or a real address collision. All three are
 staged in [`docs/demo/`](docs/demo/) and those scripts say so themselves.
-
-Full detail in [ROADMAP.md](ROADMAP.md).

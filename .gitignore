@@ -1,4 +1,4 @@
-# build output — never commit binaries (see analysis.md §2.4)
+# build output — never commit binaries
 /narc
 /dist/
 
@@ -10,3 +10,6 @@ coverage.*
 # containerised builds (see README) land a HOME here when $HOME isn't writable
 .config/
 .cache/
+
+# local working notes, analyses and screenshots — never published
+/local/

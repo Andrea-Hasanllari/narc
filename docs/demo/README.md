@@ -35,7 +35,7 @@ hosts it scans, so the interesting question is not only "does it read a healthy
 reply correctly" but "what does a host get to do to narc by answering badly".
 Both are regression reproducers — run them against a binary built before
 2026-07-31 and it hangs, or prints the attacker's escape codes into your
-terminal. See `analysis.md` §2.5.
+terminal.
 
 **Start with [LAB.md](LAB.md)** — `lab.sh up` stages everything at once and
 `lab.sh scenarios` prints the tour. The individual generators below are what it

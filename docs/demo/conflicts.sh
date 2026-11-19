@@ -18,7 +18,7 @@
 #
 # So: this proves narc reports a conflicting ARP cache correctly. It does not
 # prove the kernel populates the cache that way when two real devices collide.
-# That claim needs hardware, and HANDOFF.md §6 says narc has not been run
+# That claim needs hardware, and narc has not been run
 # against it.
 #
 # Same sysfs/netns trap as nicfault.sh: a mount namespace is required, because
