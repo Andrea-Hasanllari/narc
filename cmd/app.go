@@ -26,8 +26,9 @@ The live console. Opens on Doctor, which re-runs every --every and logs
 each finding the moment it appears or clears — leave it open to catch an
 intermittent fault.
 
-  1 Doctor   2 Hosts (sweeps the local subnet when first opened)   3 Conns
+  1 Doctor   2 Hosts (sweeps the local subnet when first opened)   3 Conns   4 Path
   y          why — walk every layer to the host or connection under the cursor
+  h          hops — the live path to it, with per-hop loss and the MTU verdict
   tab        next tab        q  quit
 
 flags:

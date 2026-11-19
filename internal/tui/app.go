@@ -26,6 +26,7 @@ type App struct {
 	doctor *DoctorModel
 	hosts  *Model // nil until the Hosts tab is first opened: a sweep sends packets
 	conns  *ConnsModel
+	path   *PathModel
 	why    *WhyModel // overlay, or nil
 
 	scanOpts scan.Options
@@ -38,6 +39,7 @@ const (
 	tabDoctor = iota
 	tabHosts
 	tabConns
+	tabPath
 )
 
 // chrome is the rows the app draws above a tab: the title bar, the tab strip,
@@ -46,7 +48,8 @@ const chrome = 3
 
 func NewApp(doctorOpts doctor.Options, interval time.Duration, coll conns.Collector, scanOpts scan.Options) *App {
 	return &App{
-		tabs:     []string{"Doctor", "Hosts", "Conns"},
+		tabs:     []string{"Doctor", "Hosts", "Conns", "Path"},
+		path:     NewPathModel(),
 		doctor:   NewDoctorModel(doctorOpts, interval, scanOpts),
 		conns:    NewConnsModel(coll, 2*time.Second, 5*time.Second),
 		scanOpts: scanOpts,
@@ -94,6 +97,8 @@ func (a *App) broadcast(msg tea.Msg) tea.Cmd {
 	cmds = append(cmds, c)
 	_, c = a.conns.Update(msg)
 	cmds = append(cmds, c)
+	_, c = a.path.Update(msg)
+	cmds = append(cmds, c)
 	if a.hosts != nil {
 		_, c = a.hosts.Update(msg)
 		cmds = append(cmds, c)
@@ -113,6 +118,8 @@ func (a *App) capturing() bool {
 		return a.hosts != nil && a.hosts.Capturing()
 	case tabConns:
 		return a.conns.Capturing()
+	case tabPath:
+		return a.path.Capturing()
 	}
 	return false
 }
@@ -140,7 +147,7 @@ func (a *App) key(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 		switch key {
 		case "q":
 			return a.quit()
-		case "1", "2", "3":
+		case "1", "2", "3", "4":
 			return a, a.switchTo(int(key[0] - '1'))
 		case "tab":
 			return a, a.switchTo((a.active + 1) % len(a.tabs))
@@ -151,6 +158,14 @@ func (a *App) key(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 				return a, a.openWhy(host, port)
 			}
 			return a, nil
+		case "h":
+			if a.active == tabHosts || a.active == tabConns {
+				if host, _, ok := a.selectedTarget(); ok {
+					a.active = tabPath
+					return a, a.path.Start(host)
+				}
+				return a, nil
+			}
 		}
 	}
 
@@ -164,6 +179,8 @@ func (a *App) key(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 	case tabConns:
 		_, cmd = a.conns.Update(k)
+	case tabPath:
+		_, cmd = a.path.Update(k)
 	}
 	return a, dropQuit(cmd)
 }
@@ -235,6 +252,7 @@ func (a *App) openWhy(host string, port int) tea.Cmd {
 
 func (a *App) quit() (tea.Model, tea.Cmd) {
 	a.doctor.Close()
+	a.path.Close()
 	if a.why != nil {
 		a.why.Close()
 	}
@@ -266,6 +284,8 @@ func (a *App) View() string {
 		}
 	case a.active == tabConns:
 		b.WriteString(a.conns.View())
+	case a.active == tabPath:
+		b.WriteString(a.path.View())
 	}
 	return clampFrame(b.String(), a.width, a.height)
 }
@@ -312,7 +332,10 @@ func (a *App) tabStrip() string {
 			parts = append(parts, cDim.Render(label))
 		}
 	}
-	hint := "y why   tab switch   q quit"
+	hint := "y why   h hops   tab switch   q quit"
+	if a.active != tabHosts && a.active != tabConns {
+		hint = "tab switch   q quit"
+	}
 	if a.why != nil {
 		hint = "esc back"
 	}
