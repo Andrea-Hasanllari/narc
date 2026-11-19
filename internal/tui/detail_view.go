@@ -30,10 +30,9 @@ func (m *Model) detailView() string {
 	}
 
 	var b strings.Builder
-	elapsed := time.Since(m.detailStart).Truncate(100 * time.Millisecond)
-	status := cGreen.Render("done " + elapsed.String())
+	status := cGreen.Render("done " + m.detailElapsed.Truncate(100*time.Millisecond).String())
 	if m.detailLoading {
-		status = cYellow.Render(fmt.Sprintf("probing… %s", elapsed))
+		status = cYellow.Render(fmt.Sprintf("probing… %s", time.Since(m.detailStart).Truncate(100*time.Millisecond)))
 	}
 	title := cTitle.Render("narc") + cDim.Render(" · host ") + cCyan.Render(m.detailIP)
 	b.WriteString(title + "   " + status)
@@ -52,7 +51,7 @@ func (m *Model) detailView() string {
 	b.WriteString(m.detailDiffSection(h))
 	b.WriteString("\n")
 
-	b.WriteString(cDim.Render("q quit   esc/enter back   r refresh   o os-fingerprint"))
+	b.WriteString(cDim.Render("q quit   esc/enter back   r refresh   v versions   o os-fingerprint"))
 	return b.String()
 }
 
@@ -75,8 +74,11 @@ func (m *Model) detailIdentitySection(h scan.Host) string {
 	return b.String()
 }
 
+// detailSparkWidth leaves room for the indent and for the widest suffix the
+// line can carry ("  loss 100%  now 1.2345s"), so the reading at the end is
+// never the part that falls off the screen.
 func (m *Model) detailSparkWidth() int {
-	w := m.width - 20
+	w := m.width - 2 - 28
 	if w < 10 {
 		w = 10
 	}
@@ -154,11 +156,16 @@ func sparkline(samples []scan.Sample, width int) string {
 func (m *Model) detailServicesSection() string {
 	var b strings.Builder
 	label := "SERVICES"
-	if m.detailReport != nil {
-		if m.detailReport.NmapAvailable {
-			label += cDim.Render("  (nmap -sV)")
-		} else {
-			label += cDim.Render("  (banner probe — install nmap for version detection)")
+	if r := m.detailReport; r != nil {
+		switch {
+		case m.detailDeep && m.detailLoading:
+			label += cDim.Render("  (running nmap -sV…)")
+		case r.DeepScanned:
+			label += cDim.Render("  (narc probe + nmap -sV)")
+		case r.NmapAvailable:
+			label += cDim.Render("  (narc probe · v for nmap versions)")
+		default:
+			label += cDim.Render("  (narc probe)")
 		}
 	}
 	b.WriteString(cHead.Render(label) + "\n")

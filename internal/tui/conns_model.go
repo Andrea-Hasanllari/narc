@@ -2,6 +2,8 @@ package tui
 
 import (
 	"context"
+	"strconv"
+	"strings"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -33,12 +35,26 @@ type ConnsModel struct {
 	collecting bool
 	paused     bool
 
-	flaggedOnly bool // show only anomalous sockets
-	selected    int  // index into the visible socket list
+	flaggedOnly  bool // show only anomalous sockets
+	showTimeWait bool // list TIME_WAIT sockets instead of counting them
+	inspecting   bool // show the selected socket's kernel detail under the table
+	showHelp     bool
+	filter       string
+	filtering    bool
+	sortBy       connSort
 
-	// visible caches the filtered+sorted socket list (⑯). Only two things can
-	// change it — a new report and the flagged-only toggle — so it is rebuilt
-	// there and nowhere else. It used to be recomputed by every caller, and
+	cur cursor // selection + scroll over the visible socket list
+	// selKey identifies the socket under the cursor by its addresses. The table
+	// is re-read and re-sorted every interval; following an index meant the
+	// highlighted row became a different connection every two seconds.
+	selKey string
+	// hiddenTW is how many TIME_WAIT sockets the current view is counting
+	// rather than listing.
+	hiddenTW int
+
+	// visible caches the filtered+sorted socket list (⑯). Only a new report
+	// and a change to what is shown (a toggle, the sort, the filter) can change
+	// it, so it is rebuilt there and nowhere else. It used to be recomputed by every caller, and
 	// visibleCount() is one of them, so a single ↓ keypress filtered, allocated
 	// and sorted the whole socket table twice: once to bounds-check the cursor
 	// and once to draw. nil means "not built yet", which is why the separate
@@ -101,7 +117,7 @@ func (m *ConnsModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.err = nil
 			m.report = msg.report
 			m.invalidateVisible()
-			m.clampSelection()
+			m.reseek()
 		}
 		return m, connsTick(m.interval)
 
@@ -118,14 +134,87 @@ func (m *ConnsModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+// connSort is what orders sockets after "flagged first", which always applies.
+type connSort int
+
+const (
+	connSortProcess connSort = iota
+	connSortState
+	connSortRemote
+	connSortRTT
+	connSortCount
+)
+
+func (c connSort) String() string {
+	switch c {
+	case connSortState:
+		return "state"
+	case connSortRemote:
+		return "remote"
+	case connSortRTT:
+		return "rtt"
+	default:
+		return "process"
+	}
+}
+
 func (m *ConnsModel) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
-	switch msg.String() {
+	if m.filtering {
+		switch msg.Type {
+		case tea.KeyEnter:
+			m.filtering = false
+		case tea.KeyEsc:
+			m.filtering, m.filter = false, ""
+		case tea.KeyBackspace:
+			if r := []rune(m.filter); len(r) > 0 {
+				m.filter = string(r[:len(r)-1])
+			}
+		case tea.KeyRunes, tea.KeySpace:
+			m.filter += string(msg.Runes)
+		}
+		m.invalidateVisible()
+		m.reseek()
+		return m, nil
+	}
+
+	key := msg.String()
+	if m.showHelp {
+		m.showHelp = false
+		if key != "q" && key != "ctrl+c" {
+			return m, nil
+		}
+	}
+
+	switch key {
 	case "q", "ctrl+c":
 		return m, tea.Quit
+	case "?":
+		m.showHelp = true
 	case "a":
 		m.flaggedOnly = !m.flaggedOnly
 		m.invalidateVisible()
-		m.selected = 0
+		m.reseek()
+	case "t":
+		m.showTimeWait = !m.showTimeWait
+		m.invalidateVisible()
+		m.reseek()
+	case "s":
+		m.sortBy = (m.sortBy + 1) % connSortCount
+		m.invalidateVisible()
+		m.reseek()
+	case "/":
+		m.filtering = true
+	case "esc":
+		switch {
+		case m.inspecting:
+			m.inspecting = false
+		case m.filter != "":
+			m.filter = ""
+			m.invalidateVisible()
+			m.reseek()
+		}
+	case "enter":
+		m.inspecting = !m.inspecting
 	case "p":
 		m.paused = !m.paused
 	case "r":
@@ -133,26 +222,65 @@ func (m *ConnsModel) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.collecting = true
 			return m, m.collect()
 		}
-	case "up", "k":
-		if m.selected > 0 {
-			m.selected--
-		}
-	case "down", "j":
-		if m.selected < m.visibleCount()-1 {
-			m.selected++
+	default:
+		socks := m.visibleSockets()
+		if m.cur.key(key, len(socks), m.pageRows()) && len(socks) > 0 {
+			m.selKey = sockKey(socks[m.cur.sel])
 		}
 	}
 	return m, nil
 }
 
+// sockKey identifies a connection across refreshes.
+func sockKey(s conns.Socket) string {
+	return s.Proto + "|" + hostPortStr(s.LocalAddr, s.LocalPort) + "|" + hostPortStr(s.RemoteAddr, s.RemotePort)
+}
+
+// reseek puts the cursor back on the connection it was following, after a
+// refresh or anything else that reorders the list.
+func (m *ConnsModel) reseek() {
+	socks := m.visibleSockets()
+	at := -1
+	if m.selKey != "" {
+		for i, s := range socks {
+			if sockKey(s) == m.selKey {
+				at = i
+				break
+			}
+		}
+	}
+	m.cur.seek(at, len(socks))
+	if len(socks) > 0 {
+		m.selKey = sockKey(socks[m.cur.sel])
+	}
+}
+
+// selectedSocket returns the socket under the cursor, if there is one.
+func (m *ConnsModel) selectedSocket() (conns.Socket, bool) {
+	socks := m.visibleSockets()
+	if len(socks) == 0 {
+		return conns.Socket{}, false
+	}
+	m.cur.clamp(len(socks))
+	return socks[m.cur.sel], true
+}
+
 // invalidateVisible drops the cached view. Call it from anywhere that changes
-// what should be on screen — currently a new report and the `a` toggle.
+// what should be on screen.
 func (m *ConnsModel) invalidateVisible() {
 	m.visible, m.visibleValid = nil, false
 }
 
-// visibleSockets returns the sockets to display, sorted so anomalies bubble to
-// the top, honoring the flagged-only toggle. Cached; see invalidateVisible.
+// visibleSockets returns the sockets to display — filtered, with TIME_WAIT
+// folded away unless asked for, and sorted so anomalies lead. Cached; see
+// invalidateVisible.
+//
+// TIME_WAIT is counted rather than listed by default. Those sockets are closed
+// connections waiting out a timer: they have no process, there is nothing to do
+// about any single one, and on an ordinary machine they outnumber everything
+// else — the panel used to open on a full screen of them. Their *count* is the
+// signal (it is what the ephemeral-port flag watches), so that stays in the
+// header, and any that are flagged are still listed.
 func (m *ConnsModel) visibleSockets() []conns.Socket {
 	if m.visibleValid {
 		return m.visible
@@ -162,15 +290,32 @@ func (m *ConnsModel) visibleSockets() []conns.Socket {
 	}
 	src := m.report.Sockets
 	out := make([]conns.Socket, 0, len(src))
+	f := strings.ToLower(m.filter)
+	m.hiddenTW = 0
 	for _, s := range src {
 		if m.flaggedOnly && len(s.Flags) == 0 {
 			continue
 		}
+		if f != "" && !strings.Contains(sockHaystack(s), f) {
+			continue
+		}
+		if s.State == "TIME_WAIT" && !m.showTimeWait && len(s.Flags) == 0 && f == "" {
+			m.hiddenTW++
+			continue
+		}
 		out = append(out, s)
 	}
-	sortSockets(out)
+	sortSocketsBy(out, m.sortBy)
 	m.visible, m.visibleValid = out, true
 	return out
+}
+
+// sockHaystack is everything on a socket's row, lower-cased, for the filter.
+func sockHaystack(s conns.Socket) string {
+	return strings.ToLower(strings.Join([]string{
+		s.Proto, hostPortStr(s.LocalAddr, s.LocalPort), hostPortStr(s.RemoteAddr, s.RemotePort),
+		s.State, s.Process, strconv.Itoa(s.PID), s.Unit, strings.Join(s.Flags, " "),
+	}, " "))
 }
 
 func (m *ConnsModel) visibleCount() int { return len(m.visibleSockets()) }
@@ -187,13 +332,4 @@ func (m *ConnsModel) flaggedCount() int {
 		}
 	}
 	return n
-}
-
-func (m *ConnsModel) clampSelection() {
-	if n := m.visibleCount(); m.selected >= n {
-		m.selected = n - 1
-	}
-	if m.selected < 0 {
-		m.selected = 0
-	}
 }

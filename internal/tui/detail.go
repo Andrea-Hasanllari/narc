@@ -24,7 +24,6 @@ func (m *Model) startDetail(h scan.Host) tea.Cmd {
 	m.detailOSErr = nil
 	m.detailOSLoading = false
 	m.detailOSDone = false
-	m.selected = 0
 
 	ctx, cancel := context.WithCancel(context.Background())
 	m.detailCancel = cancel
@@ -36,7 +35,8 @@ func (m *Model) startDetail(h scan.Host) tea.Cmd {
 	m.detailSamples = mon.Run(monCtx)
 
 	ports := append([]int(nil), h.OpenPorts...)
-	return tea.Batch(fetchDetail(ctx, h.IP, ports), waitForDetailSample(m.detailSamples))
+	m.detailDeep = false
+	return tea.Batch(fetchDetail(ctx, h.IP, ports, false), waitForDetailSample(m.detailSamples))
 }
 
 func (m *Model) stopDetail() {
@@ -48,12 +48,19 @@ func (m *Model) stopDetail() {
 		m.detailMonCancel()
 		m.detailMonCancel = nil
 	}
+	if m.detailOSCancel != nil {
+		m.detailOSCancel()
+		m.detailOSCancel = nil
+	}
 	m.detailing = false
 }
 
-func fetchDetail(ctx context.Context, ip string, ports []int) tea.Cmd {
+// fetchDetail probes the host's open ports. deep adds nmap's version scan,
+// which takes seconds; the drilldown opens on narc's own probe so there is
+// something to read immediately, and `v` asks for the rest.
+func fetchDetail(ctx context.Context, ip string, ports []int, deep bool) tea.Cmd {
 	return func() tea.Msg {
-		r := hostdetail.Probe(ctx, ip, ports, hostdetail.Options{})
+		r := hostdetail.Probe(ctx, ip, ports, hostdetail.Options{Deep: deep})
 		return detailMsg(r)
 	}
 }

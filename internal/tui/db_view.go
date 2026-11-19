@@ -20,7 +20,9 @@ const (
 	wDFlags = 16
 )
 
-func (m *DBModel) View() string {
+func (m *DBModel) View() string { return clampFrame(m.render(), m.width, m.height) }
+
+func (m *DBModel) render() string {
 	var b strings.Builder
 	b.WriteString(m.dbHeader())
 	b.WriteString("\n\n")
@@ -131,30 +133,17 @@ func (m *DBModel) dbSessions() string {
 		return b.String()
 	}
 
-	// Reserve room for the header, flag line, footer and the extras sections.
-	maxRows := m.height - 9 - m.extrasHeight()
-	if maxRows < 3 {
-		maxRows = 3
-	}
-	start := 0
-	if m.selected >= maxRows {
-		start = m.selected - maxRows + 1
-	}
-	end := start + maxRows
-	if end > len(sessions) {
-		end = len(sessions)
-	}
-
+	start, end := m.cur.window(len(sessions), m.pageRows())
 	for vi := start; vi < end; vi++ {
 		line := m.dbSessionRow(sessions[vi])
-		if vi == m.selected {
+		if vi == m.cur.sel {
 			line = highlight(line, m.width-1)
 		}
 		b.WriteString(line)
 		b.WriteString("\n")
 	}
-	if end < len(sessions) {
-		b.WriteString(cDim.Render(fmt.Sprintf("  … %d more", len(sessions)-end)))
+	if hidden := len(sessions) - (end - start); hidden > 0 {
+		b.WriteString(cDim.Render(fmt.Sprintf("  %d–%d of %d", start+1, end, len(sessions))))
 		b.WriteString("\n")
 	}
 	return b.String()
@@ -272,8 +261,18 @@ func (m *DBModel) dbFooter() string {
 	if m.paused {
 		pauseLabel = "p resume"
 	}
-	keys := []string{"q quit", allLabel, pauseLabel, "r refresh", "↑↓ scroll"}
-	return cDim.Render(strings.Join(keys, "   "))
+	keys := []string{allLabel, pauseLabel, "r refresh", "↑↓ PgUp PgDn g G move", "q quit"}
+	return cDim.Render(fitHints(keys, m.width-1))
+}
+
+// pageRows is how many session rows fit, reserving room for the header, flag
+// line, footer and the extras sections.
+func (m *DBModel) pageRows() int {
+	n := m.height - 9 - m.extrasHeight()
+	if n < 3 {
+		n = 3
+	}
+	return n
 }
 
 // ---- small local helpers --------------------------------------------------

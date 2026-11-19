@@ -83,3 +83,28 @@ var selSeq = sync.OnceValues(func() (on, off string) {
 	}
 	return r[:i], r[i+len(sentinel):]
 })
+
+// clampFrame is the last thing every View does: no line wider than the
+// terminal, no frame taller than it.
+//
+// Each view budgets its own rows and columns, and this is not a substitute for
+// that — a clipped column is still a lost column. It exists because the cost
+// of being one cell over is out of proportion: the line wraps, the frame grows
+// by a row, and on an alternate screen that pushes the header off the top. When
+// a frame is too tall the last line is kept, because that is the key hints.
+func clampFrame(frame string, w, h int) string {
+	if w <= 0 || h <= 0 {
+		return frame // size not known yet
+	}
+	lines := strings.Split(strings.TrimRight(frame, "\n"), "\n")
+	if len(lines) > h {
+		last := lines[len(lines)-1]
+		lines = append(lines[:h-1], last)
+	}
+	for i, ln := range lines {
+		if ansi.StringWidth(ln) > w {
+			lines[i] = ansi.Truncate(ln, w, "…")
+		}
+	}
+	return strings.Join(lines, "\n")
+}

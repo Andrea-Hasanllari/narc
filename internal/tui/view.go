@@ -6,21 +6,30 @@ import (
 	"time"
 
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/Andrea-Hasanllari/narc/internal/scan"
 	"github.com/Andrea-Hasanllari/narc/internal/snapshot"
 )
 
+// The palette, as light/dark pairs. The colours used to be nine fixed
+// 256-colour indices chosen on a dark terminal: column titles in near-white and
+// a near-black selection bar, which on a light background is an invisible
+// header over a dark slab. lipgloss asks the terminal which it is.
+func ac(light, dark string) lipgloss.AdaptiveColor {
+	return lipgloss.AdaptiveColor{Light: light, Dark: dark}
+}
+
 var (
-	cTitle  = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("63"))
-	cDim    = lipgloss.NewStyle().Foreground(lipgloss.Color("240"))
-	cHead   = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("250"))
-	cGreen  = lipgloss.NewStyle().Foreground(lipgloss.Color("42"))
-	cYellow = lipgloss.NewStyle().Foreground(lipgloss.Color("214"))
-	cRed    = lipgloss.NewStyle().Foreground(lipgloss.Color("203"))
-	cCyan   = lipgloss.NewStyle().Foreground(lipgloss.Color("80"))
-	cOrange = lipgloss.NewStyle().Foreground(lipgloss.Color("208"))
-	cSelBg  = lipgloss.NewStyle().Background(lipgloss.Color("236"))
+	cTitle  = lipgloss.NewStyle().Bold(true).Foreground(ac("56", "63"))
+	cDim    = lipgloss.NewStyle().Foreground(ac("245", "240"))
+	cHead   = lipgloss.NewStyle().Bold(true).Foreground(ac("238", "250"))
+	cGreen  = lipgloss.NewStyle().Foreground(ac("28", "42"))
+	cYellow = lipgloss.NewStyle().Foreground(ac("130", "214"))
+	cRed    = lipgloss.NewStyle().Foreground(ac("160", "203"))
+	cCyan   = lipgloss.NewStyle().Foreground(ac("30", "80"))
+	cOrange = lipgloss.NewStyle().Foreground(ac("166", "208"))
+	cSelBg  = lipgloss.NewStyle().Background(ac("254", "236"))
 )
 
 // column widths
@@ -34,9 +43,14 @@ const (
 	wPorts = 22
 )
 
-func (m *Model) View() string {
+func (m *Model) View() string { return clampFrame(m.render(), m.width, m.height) }
+
+func (m *Model) render() string {
 	if m.err != nil {
 		return cRed.Render("error: "+m.err.Error()) + "\n"
+	}
+	if m.showHelp {
+		return m.helpView()
 	}
 	if m.watching {
 		return m.watchView()
@@ -54,12 +68,13 @@ func (m *Model) View() string {
 }
 
 func (m *Model) header() string {
-	elapsed := time.Since(m.start).Truncate(100 * time.Millisecond)
 	var status string
 	if m.scanning {
+		elapsed := time.Since(m.start).Truncate(100 * time.Millisecond)
 		status = cYellow.Render(fmt.Sprintf("scanning %d/%d  %s", m.done, m.total, elapsed))
 	} else {
-		status = cGreen.Render(fmt.Sprintf("done %d hosts in %s", len(aliveOnly(m.hosts)), elapsed))
+		status = cGreen.Render(fmt.Sprintf("done %d hosts in %s",
+			len(aliveOnly(m.hosts)), m.elapsed.Truncate(100*time.Millisecond)))
 	}
 
 	var n, gone, chg int
@@ -103,56 +118,105 @@ func (m *Model) header() string {
 	return title + "   " + status + diffStr + note
 }
 
-func (m *Model) table() string {
-	head := strings.Join([]string{
-		pad("", wStat), pad("IP", wIP), pad("HOSTNAME", wHost), pad("SRC", wSrc),
-		pad("MAC", wMAC), pad("RTT", wRTT), pad("PORTS", wPorts), "FLAGS",
-	}, " ")
+// Columns of the host table, by index.
+const (
+	cStat = iota
+	cIP
+	cHost
+	cSrc
+	cMAC
+	cRTT
+	cPorts
+	cFlags
+)
 
+// layout sizes the columns for this terminal.
+//
+// The widths used to be constants adding up to 100 cells before FLAGS began,
+// so at the 80 columns a terminal opens with, the column that says NEW, GONE
+// and CHANGED — the reason to run a second sweep at all — was off the edge.
+// FLAGS is now sized first, to the widest flag actually on screen, and is the
+// one column no step below is allowed to touch.
+func (m *Model) layout(rows []int) []col {
+	flagsW := len("FLAGS")
+	for _, i := range rows {
+		if w := ansi.StringWidth(m.flagsString(m.hosts[i])); w > flagsW {
+			flagsW = w
+		}
+	}
+	cols := []col{
+		cStat: {"", 1}, cIP: {"IP", wIP}, cHost: {"HOSTNAME", wHost}, cSrc: {"SRC", wSrc},
+		cMAC: {"MAC", wMAC}, cRTT: {"RTT", wRTT}, cPorts: {"PORTS", wPorts}, cFlags: {"FLAGS", flagsW},
+	}
+	avail := m.width - 1 // the selection bar stops one short of the edge
+	if m.width <= 0 {
+		return cols // size not known yet; draw at full width
+	}
+	// What is given up, in order: where a name came from, then width on the
+	// name and the port list, then the MAC, and only at the very end latency.
+	return fitColumns(cols, avail, []struct{ col, w int }{
+		{cSrc, 0}, {cHost, 16}, {cPorts, 12}, {cHost, 12}, {cMAC, 0}, {cPorts, 8}, {cRTT, 0}, {cHost, 8},
+	})
+}
+
+func (m *Model) table() string {
 	rows := m.visibleRows()
+	cols := m.layout(rows)
+
+	heads := make([]string, len(cols))
+	for i, c := range cols {
+		heads[i] = pad(c.title, c.w)
+	}
 	var b strings.Builder
-	b.WriteString(cHead.Render(head))
+	b.WriteString(cHead.Render(joinCols(cols, heads)))
 	b.WriteString("\n")
 
 	if len(rows) == 0 {
-		if m.scanning {
+		switch {
+		case m.scanning:
 			b.WriteString(cDim.Render("  probing…"))
-		} else {
+		case m.filter != "":
+			b.WriteString(cDim.Render("  nothing matches the filter — esc clears it"))
+		default:
 			b.WriteString(cDim.Render("  no responding hosts"))
 		}
 		return b.String()
 	}
 
-	// keep the selected row in view with a simple window
-	maxRows := m.height - 7
-	if maxRows < 3 {
-		maxRows = 3
-	}
-	start := 0
-	if m.selected >= maxRows {
-		start = m.selected - maxRows + 1
-	}
-	end := start + maxRows
-	if end > len(rows) {
-		end = len(rows)
-	}
-
+	start, end := m.cur.window(len(rows), m.pageRows())
 	for vi := start; vi < end; vi++ {
-		i := rows[vi]
-		line := m.rowString(i)
-		if vi == m.selected {
+		line := m.rowString(rows[vi], cols)
+		if vi == m.cur.sel {
 			line = highlight(line, m.width-1)
 		}
 		b.WriteString(line)
 		b.WriteString("\n")
 	}
-	if end < len(rows) {
-		b.WriteString(cDim.Render(fmt.Sprintf("  … %d more", len(rows)-end)))
+	if hidden := len(rows) - (end - start); hidden > 0 {
+		b.WriteString(cDim.Render(fmt.Sprintf("  %d–%d of %d", start+1, end, len(rows))))
 	}
 	return b.String()
 }
 
-func (m *Model) rowString(i int) string {
+// flagsString is the FLAGS cell: narc's own anomaly flags, then what changed
+// since the previous sweep.
+func (m *Model) flagsString(h scan.Host) string {
+	flags := []string{}
+	for _, f := range h.Flags {
+		flags = append(flags, cRed.Render(f))
+	}
+	switch m.diff[h.IP] {
+	case snapshot.New:
+		flags = append(flags, cGreen.Render("NEW"))
+	case snapshot.Gone:
+		flags = append(flags, cRed.Render("GONE"))
+	case snapshot.Changed:
+		flags = append(flags, cYellow.Render("CHANGED"))
+	}
+	return strings.Join(flags, " ")
+}
+
+func (m *Model) rowString(i int, cols []col) string {
 	h := m.hosts[i]
 	ch := m.diff[h.IP]
 
@@ -171,36 +235,23 @@ func (m *Model) rowString(i int) string {
 		rtt = h.RTT.Truncate(10 * time.Microsecond).String()
 	}
 
-	flags := []string{}
-	for _, f := range h.Flags {
-		flags = append(flags, cRed.Render(f))
-	}
-	switch ch {
-	case snapshot.New:
-		flags = append(flags, cGreen.Render("NEW"))
-	case snapshot.Gone:
-		flags = append(flags, cRed.Render("GONE"))
-	case snapshot.Changed:
-		flags = append(flags, cYellow.Render("CHANGED"))
-	}
-
 	host := h.Hostname
 	if host == "" {
 		host = "—"
 	}
-	hostCell := pad(host, wHost)
+	hostCell := pad(host, cols[cHost].w)
 	if h.NameSrc == "ptr?" { // unconfirmed PTR (likely router-fabricated) → dim it
 		hostCell = cDim.Render(hostCell)
 	}
 
-	srcCell := cDim.Render(pad("—", wSrc))
+	srcCell := cDim.Render(pad("—", cols[cSrc].w))
 	switch h.NameSrc {
 	case "nb", "mdns":
-		srcCell = cCyan.Render(pad(h.NameSrc, wSrc)) // trustworthy local name
+		srcCell = cCyan.Render(pad(h.NameSrc, cols[cSrc].w)) // trustworthy local name
 	case "dns":
-		srcCell = cGreen.Render(pad("dns", wSrc)) // forward-confirmed PTR
+		srcCell = cGreen.Render(pad("dns", cols[cSrc].w)) // forward-confirmed PTR
 	case "ptr?":
-		srcCell = cYellow.Render(pad("ptr?", wSrc)) // unconfirmed PTR
+		srcCell = cYellow.Render(pad("ptr?", cols[cSrc].w)) // unconfirmed PTR
 	}
 
 	mac := h.MAC
@@ -208,31 +259,85 @@ func (m *Model) rowString(i int) string {
 		mac = "—"
 	}
 
-	// status column: a 1-wide dot padded out to wStat manually (ANSI-safe)
-	statCol := dot + strings.Repeat(" ", wStat-1)
-
-	return strings.Join([]string{
-		statCol,
-		pad(h.IP, wIP),
-		hostCell,
-		srcCell,
-		pad(mac, wMAC),
-		pad(rtt, wRTT),
-		pad(portsString(h.OpenPorts), wPorts),
-		strings.Join(flags, " "),
-	}, " ")
+	return joinCols(cols, []string{
+		cStat:  dot,
+		cIP:    pad(h.IP, cols[cIP].w),
+		cHost:  hostCell,
+		cSrc:   srcCell,
+		cMAC:   pad(mac, cols[cMAC].w),
+		cRTT:   pad(rtt, cols[cRTT].w),
+		cPorts: pad(portsString(h.OpenPorts), cols[cPorts].w),
+		cFlags: m.flagsString(h),
+	})
 }
 
 func (m *Model) footer() string {
 	if m.filtering {
-		return cYellow.Render("filter: ") + m.filter + cDim.Render("  (enter/esc to apply)")
+		return cYellow.Render("filter: ") + m.filter + cDim.Render("▏  enter keeps it · esc clears it")
 	}
-	keys := []string{"q quit", "r rescan", "w watch", "enter detail", "s sort:" + m.sortBy.String(), "/ filter", "↑↓ move"}
-	hint := cDim.Render(strings.Join(keys, "   "))
-	if m.filter != "" {
-		hint = cYellow.Render("filter='"+m.filter+"'  ") + hint
+	keys := []string{"enter detail", "w watch", "r rescan", "s sort:" + m.sortBy.String(), "/ filter", "? help", "q quit"}
+	hint := cDim.Render(fitHints(keys, m.width-1-ansi.StringWidth(m.filterNote())))
+	return m.filterNote() + hint
+}
+
+func (m *Model) filterNote() string {
+	if m.filter == "" {
+		return ""
 	}
-	return hint
+	return cYellow.Render("filter='"+m.filter+"'") + "  "
+}
+
+// fitHints joins as many key hints as fit in w cells, dropping from the right:
+// they are listed most-useful first, and a hint line that wraps pushes the
+// table's last row off the screen.
+func fitHints(keys []string, w int) string {
+	const sep = "   "
+	out := ""
+	for i, k := range keys {
+		next := k
+		if i > 0 {
+			next = sep + k
+		}
+		if w > 0 && ansi.StringWidth(out+next) > w {
+			break
+		}
+		out += next
+	}
+	return out
+}
+
+// helpView lists every key. It replaces the screen rather than overlaying it:
+// the list is longer than the one-line footer has room for, which is the whole
+// reason it exists.
+func (m *Model) helpView() string {
+	rows := [][2]string{
+		{"↑ ↓  j k", "move"},
+		{"PgUp PgDn", "move a page (ctrl+u / ctrl+d: half)"},
+		{"g G", "first / last row"},
+		{"enter", "host detail: services, certificates, latency"},
+		{"w", "watch: ping every host once a second"},
+		{"r", "sweep again"},
+		{"s", "sort: ip → rtt → ports"},
+		{"/", "filter: name, MAC, port, NEW, GONE…"},
+		{"esc", "clear the filter, or go back"},
+		{"q", "quit"},
+		{"", ""},
+		{"in host detail", ""},
+		{"v", "ask nmap for product versions (slow)"},
+		{"o", "OS fingerprint (needs root)"},
+		{"r", "probe again"},
+	}
+	var b strings.Builder
+	b.WriteString(cTitle.Render("narc") + cDim.Render(" · keys") + "\n\n")
+	for _, r := range rows {
+		if r[1] == "" {
+			b.WriteString(cHead.Render(r[0]) + "\n")
+			continue
+		}
+		b.WriteString("  " + cCyan.Render(pad(r[0], 16)) + r[1] + "\n")
+	}
+	b.WriteString("\n" + cDim.Render("any key to go back"))
+	return b.String()
 }
 
 // ---- watch mode -----------------------------------------------------------
@@ -256,7 +361,7 @@ func (m *Model) watchView() string {
 
 	heatW := m.heatWidth()
 	head := strings.Join([]string{
-		pad("", wStat), pad("IP", wIP), pad("HOST", wWatchHost),
+		pad("", wStat), pad("IP", wIP), pad("HOST", m.watchHostWidth()),
 		pad(fmt.Sprintf("LAST %ds", heatW), heatW), pad("LOSS", wLoss), "RTT",
 	}, " ")
 	b.WriteString(cHead.Render(head))
@@ -269,28 +374,17 @@ func (m *Model) watchView() string {
 		return b.String()
 	}
 
-	maxRows := m.height - 7
-	if maxRows < 3 {
-		maxRows = 3
-	}
-	start := 0
-	if m.selected >= maxRows {
-		start = m.selected - maxRows + 1
-	}
-	end := start + maxRows
-	if end > len(m.watchHosts) {
-		end = len(m.watchHosts)
-	}
+	start, end := m.wcur.window(len(m.watchHosts), m.pageRows())
 	for vi := start; vi < end; vi++ {
 		line := m.watchRow(m.watchHosts[vi], heatW)
-		if vi == m.selected {
+		if vi == m.wcur.sel {
 			line = highlight(line, m.width-1)
 		}
 		b.WriteString(line)
 		b.WriteString("\n")
 	}
-	if end < len(m.watchHosts) {
-		b.WriteString(cDim.Render(fmt.Sprintf("  … %d more\n", len(m.watchHosts)-end)))
+	if hidden := len(m.watchHosts) - (end - start); hidden > 0 {
+		b.WriteString(cDim.Render(fmt.Sprintf("  %d–%d of %d\n", start+1, end, len(m.watchHosts))))
 	}
 
 	b.WriteString("\n")
@@ -300,13 +394,32 @@ func (m *Model) watchView() string {
 
 // heatWidth is how many sample cells fit on a row given the terminal width.
 func (m *Model) heatWidth() int {
-	fixed := wStat + 1 + wIP + 1 + wWatchHost + 1 + 1 + wLoss + 1 + wWatchRTT
+	// One cell less than the screen: the selection bar stops short of the edge,
+	// and a row that filled the line lost the end of its RTT to it.
+	fixed := wStat + 1 + wIP + 1 + m.watchHostWidth() + 1 + 1 + wLoss + 1 + wWatchRTT + 1
 	w := m.width - fixed
 	if w < 10 {
 		w = 10
 	}
 	if w > histCap {
 		w = histCap
+	}
+	return w
+}
+
+// watchHostWidth gives the name column what is left once the address, a
+// minimum strip of history and the two readings are paid for. On a narrow
+// terminal that is little or nothing — the address identifies the row, and the
+// history is what the view is for.
+func (m *Model) watchHostWidth() int {
+	const minHeat = 10
+	rest := wStat + 1 + wIP + 1 + 1 + minHeat + 1 + wLoss + 1 + wWatchRTT + 1
+	w := m.width - rest
+	if m.width <= 0 || w > wWatchHost {
+		return wWatchHost
+	}
+	if w < 4 {
+		return 4
 	}
 	return w
 }
@@ -361,7 +474,7 @@ func (m *Model) watchRow(h scan.Host, heatW int) string {
 	return strings.Join([]string{
 		statCol,
 		pad(h.IP, wIP),
-		pad(name, wWatchHost),
+		pad(name, m.watchHostWidth()),
 		heat.String(),
 		lossStr,
 		pad(rtt, wWatchRTT),

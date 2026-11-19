@@ -33,8 +33,11 @@ type DBModel struct {
 	collecting bool
 	paused     bool
 
-	showAll  bool // show every session, not just flagged ones
-	selected int  // index into the visible session list
+	showAll bool // show every session, not just flagged ones
+	cur     cursor
+	// selPID is the session under the cursor. Sessions come and go between
+	// refreshes; the cursor stays on the one it was on.
+	selPID int
 
 	width, height int
 }
@@ -91,7 +94,7 @@ func (m *DBModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		} else {
 			m.err = nil
 			m.report = msg.report
-			m.clampSelection()
+			m.reseek()
 		}
 		// Wait out the interval, then collect again.
 		return m, dbTick(m.interval)
@@ -115,7 +118,7 @@ func (m *DBModel) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, tea.Quit
 	case "a":
 		m.showAll = !m.showAll
-		m.selected = 0
+		m.reseek()
 	case "p":
 		m.paused = !m.paused
 	case "r":
@@ -123,13 +126,10 @@ func (m *DBModel) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.collecting = true
 			return m, m.collect()
 		}
-	case "up", "k":
-		if m.selected > 0 {
-			m.selected--
-		}
-	case "down", "j":
-		if m.selected < m.visibleSessionCount()-1 {
-			m.selected++
+	default:
+		sessions := m.visibleSessions()
+		if m.cur.key(msg.String(), len(sessions), m.pageRows()) && len(sessions) > 0 {
+			m.selPID = sessions[m.cur.sel].PID
 		}
 	}
 	return m, nil
@@ -154,11 +154,18 @@ func (m *DBModel) visibleSessions() []db.Session {
 
 func (m *DBModel) visibleSessionCount() int { return len(m.visibleSessions()) }
 
-func (m *DBModel) clampSelection() {
-	if n := m.visibleSessionCount(); m.selected >= n {
-		m.selected = n - 1
+// reseek puts the cursor back on the session it was following.
+func (m *DBModel) reseek() {
+	sessions := m.visibleSessions()
+	at := -1
+	for i, se := range sessions {
+		if m.selPID != 0 && se.PID == m.selPID {
+			at = i
+			break
+		}
 	}
-	if m.selected < 0 {
-		m.selected = 0
+	m.cur.seek(at, len(sessions))
+	if len(sessions) > 0 {
+		m.selPID = sessions[m.cur.sel].PID
 	}
 }

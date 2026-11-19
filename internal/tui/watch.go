@@ -75,7 +75,7 @@ func (m *Model) startWatch() {
 	m.watchHosts = alive
 	m.watching = true
 	m.watchStart = time.Now()
-	m.selected = 0
+	m.wcur = cursor{}
 }
 
 func (m *Model) stopWatch() {
@@ -84,7 +84,6 @@ func (m *Model) stopWatch() {
 		m.watchCancel = nil
 	}
 	m.watching = false
-	m.selected = 0
 }
 
 func waitForSample(ch <-chan scan.Sample) tea.Cmd {

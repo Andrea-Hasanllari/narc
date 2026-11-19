@@ -63,10 +63,19 @@ type Model struct {
 
 	results  <-chan scan.Host
 	cancel   context.CancelFunc
+	swept    []net.IP // the addresses this sweep covers
 	total    int
 	done     int
 	scanning bool
 	start    time.Time
+	// elapsed is how long the sweep took, fixed when it finished. The header
+	// used to print time.Since(start) on every frame, so a 4.5s sweep read
+	// "done in 1m3s" a minute later.
+	elapsed time.Duration
+	// seen is the set of addresses that answered during the sweep in progress.
+	// A rescan keeps the previous rows on screen and updates them in place;
+	// this is what tells it, at the end, which of them did not answer again.
+	seen map[string]bool
 
 	prev       *snapshot.Snapshot
 	diff       map[string]snapshot.Change
@@ -76,13 +85,19 @@ type Model struct {
 	sortBy    sortMode
 	filter    string
 	filtering bool
-	selected  int
+	cur       cursor // selection + scroll over the host table
+	// selIP is the address the cursor is on. The cursor follows the host, not
+	// the row number: rows arrive during a sweep and move when the sort or the
+	// filter changes, and an index would slide onto whatever landed there.
+	selIP    string
+	showHelp bool
 
 	// watch mode: live per-host ping monitoring
 	watching    bool
 	samples     <-chan scan.Sample
 	watchCancel context.CancelFunc
 	watchHosts  []scan.Host          // stable, IP-sorted host metadata being watched
+	wcur        cursor               // selection + scroll over the watch list
 	hist        map[string]*hostHist // IP → rolling sample history
 	watchStart  time.Time
 
@@ -92,7 +107,9 @@ type Model struct {
 	detailIP        string
 	detailReport    *hostdetail.Report
 	detailLoading   bool
+	detailDeep      bool // the probe in flight (or last finished) included nmap -sV
 	detailStart     time.Time
+	detailElapsed   time.Duration // fixed when the probe returned
 	detailCancel    context.CancelFunc
 	detailHist      *hostHist
 	detailSamples   <-chan scan.Sample
@@ -101,6 +118,7 @@ type Model struct {
 	detailOSErr     error
 	detailOSLoading bool
 	detailOSDone    bool
+	detailOSCancel  context.CancelFunc // stops an nmap -O still running when the view closes
 
 	width, height int
 	err           error
@@ -128,12 +146,15 @@ func (m *Model) startScan(sc *scan.Scanner) {
 	ctx, cancel := context.WithCancel(context.Background())
 	m.cancel = cancel
 	m.results = sc.Run(ctx)
+	m.swept = sc.IPs
 	m.total = len(sc.IPs)
 	m.done = 0
 	m.scanning = true
 	m.start = time.Now()
-	m.hosts = nil
-	m.byIP = map[string]int{}
+	// The rows from the previous sweep stay where they are. Blanking the table
+	// for a rescan threw away a screen of answers to show "probing…", and took
+	// the cursor's host with it.
+	m.seen = map[string]bool{}
 }
 
 func (m *Model) Init() tea.Cmd {
@@ -170,18 +191,22 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		h := scan.Host(msg)
 		m.done++
 		if h.Alive {
+			m.seen[h.IP] = true
 			if i, ok := m.byIP[h.IP]; ok {
 				m.hosts[i] = h
 			} else {
 				m.byIP[h.IP] = len(m.hosts)
 				m.hosts = append(m.hosts, h)
 			}
+			m.reseek()
 		}
 		return m, waitForHost(m.results)
 
 	case scanDoneMsg:
 		m.scanning = false
+		m.elapsed = time.Since(m.start)
 		m.finishScan()
+		m.reseek()
 		return m, nil
 
 	case sampleMsg:
@@ -197,6 +222,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case detailMsg:
 		m.detailReport = (*hostdetail.Report)(msg)
 		m.detailLoading = false
+		m.detailElapsed = time.Since(m.detailStart)
 		return m, nil
 
 	case detailOSMsg:
@@ -223,6 +249,25 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m *Model) finishScan() {
+	// Drop the rows that did not answer this time — hosts carried over from the
+	// previous sweep, and that sweep's GONE markers. The diff below puts back
+	// whichever of them the last snapshot says should be reported as gone.
+	kept := m.hosts[:0]
+	m.byIP = map[string]int{}
+	for _, h := range m.hosts {
+		if m.seen[h.IP] {
+			m.byIP[h.IP] = len(kept)
+			kept = append(kept, h)
+		}
+	}
+	m.hosts = kept
+
+	// Devices that answered only ARP during this sweep (see scan.AddARPOnly).
+	for _, h := range scan.AddARPOnly(m.hosts, m.swept, m.start)[len(m.hosts):] {
+		m.byIP[h.IP] = len(m.hosts)
+		m.hosts = append(m.hosts, h)
+	}
+
 	scan.Finalize(m.hosts)
 	m.diff = snapshot.Diff(m.prev, m.hosts)
 	// surface GONE hosts as rows so they're visible, not silently missing.
@@ -259,49 +304,54 @@ func aliveOnly(hosts []scan.Host) []scan.Host {
 func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if m.filtering {
 		switch msg.Type {
-		case tea.KeyEnter, tea.KeyEsc:
+		case tea.KeyEnter:
 			m.filtering = false
+		case tea.KeyEsc:
+			m.filtering, m.filter = false, ""
 		case tea.KeyBackspace:
-			if len(m.filter) > 0 {
-				m.filter = m.filter[:len(m.filter)-1]
+			// One character, not one byte: a filter typed in anything but
+			// ASCII used to be left holding half a rune.
+			if r := []rune(m.filter); len(r) > 0 {
+				m.filter = string(r[:len(r)-1])
 			}
-		case tea.KeyRunes:
+		case tea.KeyRunes, tea.KeySpace:
 			m.filter += string(msg.Runes)
 		}
+		m.reseek()
+		return m, nil
+	}
+
+	key := msg.String()
+	if m.showHelp {
+		// Any key closes help; q still quits, because being stuck behind an
+		// overlay is the worst time to learn a second way out.
+		m.showHelp = false
+		if key != "q" && key != "ctrl+c" {
+			return m, nil
+		}
+	}
+	if key == "?" {
+		m.showHelp = true
 		return m, nil
 	}
 
 	if m.watching {
-		switch msg.String() {
+		switch key {
 		case "q", "ctrl+c":
-			m.stopWatch()
-			if m.cancel != nil {
-				m.cancel()
-			}
-			return m, tea.Quit
+			return m.quit()
 		case "w", "esc":
 			m.stopWatch()
-		case "up", "k":
-			if m.selected > 0 {
-				m.selected--
-			}
-		case "down", "j":
-			if m.selected < len(m.watchHosts)-1 {
-				m.selected++
-			}
+		default:
+			m.wcur.key(key, len(m.watchHosts), m.pageRows())
 		}
 		return m, nil
 	}
 
 	if m.detailing {
-		switch msg.String() {
+		switch key {
 		case "q", "ctrl+c":
-			m.stopDetail()
-			if m.cancel != nil {
-				m.cancel()
-			}
-			return m, tea.Quit
-		case "esc", "enter":
+			return m.quit()
+		case "esc", "enter", "backspace":
 			m.stopDetail()
 		case "r":
 			if !m.detailLoading {
@@ -309,21 +359,35 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 					return m, m.startDetail(m.hosts[i])
 				}
 			}
+		case "v":
+			// Re-probe with nmap's version scan. The existing report stays on
+			// screen while it runs — replacing it with "probing…" would throw
+			// away an answer to fetch a more detailed one.
+			if i, ok := m.byIP[m.detailIP]; ok && !m.detailLoading && m.detailCancel != nil {
+				m.detailLoading, m.detailDeep = true, true
+				m.detailStart = time.Now()
+				ctx, cancel := context.WithCancel(context.Background())
+				m.detailCancel()
+				m.detailCancel = cancel
+				return m, fetchDetail(ctx, m.detailIP, append([]int(nil), m.hosts[i].OpenPorts...), true)
+			}
 		case "o":
 			if !m.detailOSLoading && !m.detailOSDone {
 				m.detailOSLoading = true
-				return m, fetchOS(context.Background(), m.detailIP)
+				// Tied to the view, not to the process: nmap -O runs for up
+				// to half a minute, and used to keep running after the user
+				// had left the screen it was for — or quit narc.
+				ctx, cancel := context.WithCancel(context.Background())
+				m.detailOSCancel = cancel
+				return m, fetchOS(ctx, m.detailIP)
 			}
 		}
 		return m, nil
 	}
 
-	switch msg.String() {
+	switch key {
 	case "q", "ctrl+c":
-		if m.cancel != nil {
-			m.cancel()
-		}
-		return m, tea.Quit
+		return m.quit()
 	case "w":
 		if m.scanning {
 			return m, nil
@@ -350,31 +414,70 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, tea.Batch(waitForHost(m.results), tick())
 	case "s":
 		m.sortBy = (m.sortBy + 1) % sortModeCount
+		m.reseek()
 	case "enter":
 		rows := m.visibleRows()
-		if m.scanning || len(rows) == 0 || m.selected >= len(rows) {
+		if len(rows) == 0 {
 			return m, nil
 		}
-		h := m.hosts[rows[m.selected]]
+		m.cur.clamp(len(rows))
+		h := m.hosts[rows[m.cur.sel]]
 		if !h.Alive {
 			return m, nil
 		}
 		return m, m.startDetail(h)
 	case "/":
 		m.filtering = true
-		m.filter = ""
 	case "esc":
 		m.filter = ""
-	case "up", "k":
-		if m.selected > 0 {
-			m.selected--
-		}
-	case "down", "j":
-		if m.selected < len(m.visibleRows())-1 {
-			m.selected++
+		m.reseek()
+	default:
+		rows := m.visibleRows()
+		if m.cur.key(key, len(rows), m.pageRows()) && len(rows) > 0 {
+			m.selIP = m.hosts[rows[m.cur.sel]].IP
 		}
 	}
 	return m, nil
+}
+
+// quit stops everything in flight and ends the program.
+func (m *Model) quit() (tea.Model, tea.Cmd) {
+	m.stopWatch()
+	m.stopDetail()
+	if m.cancel != nil {
+		m.cancel()
+	}
+	return m, tea.Quit
+}
+
+// reseek puts the cursor back on the host it was following after anything that
+// can move rows: a new result, a different sort, an edit to the filter. When
+// that host is no longer listed the cursor stays near where it was and adopts
+// whatever is there, so there is always exactly one highlighted row.
+func (m *Model) reseek() {
+	rows := m.visibleRows()
+	at := -1
+	if m.selIP != "" {
+		for vi, i := range rows {
+			if m.hosts[i].IP == m.selIP {
+				at = vi
+				break
+			}
+		}
+	}
+	m.cur.seek(at, len(rows))
+	if len(rows) > 0 {
+		m.selIP = m.hosts[rows[m.cur.sel]].IP
+	}
+}
+
+// pageRows is how many table rows fit: the screen less the header, its blank
+// line, the column titles, the "… n more" line, and the two footer lines.
+func (m *Model) pageRows() int {
+	if n := m.height - 6; n > 3 {
+		return n
+	}
+	return 3
 }
 
 // visibleRows returns indices into m.hosts that pass the filter, sorted.
@@ -383,7 +486,13 @@ func (m *Model) visibleRows() []int {
 	f := strings.ToLower(m.filter)
 	for i, h := range m.hosts {
 		if f != "" {
-			hay := strings.ToLower(h.IP + " " + h.Hostname + " " + h.MAC)
+			// Everything on the row is searchable, including what narc
+			// concluded about it — "new", "gone", "no-icmp" and a port number
+			// are the things one actually filters a sweep by.
+			hay := strings.ToLower(strings.Join([]string{
+				h.IP, h.Hostname, h.MAC, portsString(h.OpenPorts),
+				strings.Join(h.Flags, " "), string(m.diff[h.IP]),
+			}, " "))
 			if !strings.Contains(hay, f) {
 				continue
 			}
@@ -394,9 +503,20 @@ func (m *Model) visibleRows() []int {
 		ha, hb := m.hosts[idx[a]], m.hosts[idx[b]]
 		switch m.sortBy {
 		case sortRTT:
-			return ha.RTT < hb.RTT
+			// A host that did not answer ping has no RTT, not a zero one, so
+			// it sorts after every host that did rather than ahead of them.
+			if ha.ICMP != hb.ICMP {
+				return ha.ICMP
+			}
+			if ha.RTT != hb.RTT {
+				return ha.RTT < hb.RTT
+			}
+			return ipLess(ha.IP, hb.IP)
 		case sortPorts:
-			return len(ha.OpenPorts) > len(hb.OpenPorts)
+			if len(ha.OpenPorts) != len(hb.OpenPorts) {
+				return len(ha.OpenPorts) > len(hb.OpenPorts)
+			}
+			return ipLess(ha.IP, hb.IP)
 		default:
 			return ipLess(ha.IP, hb.IP)
 		}

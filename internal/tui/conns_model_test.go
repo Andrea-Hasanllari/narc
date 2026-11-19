@@ -129,7 +129,7 @@ func TestKeypressDoesNotRebuild(t *testing.T) {
 	if &before[0] != &after[0] {
 		t.Error("cursor movement rebuilt the visible list")
 	}
-	if m.selected != 3 {
-		t.Errorf("selected = %d, want 3", m.selected)
+	if m.cur.sel != 3 {
+		t.Errorf("selected = %d, want 3", m.cur.sel)
 	}
 }
