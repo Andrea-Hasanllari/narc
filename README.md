@@ -1267,8 +1267,9 @@ everything is an anomaly.
 `--json` and `--watch` are mutually exclusive and narc errors rather than
 quietly picking one: the panel is interactive, so there is nothing to pipe.
 
-> **Backends:** local native Linux (`/proc/net/*`) today. Agentless SSH/WinRM
-> remote and an SNMP fallback are on the roadmap.
+> **Backends:** netlink `sock_diag` with `/proc/net/*` as a verified fallback.
+> `conns` is local-only; the agentless SSH path exists today for
+> `baseline save --host` and extending it to `conns` is on the roadmap.
 
 ## Keys (`--watch` panels)
 
