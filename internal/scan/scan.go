@@ -79,8 +79,8 @@ type Host struct {
 	ICMP      bool          `json:"icmp"`
 	RTT       time.Duration `json:"rtt_ns"`
 	Loss      float64       `json:"loss"`
-	OpenPorts []int         `json:"open_ports,omitempty"`
-	Flags     []string      `json:"flags,omitempty"` // anomalies, e.g. "no-icmp", "multi-ip"
+	OpenPorts []int         `json:"open_ports"`
+	Flags     []string      `json:"flags"` // anomalies, e.g. "no-icmp", "multi-ip"
 }
 
 // Options tunes a sweep.
@@ -374,6 +374,44 @@ func tcpProbe(ctx context.Context, ip string, ports []int, timeout time.Duration
 	return open
 }
 
+// FlagARPOnly marks a host narc knows about only because it answered ARP.
+const FlagARPOnly = "arp-only"
+
+// AddARPOnly appends the swept addresses that answered nothing narc sent them —
+// no ping, none of the probed ports — yet answered the kernel's ARP request for
+// them while the sweep was running.
+//
+// That is a device on the wire. To reach any on-link address the kernel must
+// first resolve it, so the sweep itself asks every address on the segment "who
+// has this IP", and a phone or a firewalled laptop that drops everything else
+// still answers that: it has to, or it could not talk to anyone. narc used to
+// read those answers only to decorate hosts it had already found, and so
+// reported fewer devices than the ARP cache it was reading from proved were
+// there.
+//
+// Only an answer newer than the sweep counts. An older entry says the device
+// was here at some point, which is not the claim a sweep makes. Call before
+// Finalize, with the time the sweep started.
+func AddARPOnly(hosts []Host, swept []net.IP, started time.Time) []Host {
+	fresh := confirmedNeighbors(time.Since(started) + time.Second)
+	if len(fresh) == 0 {
+		return hosts
+	}
+	have := make(map[string]bool, len(hosts))
+	for _, h := range hosts {
+		if h.Alive {
+			have[h.IP] = true
+		}
+	}
+	for _, ip := range swept {
+		key := ip.String()
+		if _, ok := fresh[key]; ok && !have[key] {
+			hosts = append(hosts, Host{IP: key, Alive: true, Loss: 100})
+		}
+	}
+	return hosts
+}
+
 // Finalize enriches hosts with MAC addresses from the neighbor table and
 // computes per-host anomaly flags. Call once after a sweep completes.
 //
@@ -394,6 +432,10 @@ func Finalize(hosts []Host) {
 		h.Flags = nil
 		if h.Alive && !h.ICMP && len(h.OpenPorts) > 0 {
 			h.Flags = append(h.Flags, "no-icmp") // firewall/host filtering pings
+		}
+		if h.Alive && !h.ICMP && len(h.OpenPorts) == 0 {
+			// The only way to be alive with neither is AddARPOnly.
+			h.Flags = append(h.Flags, FlagARPOnly)
 		}
 		if h.MAC != "" && len(macToIPs[h.MAC]) > 1 {
 			h.Flags = append(h.Flags, "multi-ip") // same MAC on several IPs (gateway/proxy-arp/dup)
