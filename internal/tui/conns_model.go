@@ -62,6 +62,13 @@ type ConnsModel struct {
 	visible      []conns.Socket
 	visibleValid bool
 
+	// The apps view (v): one row per program, with its socket count history.
+	byApp   bool
+	apps    []conns.App
+	appHist map[string][]int
+	appCur  cursor
+	appSel  string
+
 	width, height int
 }
 
@@ -116,6 +123,7 @@ func (m *ConnsModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		} else {
 			m.err = nil
 			m.report = msg.report
+			m.noteApps(msg.report)
 			m.invalidateVisible()
 			m.reseek()
 		}
@@ -185,11 +193,17 @@ func (m *ConnsModel) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 	}
 
+	if m.byApp && m.appsKey(key) {
+		return m, nil
+	}
 	switch key {
 	case "q", "ctrl+c":
 		return m, tea.Quit
 	case "?":
 		m.showHelp = true
+	case "v":
+		m.byApp = !m.byApp
+		m.inspecting = false
 	case "a":
 		m.flaggedOnly = !m.flaggedOnly
 		m.invalidateVisible()
@@ -340,6 +354,9 @@ func (m *ConnsModel) Capturing() bool { return m.filtering }
 // SelectedTarget is the far end of the socket under the cursor, for `why`.
 // A listening socket has no far end, and ok is false.
 func (m *ConnsModel) SelectedTarget() (host string, port int, ok bool) {
+	if m.byApp {
+		return "", 0, false
+	}
 	s, found := m.selectedSocket()
 	if !found || s.RemoteAddr == "" || s.RemotePort == 0 {
 		return "", 0, false

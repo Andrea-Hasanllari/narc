@@ -152,79 +152,47 @@ func printConns(r *conns.Report, flaggedOnly, all bool) {
 	printPressure(r)
 }
 
-// procRow is one line of the summary: a process, or the sockets nobody owns.
-type procRow struct {
-	name    string
-	pid     int
-	unit    string
-	total   int
-	flagged int
-	states  map[string]int
-	peers   map[string]int
-}
-
 func printConnsSummary(r *conns.Report) {
-	rows := map[string]*procRow{}
-	for _, s := range r.Sockets {
-		key := fmt.Sprintf("%s/%d", s.Process, s.PID)
-		row := rows[key]
-		if row == nil {
-			row = &procRow{name: s.Process, pid: s.PID, unit: s.Unit,
-				states: map[string]int{}, peers: map[string]int{}}
-			rows[key] = row
-		}
-		row.total++
-		row.states[s.State]++
-		if len(s.Flags) > 0 {
-			row.flagged++
-		}
-		if s.RemoteAddr != "" {
-			row.peers[s.RemoteAddr]++
-		}
-	}
-	list := make([]*procRow, 0, len(rows))
-	for _, row := range rows {
-		list = append(list, row)
-	}
-	// Flagged first, then the busiest; sockets with no owner last, because
-	// they are the ones there is nothing to do about.
-	sort.Slice(list, func(i, j int) bool {
-		a, b := list[i], list[j]
-		if (a.flagged > 0) != (b.flagged > 0) {
-			return a.flagged > 0
-		}
-		if (a.pid == 0) != (b.pid == 0) {
-			return b.pid == 0
-		}
-		if a.total != b.total {
-			return a.total > b.total
-		}
-		return a.name < b.name
-	})
-
 	tw := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "\nPROCESS\tPID\tSOCKETS\tSTATES\tTOP PEER\tFLAGGED")
-	for _, row := range list {
-		name := row.name
-		if row.pid == 0 {
+	fmt.Fprintln(tw, "\nPROCESS\tPIDS\tSOCKETS\tSTATES\tTOP PEER\tFLAGGED")
+	for _, a := range conns.ByApp(r.Sockets) {
+		name := a.Name
+		if name == "" {
 			// TIME_WAIT sockets outlive their process, and without root another
 			// user's sockets cannot be attributed. Both land here; say so
 			// rather than print a dash that reads like a parsing failure.
 			name = "(no owner)"
-		} else if strings.HasSuffix(row.unit, ".service") {
+		} else if strings.HasSuffix(a.Unit, ".service") {
 			// Only a service is named: it is the thing `systemctl restart`
 			// takes. A session or app scope is where the process happens to
 			// live, and printing it just widens the table.
-			name += " [" + row.unit + "]"
+			name += " [" + a.Unit + "]"
 		}
 		flagged := ""
-		if row.flagged > 0 {
-			flagged = strconv.Itoa(row.flagged)
+		if a.Flagged > 0 {
+			flagged = strconv.Itoa(a.Flagged)
 		}
 		fmt.Fprintf(tw, "%s\t%s\t%d\t%s\t%s\t%s\n",
-			name, pidStr(row.pid), row.total, countsCSV(row.states, 3), topCount(row.peers), flagged)
+			name, pidList(a.PIDs, 2), a.Total, countsCSV(a.States, 3), topCount(a.Peers), flagged)
 	}
 	tw.Flush()
+}
+
+// pidList shows the first n pids and folds the rest: one app with forty
+// renderer processes must not widen the table.
+func pidList(pids []int, n int) string {
+	if len(pids) == 0 {
+		return "-"
+	}
+	parts := make([]string, 0, n+1)
+	for i, p := range pids {
+		if i == n {
+			parts = append(parts, fmt.Sprintf("+%d", len(pids)-n))
+			break
+		}
+		parts = append(parts, strconv.Itoa(p))
+	}
+	return strings.Join(parts, ",")
 }
 
 // countsCSV renders a tally largest-first, keeping the first n and folding the

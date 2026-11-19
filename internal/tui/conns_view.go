@@ -94,6 +94,12 @@ func (m *ConnsModel) render() string {
 		return b.String()
 	}
 
+	if m.byApp {
+		b.WriteString(m.appsTable())
+		b.WriteString(m.connsPressure())
+		b.WriteString(m.connsFooter())
+		return b.String()
+	}
 	b.WriteString(m.connsTable())
 	b.WriteString(m.connsInspect())
 	b.WriteString(m.connsPressure())
@@ -375,6 +381,7 @@ func (m *ConnsModel) connsHelp() string {
 		{"PgUp PgDn", "move a page (ctrl+u / ctrl+d: half)"},
 		{"g G", "first / last row"},
 		{"enter", "inspect: owner, queues, kernel tcp_info"},
+		{"v", "by app: one row per program, socket count over time"},
 		{"a", "flagged sockets only / all"},
 		{"t", "list TIME_WAIT sockets / count them"},
 		{"s", "sort: process → state → remote → rtt"},
@@ -474,7 +481,11 @@ func (m *ConnsModel) connsFooter() string {
 	if m.filter != "" {
 		note = cYellow.Render("filter='"+m.filter+"'") + "  "
 	}
-	keys := []string{"enter inspect", allLabel, "/ filter", "s sort:" + m.sortBy.String(), "t time-wait", pauseLabel, "? help", "q quit"}
+	if m.byApp {
+		keys := []string{"enter its sockets", "v sockets", pauseLabel, "? help", "q quit"}
+		return "\n" + cDim.Render(fitHints(keys, m.width-1))
+	}
+	keys := []string{"enter inspect", "v by app", allLabel, "/ filter", "s sort:" + m.sortBy.String(), "t time-wait", pauseLabel, "? help", "q quit"}
 	return "\n" + note + cDim.Render(fitHints(keys, m.width-1-ansi.StringWidth(note)))
 }
 
