@@ -90,8 +90,8 @@ type Session struct {
 	XactAge   time.Duration `json:"xact_age_ns"`     // time in the current transaction
 	QueryAge  time.Duration `json:"query_age_ns"`    // time the current query has run
 	Query     string        `json:"query,omitempty"`
-	BlockedBy []int         `json:"blocked_by,omitempty"` // PIDs holding locks this session waits on
-	Flags     []string      `json:"flags,omitempty"`      // per-session anomalies
+	BlockedBy []int         `json:"blocked_by"` // PIDs holding locks this session waits on
+	Flags     []string      `json:"flags"`      // per-session anomalies
 }
 
 // BlockingChain is a "who blocks whom" edge derived from the lock graph.
@@ -133,11 +133,11 @@ type Report struct {
 	Version     string          `json:"version,omitempty"` // server version banner
 	CollectedAt time.Time       `json:"collected_at"`
 	Uptime      time.Duration   `json:"uptime_ns"`
-	Sessions    []Session       `json:"sessions,omitempty"`
-	Blocking    []BlockingChain `json:"blocking,omitempty"`
-	Prepared    []PreparedXact  `json:"prepared,omitempty"`
-	Replicas    []ReplicaState  `json:"replicas,omitempty"`
-	Flags       []string        `json:"flags,omitempty"` // report-level red-flag summary
+	Sessions    []Session       `json:"sessions"`
+	Blocking    []BlockingChain `json:"blocking"`
+	Prepared    []PreparedXact  `json:"prepared"`
+	Replicas    []ReplicaState  `json:"replicas"`
+	Flags       []string        `json:"flags"` // report-level red-flag summary
 }
 
 // Collector connects to one database and produces a Report. Implementations

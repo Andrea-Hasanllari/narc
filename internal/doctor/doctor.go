@@ -76,16 +76,16 @@ type Report struct {
 	Iface     string        `json:"iface,omitempty"`
 	Subnet    string        `json:"subnet,omitempty"`
 	Gateway   string        `json:"gateway,omitempty"`
-	Resolvers []string      `json:"resolvers,omitempty"`
+	Resolvers []string      `json:"resolvers"`
 	StartedAt time.Time     `json:"started_at"`
 	Elapsed   time.Duration `json:"elapsed_ns"`
 	Findings  []Finding     `json:"findings"`
 	// OK lists the checks that passed, so a clean run says something rather than
 	// nothing — "narc looked at these and they're fine" is the reassurance a
 	// person on an incident call actually needs.
-	OK []string `json:"ok,omitempty"`
+	OK []string `json:"ok"`
 	// Skipped explains checks narc could not run, so absence never reads as health.
-	Skipped []string `json:"skipped,omitempty"`
+	Skipped []string `json:"skipped"`
 
 	mu sync.Mutex
 }
@@ -166,7 +166,10 @@ func Run(ctx context.Context, opts Options) *Report {
 	ctx, cancel := context.WithTimeout(ctx, opts.Timeout)
 	defer cancel()
 
-	r := &Report{StartedAt: time.Now()}
+	// Findings starts non-nil so a clean run marshals as "findings": [] rather
+	// than null — README's `jq '.findings[]'` example errors on null, and
+	// `narc subnet --json` already makes the same promise.
+	r := &Report{StartedAt: time.Now(), Findings: []Finding{}}
 	r.Host = hostname()
 	locateNetwork(r) // fills Iface/Subnet/Gateway/Resolvers for the checks below
 

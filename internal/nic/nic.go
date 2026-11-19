@@ -172,9 +172,9 @@ type Report struct {
 	CollectedAt time.Time     `json:"collected_at"`
 	Interval    time.Duration `json:"interval_ns"`
 	Links       []Link        `json:"links"`
-	Deltas      []Delta       `json:"deltas,omitempty"`
-	Findings    []Finding     `json:"findings,omitempty"`
-	Skipped     []string      `json:"skipped,omitempty"`
+	Deltas      []Delta       `json:"deltas"`
+	Findings    []Finding     `json:"findings"`
+	Skipped     []string      `json:"skipped"`
 }
 
 // Options tunes collection and the thresholds.

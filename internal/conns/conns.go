@@ -50,7 +50,7 @@ type Socket struct {
 	PID        int      `json:"pid,omitempty"`
 	Process    string   `json:"process,omitempty"`
 	Unit       string   `json:"unit,omitempty"`   // owning systemd unit, via the socket's cgroup
-	Flags      []string `json:"flags,omitempty"`  // per-socket anomalies
+	Flags      []string `json:"flags"`            // per-socket anomalies
 	Remedy     string   `json:"remedy,omitempty"` // copy-pasteable fix — NOT executed by narc
 
 	// Info is the kernel's own view of a TCP connection's health, from
@@ -116,7 +116,7 @@ type ProcPressure struct {
 	CloseWait   int      `json:"close_wait,omitempty"`
 	SynSent     int      `json:"syn_sent,omitempty"`
 	Established int      `json:"established,omitempty"`
-	Flags       []string `json:"flags,omitempty"`
+	Flags       []string `json:"flags"`
 	Remedy      string   `json:"remedy,omitempty"`
 }
 
@@ -124,9 +124,9 @@ type ProcPressure struct {
 type Report struct {
 	Host        string         `json:"host,omitempty"`
 	CollectedAt time.Time      `json:"collected_at"`
-	Sockets     []Socket       `json:"sockets,omitempty"`
-	Pressure    []ProcPressure `json:"pressure,omitempty"` // flagged processes
-	Flags       []string       `json:"flags,omitempty"`    // report-level red-flag summary
+	Sockets     []Socket       `json:"sockets"`
+	Pressure    []ProcPressure `json:"pressure"` // flagged processes
+	Flags       []string       `json:"flags"`    // report-level red-flag summary
 }
 
 // Options tunes what counts as a red flag and what to include.

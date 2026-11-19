@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/Andrea-Hasanllari/narc/internal/jsonout"
 	"net"
 	"os"
 	"path/filepath"
@@ -80,7 +81,7 @@ func Save(cidr string, hosts []scan.Host) error {
 		return err
 	}
 	snap := Snapshot{CIDR: cidr, Time: time.Now(), Hosts: hosts}
-	data, err := json.MarshalIndent(snap, "", "  ")
+	data, err := jsonout.Marshal(snap)
 	if err != nil {
 		return err
 	}
@@ -620,7 +621,7 @@ func plural(n int) string {
 type Delta struct {
 	IP     string   `json:"ip"`
 	Change Change   `json:"change"`
-	Lines  []string `json:"lines,omitempty"` // plain English; empty for NEW and GONE
+	Lines  []string `json:"lines"` // plain English; empty for NEW and GONE
 }
 
 // Compare produces the full per-host difference between two stored snapshots,

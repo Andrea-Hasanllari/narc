@@ -69,7 +69,7 @@ type MTU struct {
 // ResolverAnswer is one resolver's opinion of where the target lives.
 type ResolverAnswer struct {
 	Server string   `json:"server"`
-	Addrs  []string `json:"addrs,omitempty"`
+	Addrs  []string `json:"addrs"`
 	Err    string   `json:"err,omitempty"`
 }
 
@@ -77,16 +77,16 @@ type ResolverAnswer struct {
 type Report struct {
 	Target    string           `json:"target"`
 	IP        string           `json:"ip,omitempty"`
-	Hops      []Hop            `json:"hops,omitempty"`
+	Hops      []Hop            `json:"hops"`
 	MTU       MTU              `json:"mtu"`
-	Resolvers []ResolverAnswer `json:"resolvers,omitempty"`
+	Resolvers []ResolverAnswer `json:"resolvers"`
 	// Disagree is set when two resolvers answer with different address sets. A
 	// split-horizon DNS handing out the wrong half is a genuine and very
 	// confusing outage: everything is up, and half the clients can't find it.
 	Disagree  bool          `json:"disagree"`
 	StartedAt time.Time     `json:"started_at"`
 	Elapsed   time.Duration `json:"elapsed_ns"`
-	Skipped   []string      `json:"skipped,omitempty"`
+	Skipped   []string      `json:"skipped"`
 }
 
 // Options tunes a walk.

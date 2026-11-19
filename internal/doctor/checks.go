@@ -38,7 +38,7 @@ type Location struct {
 	Iface     string   `json:"iface,omitempty"`
 	Subnet    string   `json:"subnet,omitempty"`
 	Gateway   string   `json:"gateway,omitempty"`
-	Resolvers []string `json:"resolvers,omitempty"`
+	Resolvers []string `json:"resolvers"`
 }
 
 // Locate reads this host's position on the network.

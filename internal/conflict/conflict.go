@@ -81,8 +81,8 @@ type Report struct {
 	Iface       string        `json:"iface,omitempty"`
 	Subnet      string        `json:"subnet,omitempty"`
 	Neighbors   int           `json:"neighbors"`
-	Findings    []Finding     `json:"findings,omitempty"`
-	Skipped     []string      `json:"skipped,omitempty"`
+	Findings    []Finding     `json:"findings"`
+	Skipped     []string      `json:"skipped"`
 }
 
 // Options tunes the observation.

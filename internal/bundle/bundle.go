@@ -37,6 +37,7 @@ import (
 	"compress/gzip"
 	"encoding/json"
 	"fmt"
+	"github.com/Andrea-Hasanllari/narc/internal/jsonout"
 	"io"
 	"net"
 	"regexp"
@@ -132,7 +133,7 @@ func redactionPolicy(redact bool) string {
 
 // AddJSON marshals v, applies the redaction pass, and files it under name.
 func (b *Builder) AddJSON(name string, v any) error {
-	raw, err := json.MarshalIndent(v, "", "  ")
+	raw, err := jsonout.Marshal(v)
 	if err != nil {
 		return err
 	}
