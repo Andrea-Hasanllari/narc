@@ -555,6 +555,15 @@ func intsCSV(v []int) string {
 func (w *walk) probeTLS(det *hostdetail.Report) Layer {
 	l := Layer{Name: LayerTLS, Subject: portSubject(w.target.Port)}
 	if len(det.Certs) == 0 {
+		if w.target.IsAddr && conventionalTLSPort(w.target.Port) {
+			// Reached by address, narc sends no SNI, and a server hosting many
+			// names — every CDN — refuses a handshake that does not say which
+			// one it wants. "not TLS" would be a confident wrong answer about
+			// a port that almost certainly is.
+			l.Status, l.Subject = Skipped, "—"
+			l.Detail = "no handshake by address: no name (SNI) to send, and servers that host many sites refuse that — ask by hostname"
+			return l
+		}
 		l.Status, l.Subject, l.Detail = NA, "—", "not TLS"
 		return l
 	}
@@ -1176,4 +1185,15 @@ func plural(n int) string {
 		return ""
 	}
 	return "s"
+}
+
+// conventionalTLSPort is a port that speaks TLS from the first byte by
+// convention, so a failed handshake there is a failed handshake, not a
+// plaintext service.
+func conventionalTLSPort(p int) bool {
+	switch p {
+	case 443, 8443, 465, 563, 636, 853, 989, 990, 992, 993, 994, 995, 5061, 5671, 6443, 6697, 8883:
+		return true
+	}
+	return false
 }
