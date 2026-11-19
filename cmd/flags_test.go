@@ -211,3 +211,25 @@ func TestNameArg(t *testing.T) {
 		}
 	}
 }
+
+func TestWrapLines(t *testing.T) {
+	text := "the host is up and answering pings, but tcp/12345 is being dropped. this is a firewall"
+	got := wrapLines(text, 40, 40)
+	for _, l := range got {
+		if len(l) > 40 {
+			t.Errorf("line %q is %d wide", l, len(l))
+		}
+	}
+	if strings.Join(got, " ") != text {
+		t.Errorf("wrapping lost or changed words: %q", got)
+	}
+	// A long command is kept whole so it can still be copied.
+	cmd := "iptables -t mangle -A FORWARD -p tcp --syn -j TCPMSS --set-mss 1244"
+	got = wrapLines("clamp MSS: "+strings.ReplaceAll(cmd, " ", " "), 20, 20)
+	if len(got) != 2 {
+		t.Errorf("an unbreakable word should get its own line, got %q", got)
+	}
+	if got := wrapLines("short", 0, 0); len(got) != 1 {
+		t.Errorf("width 0 means no wrapping, got %q", got)
+	}
+}

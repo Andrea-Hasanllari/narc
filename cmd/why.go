@@ -134,7 +134,7 @@ func printWhy(r *why.Report) {
 			wLayer.Render(pad3(l.Name)), dDim.Render(padRight(subject, 34)), mark, whyDetail(l))
 
 		if l.Finding != nil {
-			fmt.Printf("        %s %s\n", dRemedy.Render("→"), dRemedy.Render(l.Finding.Remedy))
+			printWrapped("        "+dRemedy.Render("→")+" ", 10, l.Finding.Remedy, dRemedy)
 		}
 		for _, f := range l.Extra {
 			fmt.Printf("        %s %s\n", dDim.Render("·"), dDim.Render(f.Title))
@@ -149,7 +149,7 @@ func printWhy(r *why.Report) {
 	case r.ExitCode() == 1:
 		lead, style = dYellow.Render("⚠"), dYellow
 	}
-	fmt.Printf("%s %s %s\n", lead, dDim.Render("verdict:"), style.Render(wVerdict.Render(r.Verdict)))
+	printWrapped(lead+" "+dDim.Render("verdict:")+" ", 11, r.Verdict, style.Inherit(wVerdict))
 }
 
 // whyDetail is the right-hand column: the finding's title when something is

@@ -179,8 +179,8 @@ func printPath(r *path.Report) {
 		fmt.Println()
 		switch {
 		case r.MTU.Blackhole:
-			fmt.Printf("%s %s %s\n", dRed.Render("✗"), dLabel("MTU"), dRed.Render(r.MTU.Detail))
-			fmt.Printf("      %s %s\n", dRemedy.Render("→"), dRemedy.Render(mtuRemedy(r.MTU)))
+			printWrapped(dRed.Render("✗")+" "+dLabel("MTU")+" ", 8, r.MTU.Detail, dRed)
+			printWrapped("      "+dRemedy.Render("→")+" ", 8, mtuRemedy(r.MTU), dRemedy)
 		case r.MTU.Signalled != 0 && r.MTU.Measured < r.MTU.Interface:
 			fmt.Printf("%s %s %s\n", dYellow.Render("⚠"), dLabel("MTU"), dYellow.Render(r.MTU.Detail))
 		default:

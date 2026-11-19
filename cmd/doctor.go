@@ -112,9 +112,9 @@ func printDoctor(r *doctor.Report, quiet bool) {
 		fmt.Printf("%s  %s  %s\n",
 			dDim.Render(fmt.Sprintf("%2d", i+1)), severityBadge(f.Severity), f.Title)
 		if f.Detail != "" {
-			fmt.Printf("      %s\n", dDim.Render(f.Detail))
+			printWrapped("      ", 6, f.Detail, dDim)
 		}
-		fmt.Printf("      %s %s\n", dRemedy.Render("→"), dRemedy.Render(f.Remedy))
+		printWrapped("      "+dRemedy.Render("→")+" ", 8, f.Remedy, dRemedy)
 	}
 
 	if quiet {

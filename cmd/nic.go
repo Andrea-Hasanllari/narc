@@ -183,12 +183,12 @@ func printNic(r *nic.Report) {
 		fmt.Printf("%2d  %s %s %s\n", i+1, mark,
 			padRight(style.Render(f.Severity.String()), 9), f.Title)
 		if f.Detail != "" {
-			fmt.Printf("      %s\n", dDim.Render(f.Detail))
+			printWrapped("      ", 6, f.Detail, dDim)
 		}
 		if f.Evidence != "" {
 			fmt.Printf("      %s\n", dDim.Render("evidence: "+f.Evidence))
 		}
-		fmt.Printf("      %s %s\n", dRemedy.Render("→"), dRemedy.Render(f.Remedy))
+		printWrapped("      "+dRemedy.Render("→")+" ", 8, f.Remedy, dRemedy)
 	}
 
 	if len(r.Skipped) > 0 {
