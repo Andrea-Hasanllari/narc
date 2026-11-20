@@ -21,10 +21,6 @@ import (
 // week carries that forever — so these checks read the counters twice and
 // judge only what changed in between (F20).
 
-// procRoot is where the kernel's tables are read from; tests point it at a
-// fixture tree.
-var procRoot = "/proc"
-
 // sampleWindow is how long the counters are watched. One second keeps doctor
 // near its one-second run; the window is long enough to catch a queue that is
 // overflowing now, which is the case that matters.
@@ -92,6 +88,10 @@ func readProcTable(path string) (map[string]map[string]uint64, error) {
 // checkTCPCounters samples the counters across the window and judges both the
 // listen queues and the retransmit rate from the one pair of readings.
 func checkTCPCounters(ctx context.Context, r *Report, _ Options) {
+	if procRoot == "" {
+		r.skip("TCP counters: read from /proc/net, which only Linux has")
+		return
+	}
 	before, err := readTCPCounters()
 	if err != nil {
 		r.skip("TCP counters: %v", err)
@@ -250,6 +250,9 @@ func ratio(a, b uint64) float64 {
 // in a log nobody is reading). Existing connections keep working, which is
 // what makes it so confusing.
 func checkConntrack(_ context.Context, r *Report, _ Options) {
+	if procRoot == "" {
+		return // netfilter is Linux's; there is no table to fill
+	}
 	count, err1 := readUint(filepath.Join(procRoot, "sys/net/netfilter/nf_conntrack_count"))
 	limit, err2 := readUint(filepath.Join(procRoot, "sys/net/netfilter/nf_conntrack_max"))
 	if err1 != nil || err2 != nil || limit == 0 {

@@ -6,7 +6,6 @@ import (
 	"net"
 	"os"
 	"sort"
-	"strconv"
 	"strings"
 )
 
@@ -148,33 +147,6 @@ func judgeMTU(e egress, fam string) (Finding, bool) {
 				"ip link set %s mtu 1500. If large downloads stall, check the path: narc path <host>", e.iface)), true
 	}
 	return Finding{}, false
-}
-
-// defaultRoutes4 lists every IPv4 default route in the main table, including
-// the gatewayless ones a point-to-point tunnel installs.
-func defaultRoutes4() []defRoute {
-	data, err := os.ReadFile("/proc/net/route")
-	if err != nil {
-		return nil
-	}
-	var out []defRoute
-	for i, line := range strings.Split(string(data), "\n") {
-		f := strings.Fields(line)
-		if i == 0 || len(f) < 8 || f[1] != "00000000" || f[7] != "00000000" {
-			continue
-		}
-		flags, _ := strconv.ParseUint(f[3], 16, 32)
-		if flags&0x1 == 0 { // RTF_UP
-			continue
-		}
-		metric, err := strconv.Atoi(f[6])
-		if err != nil {
-			continue
-		}
-		gw, _ := decodeLEHexIP(f[2])
-		out = append(out, defRoute{iface: f[0], gw: gw, metric: metric})
-	}
-	return out
 }
 
 // egressFor asks the kernel which interface a packet to addr would leave by.
