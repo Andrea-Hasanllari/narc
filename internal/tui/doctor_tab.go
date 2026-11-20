@@ -351,7 +351,7 @@ func (m *DoctorModel) liveLines(w int) []string {
 		if last, ok := hist.last(); ok {
 			now = "lost"
 			if last.Up {
-				now = last.RTT.Truncate(100 * time.Microsecond).String()
+				now = rttString(last.RTT, 100*time.Microsecond)
 			}
 		}
 		head := cHead.Render(pad(label, 8)) + cDim.Render(pad(ip, 16))

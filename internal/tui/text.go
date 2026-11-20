@@ -3,6 +3,7 @@ package tui
 import (
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/charmbracelet/x/ansi"
 )
@@ -111,3 +112,13 @@ func clampFrame(frame string, w, h int) string {
 
 // textWidth is the width of s in terminal cells, ignoring escape codes.
 func textWidth(s string) int { return ansi.StringWidth(s) }
+
+// rttString truncates a round trip to unit for display, and says "<100µs"
+// rather than "0s" when it is shorter than that. The local host answers in a
+// few microseconds, and "0s" read as a measurement of nothing (TUI-07).
+func rttString(d, unit time.Duration) string {
+	if d > 0 && d < unit {
+		return "<" + unit.String()
+	}
+	return d.Truncate(unit).String()
+}

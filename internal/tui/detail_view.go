@@ -68,7 +68,7 @@ func (m *Model) detailIdentitySection(h scan.Host) string {
 	}
 	icmp := cDim.Render("no")
 	if h.ICMP {
-		icmp = cGreen.Render(fmt.Sprintf("yes  %s", h.RTT.Truncate(10*time.Microsecond)))
+		icmp = cGreen.Render(fmt.Sprintf("yes  %s", rttString(h.RTT, 10*time.Microsecond)))
 	}
 	var b strings.Builder
 	b.WriteString(cHead.Render(pad("IP", 9)) + pad(h.IP, 22) + cHead.Render(pad("MAC", 6)) + mac + "\n")
@@ -103,7 +103,7 @@ func (m *Model) detailLatencySection() string {
 	last, _ := m.detailHist.last()
 	rtt := "-"
 	if last.Up {
-		rtt = last.RTT.Truncate(100 * time.Microsecond).String()
+		rtt = rttString(last.RTT, 100*time.Microsecond)
 	}
 	lossStr := fmt.Sprintf("%.0f%%", loss)
 	if loss > 0 {

@@ -3,6 +3,7 @@ package tui
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/charmbracelet/x/ansi"
 )
@@ -134,5 +135,21 @@ func TestHighlightUnknownWidth(t *testing.T) {
 	got := highlightWith("10.0.0.5", -1, on, off)
 	if ansi.Strip(got) != "10.0.0.5" {
 		t.Errorf("got %q, want the row intact", got)
+	}
+}
+
+func TestRTTStringNeverZero(t *testing.T) {
+	for _, c := range []struct {
+		d, unit time.Duration
+		want    string
+	}{
+		{4 * time.Microsecond, 100 * time.Microsecond, "<100µs"},
+		{40 * time.Microsecond, 10 * time.Microsecond, "40µs"},
+		{1234 * time.Microsecond, 100 * time.Microsecond, "1.2ms"},
+		{0, 100 * time.Microsecond, "0s"}, // no reply is not "<100µs"
+	} {
+		if got := rttString(c.d, c.unit); got != c.want {
+			t.Errorf("rttString(%v, %v) = %q, want %q", c.d, c.unit, got, c.want)
+		}
 	}
 }

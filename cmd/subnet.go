@@ -268,7 +268,7 @@ func printSweep(cidr string, hosts []scan.Host, prev *snapshot.Snapshot) {
 	for _, h := range hosts {
 		rtt := "-"
 		if h.ICMP {
-			rtt = h.RTT.Truncate(10 * time.Microsecond).String()
+			rtt = rttLabel(h.RTT)
 		}
 		ports := make([]string, len(h.OpenPorts))
 		for i, p := range h.OpenPorts {
@@ -351,4 +351,12 @@ func parsePorts(csv string) ([]int, error) {
 		add(n)
 	}
 	return out, nil
+}
+
+// rttLabel is the RTT cell: never "0s" for a reply faster than the unit shown.
+func rttLabel(d time.Duration) string {
+	if d > 0 && d < 10*time.Microsecond {
+		return "<10µs"
+	}
+	return d.Truncate(10 * time.Microsecond).String()
 }

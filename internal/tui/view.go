@@ -239,7 +239,7 @@ func (m *Model) rowString(i int, cols []col) string {
 
 	rtt := "-"
 	if h.ICMP {
-		rtt = h.RTT.Truncate(10 * time.Microsecond).String()
+		rtt = rttString(h.RTT, 10*time.Microsecond)
 	}
 
 	host := h.Hostname
@@ -500,7 +500,7 @@ func (m *Model) watchRow(h scan.Host, heatW int) string {
 
 	rtt := "-"
 	if hasLast && last.Up {
-		rtt = last.RTT.Truncate(100 * time.Microsecond).String()
+		rtt = rttString(last.RTT, 100*time.Microsecond)
 	}
 
 	statCol := dot + strings.Repeat(" ", wStat-1)
