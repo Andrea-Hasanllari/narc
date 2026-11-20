@@ -8,6 +8,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/Andrea-Hasanllari/narc/internal/oui"
 	"github.com/Andrea-Hasanllari/narc/internal/scan"
 	"github.com/Andrea-Hasanllari/narc/internal/snapshot"
 )
@@ -41,6 +42,7 @@ const (
 	wHost  = 22
 	wSrc   = 5
 	wMAC   = 17
+	wVend  = 16
 	wRTT   = 8
 	wPorts = 22
 )
@@ -127,6 +129,7 @@ const (
 	cHost
 	cSrc
 	cMAC
+	cVendor
 	cRTT
 	cPorts
 	cFlags
@@ -148,16 +151,18 @@ func (m *Model) layout(rows []int) []col {
 	}
 	cols := []col{
 		cStat: {"", 1}, cIP: {"IP", wIP}, cHost: {"HOSTNAME", wHost}, cSrc: {"SRC", wSrc},
-		cMAC: {"MAC", wMAC}, cRTT: {"RTT", wRTT}, cPorts: {"PORTS", wPorts}, cFlags: {"FLAGS", flagsW},
+		cMAC: {"MAC", wMAC}, cVendor: {"VENDOR", wVend}, cRTT: {"RTT", wRTT}, cPorts: {"PORTS", wPorts}, cFlags: {"FLAGS", flagsW},
 	}
 	avail := m.width - 1 // the selection bar stops one short of the edge
 	if m.width <= 0 {
 		return cols // size not known yet; draw at full width
 	}
 	// What is given up, in order: where a name came from, then width on the
-	// name and the port list, then the MAC, and only at the very end latency.
+	// name, the port list and the vendor, then the MAC, and only at the very
+	// end latency. The vendor outlives the MAC: "Raspberry Pi" says which
+	// device it is to a person, and the MAC is one Enter away in the detail.
 	return fitColumns(cols, avail, []struct{ col, w int }{
-		{cSrc, 0}, {cHost, 16}, {cPorts, 12}, {cHost, 12}, {cMAC, 0}, {cPorts, 8}, {cRTT, 0}, {cHost, 8},
+		{cSrc, 0}, {cHost, 16}, {cPorts, 12}, {cVendor, 12}, {cHost, 12}, {cMAC, 0}, {cPorts, 8}, {cVendor, 0}, {cRTT, 0}, {cHost, 8},
 	})
 }
 
@@ -260,16 +265,25 @@ func (m *Model) rowString(i int, cols []col) string {
 	if mac == "" {
 		mac = "—"
 	}
+	vendor := cDim.Render(pad("—", cols[cVendor].w))
+	switch h.Vendor {
+	case "":
+	case oui.Randomized:
+		vendor = cDim.Render(pad(h.Vendor, cols[cVendor].w)) // a private address: not a maker
+	default:
+		vendor = pad(h.Vendor, cols[cVendor].w)
+	}
 
 	return joinCols(cols, []string{
-		cStat:  dot,
-		cIP:    pad(h.IP, cols[cIP].w),
-		cHost:  hostCell,
-		cSrc:   srcCell,
-		cMAC:   pad(mac, cols[cMAC].w),
-		cRTT:   pad(rtt, cols[cRTT].w),
-		cPorts: pad(portsString(h.OpenPorts), cols[cPorts].w),
-		cFlags: m.flagsString(h),
+		cStat:   dot,
+		cIP:     pad(h.IP, cols[cIP].w),
+		cHost:   hostCell,
+		cSrc:    srcCell,
+		cMAC:    pad(mac, cols[cMAC].w),
+		cVendor: vendor,
+		cRTT:    pad(rtt, cols[cRTT].w),
+		cPorts:  pad(portsString(h.OpenPorts), cols[cPorts].w),
+		cFlags:  m.flagsString(h),
 	})
 }
 

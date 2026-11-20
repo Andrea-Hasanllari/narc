@@ -26,6 +26,11 @@ may still change; anything that would break a script is called out explicitly.
 - **`narc conflicts`** — duplicate addresses, an address of this host answered by
   something else, and devices on this wire from another network. Reads the ARP
   cache; sends nothing. Recognises VRRP/HSRP/CARP failover and does not alarm on it.
+- **MAC vendors.** Sweeps name who made each device from an embedded copy of
+  IEEE's MA-L registry ("Raspberry Pi", "Tuya Smart"), and call a private,
+  locally administered address "randomized" — which is most phones now. Shown
+  in the Hosts tab (where it outlives the MAC column at 80 columns), the host
+  detail, `narc subnet`'s table, and `.vendor` in JSON.
 - **`narc doctor` sees past the gateway.** The uplink (tcp/443 to two anycast
   addresses), broken IPv6, listen-queue overflows naming the full listener, TCP
   retransmit rate, conntrack fill and the Wi-Fi link (signal, rate, retries via

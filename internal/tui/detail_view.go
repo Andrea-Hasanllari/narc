@@ -63,6 +63,8 @@ func (m *Model) detailIdentitySection(h scan.Host) string {
 	mac := h.MAC
 	if mac == "" {
 		mac = "—"
+	} else if h.Vendor != "" {
+		mac += cDim.Render("  " + h.Vendor)
 	}
 	icmp := cDim.Render("no")
 	if h.ICMP {

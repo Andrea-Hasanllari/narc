@@ -35,6 +35,8 @@ import (
 	"time"
 
 	"github.com/Andrea-Hasanllari/narc/internal/scan"
+
+	"github.com/Andrea-Hasanllari/narc/internal/oui"
 )
 
 // Severity mirrors doctor's levels without importing it.
@@ -230,7 +232,7 @@ func analyzeDuplicates(samples []Sample, o Options, r *Report) {
 				"The symptom is intermittent, unrepeatable loss that follows no pattern — connections that work, " +
 				"then don't, then do. It is the classic result of configuring a replacement device from a photograph of the old one.",
 			Evidence: fmt.Sprintf("MACs %s on %s, all within %s",
-				strings.Join(distinct, " and "), w.dev, window),
+				strings.Join(withVendors(distinct), " and "), w.dev, window),
 			Remedy: fmt.Sprintf("find both devices and change one: `ip neigh show %s` here, then the switch's "+
 				"MAC-address table to get the port for each. Check the DHCP server for a static lease that "+
 				"overlaps a hand-configured address — that is the usual cause", ip),
@@ -260,8 +262,8 @@ func analyzeLocalClaims(last Sample, o Options, r *Report) {
 			Title:    fmt.Sprintf("%s is this host's own address, and something else is answering for it", n.IP),
 			Detail:   "another device on this segment is configured with an address that belongs to this machine. Both will see traffic disappear unpredictably.",
 			Evidence: fmt.Sprintf("ARP entry for our own %s → %s on %s", n.IP, n.MAC, n.Device),
-			Remedy: fmt.Sprintf("identify the other device by its MAC (%s) via the switch's MAC-address table, "+
-				"and change whichever of the two is wrong", n.MAC),
+			Remedy: fmt.Sprintf("identify the other device by its MAC, %s, in the switch's MAC-address table, "+
+				"and change whichever of the two is wrong", withVendor(n.MAC)),
 		})
 	}
 }
@@ -395,4 +397,21 @@ func (r *Report) Worst() (Severity, bool) {
 		return Info, false
 	}
 	return r.Findings[0].Severity, true
+}
+
+// withVendor appends who made the device, when the registry knows: "the other
+// device is a Raspberry Pi" usually says which one to go and look at.
+func withVendor(mac string) string {
+	if v := oui.Vendor(mac); v != "" {
+		return mac + " (" + v + ")"
+	}
+	return mac
+}
+
+func withVendors(macs []string) []string {
+	out := make([]string, len(macs))
+	for i, m := range macs {
+		out[i] = withVendor(m)
+	}
+	return out
 }

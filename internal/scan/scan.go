@@ -13,6 +13,8 @@ import (
 	"time"
 
 	probing "github.com/prometheus-community/pro-bing"
+
+	"github.com/Andrea-Hasanllari/narc/internal/oui"
 )
 
 // DefaultPorts is the "is anything listening" probe set: ssh, http(s), smb,
@@ -71,10 +73,13 @@ const DefaultMaxHosts = 65536
 
 // Host is one address's worth of findings for a single sweep.
 type Host struct {
-	IP        string        `json:"ip"`
-	Hostname  string        `json:"hostname,omitempty"`
-	NameSrc   string        `json:"name_src,omitempty"` // nb | mdns | dns | ptr? (unconfirmed PTR)
-	MAC       string        `json:"mac,omitempty"`
+	IP       string `json:"ip"`
+	Hostname string `json:"hostname,omitempty"`
+	NameSrc  string `json:"name_src,omitempty"` // nb | mdns | dns | ptr? (unconfirmed PTR)
+	MAC      string `json:"mac,omitempty"`
+	// Vendor is who the MAC's prefix is registered to (IEEE), "randomized" for
+	// a private address, or empty when unknown.
+	Vendor    string        `json:"vendor,omitempty"`
 	Alive     bool          `json:"alive"`
 	ICMP      bool          `json:"icmp"`
 	RTT       time.Duration `json:"rtt_ns"`
@@ -426,6 +431,7 @@ func Finalize(hosts []Host) {
 			hosts[i].MAC = mac
 			macToIPs[mac] = append(macToIPs[mac], hosts[i].IP)
 		}
+		hosts[i].Vendor = oui.Vendor(hosts[i].MAC)
 	}
 	for i := range hosts {
 		h := &hosts[i]

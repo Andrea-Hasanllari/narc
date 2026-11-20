@@ -264,7 +264,7 @@ func printSweep(cidr string, hosts []scan.Host, prev *snapshot.Snapshot) {
 	diff := snapshot.Diff(prev, hosts)
 
 	tw := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "IP\tHOSTNAME\tMAC\tRTT\tPORTS\tFLAGS")
+	fmt.Fprintln(tw, "IP\tHOSTNAME\tMAC\tVENDOR\tRTT\tPORTS\tFLAGS")
 	for _, h := range hosts {
 		rtt := "-"
 		if h.ICMP {
@@ -281,8 +281,8 @@ func printSweep(cidr string, hosts []scan.Host, prev *snapshot.Snapshot) {
 		case snapshot.Changed:
 			flags = append(flags, "CHANGED")
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n",
-			h.IP, dash(h.Hostname), dash(h.MAC), rtt, dash(strings.Join(ports, ",")), strings.Join(flags, ","))
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+			h.IP, dash(h.Hostname), dash(h.MAC), dash(h.Vendor), rtt, dash(strings.Join(ports, ",")), strings.Join(flags, ","))
 	}
 	// A host that was there last time and is not now has no row of its own to
 	// carry the flag, so it gets one.
@@ -294,7 +294,7 @@ func printSweep(cidr string, hosts []scan.Host, prev *snapshot.Snapshot) {
 	}
 	sort.Slice(gone, func(i, j int) bool { return ipBefore(gone[i], gone[j]) })
 	for _, ip := range gone {
-		fmt.Fprintf(tw, "%s\t-\t-\t-\t-\tGONE\n", ip)
+		fmt.Fprintf(tw, "%s\t-\t-\t-\t-\t-\tGONE\n", ip)
 	}
 	tw.Flush()
 

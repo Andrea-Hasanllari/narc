@@ -490,7 +490,7 @@ func (m *Model) visibleRows() []int {
 			// concluded about it — "new", "gone", "no-icmp" and a port number
 			// are the things one actually filters a sweep by.
 			hay := strings.ToLower(strings.Join([]string{
-				h.IP, h.Hostname, h.MAC, portsString(h.OpenPorts),
+				h.IP, h.Hostname, h.MAC, h.Vendor, portsString(h.OpenPorts),
 				strings.Join(h.Flags, " "), string(m.diff[h.IP]),
 			}, " "))
 			if !strings.Contains(hay, f) {
