@@ -93,6 +93,7 @@ type upstreamFacts struct {
 	iface   string
 	v4, v6  reach
 	proxy   string // HTTPS_PROXY / HTTP_PROXY, when set
+	tunnel4 string // "wg0 (wireguard)" when IPv4 to the internet leaves by a tunnel
 }
 
 // judgeUpstream turns the facts into findings and OK lines.
@@ -131,6 +132,17 @@ func judgeUpstream(f upstreamFacts) (findings []Finding, oks []string, skips []s
 	switch {
 	case f.v4.ok:
 		oks = append(oks, fmt.Sprintf("internet reachable over IPv4 (%s in %s)", f.v4.via, roundMs(f.v4.rtt)))
+	case f.v4.tried && f.tunnel4 != "":
+		// The router is not on this path: IPv4 leaves by the VPN, so a silent
+		// internet is the tunnel's far end, not the uplink.
+		sev, also := Critical, ""
+		if f.v6.ok {
+			sev, also = Warning, "; IPv6 still gets out, outside it"
+		}
+		findings = append(findings, NewFinding(sev, "route",
+			fmt.Sprintf("IPv4 goes into %s and nothing comes back%s", f.tunnel4, also),
+			"the tunnel is up locally but not carrying traffic — check its handshake (wg show, or the VPN client's status) and reconnect").
+			WithDetail("%s did not answer on tcp/443 in %s", strings.Join(upstream4, ", "), upstreamTimeout))
 	case f.v4.tried && f.v6.ok:
 		findings = append(findings, NewFinding(Warning, "route",
 			"IPv4 beyond the gateway is down; only IPv6 gets out",

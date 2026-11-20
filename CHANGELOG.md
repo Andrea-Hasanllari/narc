@@ -37,6 +37,12 @@ may still change; anything that would break a script is called out explicitly.
   nl80211) — all unprivileged, judged over a one-second sample. A gateway that
   ignores ping but forwards traffic is no longer reported as down. `narc nic`
   shows a radio's rate and signal.
+- **`narc doctor` checks the route it uses, the clock, and for a login page.**
+  Equal-metric default routes on two interfaces, a VPN that carries IPv4 while
+  IPv6 goes around it, and an egress MTU wrong for its interface; a clock off by
+  minutes (against the `Date` of one plain-HTTP request) or not synced at all;
+  and a captive portal, from that same request being redirected or rewritten. A
+  dead tunnel is named as the tunnel, not as the router's uplink.
 - **`narc why` times HTTP.** On a port that speaks HTTP, one `GET` (the path of
   a pasted URL, or `/`) split into DNS / connect / TLS / first byte / transfer,
   with status and redirect target. A long first byte behind a quick network is

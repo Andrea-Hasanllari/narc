@@ -242,6 +242,9 @@ func checkGateway(ctx context.Context, r *Report, _ Options) {
 	}
 
 	f := upstreamFacts{gateway: r.Gateway, iface: r.Iface, proxy: proxyEnv()}
+	if e := egressFor("udp4", upstream4[0]); e.kind != "" {
+		f.tunnel4 = e.iface + " (" + e.kind + ")"
+	}
 	var wg sync.WaitGroup
 	wg.Add(2)
 	// Beyond the gateway, in parallel with the ping so it costs no extra time.

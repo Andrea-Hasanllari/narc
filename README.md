@@ -207,12 +207,16 @@ And the faults most people actually have, all without root:
 | retransmits | `RetransSegs ÷ OutSegs` over the same second | "19% of TCP segments are being retransmitted — the path is losing packets" |
 | conntrack | `nf_conntrack_count` against `_max` | "conntrack table is 97% full — new connections are being dropped" |
 | Wi-Fi | nl80211: signal, negotiated rate, retries over the second | "Wi-Fi signal on wlan0 is very weak (−81 dBm)" |
+| routes | the kernel's own choice of egress per family, and the main table | "IPv4 goes through wg0 (wireguard), but IPv6 leaves by wlan0 — around it" |
+| captive portal | one plain-HTTP request to `cp.cloudflare.com/generate_204` | "you are behind a login page — the network redirects web requests to login.hotel.example" |
+| clock | the kernel's sync flag (`adjtimex`), and that answer's `Date` | "the clock is 10 minutes behind" |
 
 Counters are judged on what changed while narc watched, never on since-boot
 totals. A gateway that ignores ping while traffic flows through it is reported as
 exactly that, not as down. A network that is meant to be offline (a lab, an OT
 cell) gets a warning, not a critical, and a host configured for a proxy gets a
-note.
+note. The portal request goes to Cloudflare, which the uplink probe already
+contacts; doctor talks to no one else.
 
 Severity means something specific, because a tool that cries wolf gets uninstalled:
 

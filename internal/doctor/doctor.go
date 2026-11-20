@@ -88,6 +88,9 @@ type Report struct {
 	Skipped []string `json:"skipped"`
 
 	mu sync.Mutex
+
+	webOnce sync.Once // the portal/clock request, made once
+	web     *webProbe
 }
 
 // Options tunes a triage run.
@@ -185,6 +188,9 @@ func Run(ctx context.Context, opts Options) *Report {
 		{"tcp counters", checkTCPCounters},
 		{"conntrack", checkConntrack},
 		{"wifi", checkWiFi},
+		{"routes", checkRoutes},
+		{"captive portal", checkPortal},
+		{"clock", checkClock},
 	}
 
 	var wg sync.WaitGroup
