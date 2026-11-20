@@ -368,3 +368,37 @@ func (l Layer) verdictLine(target string) string {
 		return fmt.Sprintf("%s is where it breaks.", l.Name)
 	}
 }
+
+// Answer is what a repeated walk compares to decide whether anything changed:
+// the exit code, the culprit, and each layer's status. Measurements are left
+// out on purpose — a latency or a socket count differs on every run, and a
+// watch that reported those would report all the time.
+func (r *Report) Answer() string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "%d|%s", r.ExitCode(), r.Culprit)
+	for _, l := range r.Layers {
+		fmt.Fprintf(&b, "|%s=%s", l.Name, l.Status)
+	}
+	return b.String()
+}
+
+// Summary is the answer in a few words: "healthy", "degraded at TLS",
+// "broken at L4".
+func (r *Report) Summary() string {
+	switch r.ExitCode() {
+	case 0:
+		return "healthy"
+	case 1:
+		for _, l := range r.Layers {
+			if l.Status == Degraded {
+				return "degraded at " + l.Name
+			}
+		}
+		return "degraded"
+	default:
+		if r.Culprit != "" {
+			return "broken at " + r.Culprit
+		}
+		return "broken"
+	}
+}

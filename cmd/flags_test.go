@@ -5,6 +5,7 @@ import (
 	"io"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Andrea-Hasanllari/narc/internal/scan"
 )
@@ -245,5 +246,22 @@ func TestPickPathAddr(t *testing.T) {
 	if _, err := pickPathAddr("x", []string{"192.0.2.1"}, false, true); err == nil ||
 		!strings.Contains(err.Error(), "no IPv6 address") {
 		t.Errorf("-6 on a v4-only name: %v", err)
+	}
+}
+
+func TestWatchSpecValidate(t *testing.T) {
+	for _, c := range []struct {
+		w  watchSpec
+		ok bool
+	}{
+		{watchSpec{}, true},
+		{watchSpec{every: 30 * time.Second, untilChange: true, exec: "true"}, true},
+		{watchSpec{untilChange: true}, false},
+		{watchSpec{exec: "true"}, false},
+		{watchSpec{every: 500 * time.Millisecond}, false},
+	} {
+		if err := c.w.validate(); (err == nil) != c.ok {
+			t.Errorf("%+v: err %v", c.w, err)
+		}
 	}
 }

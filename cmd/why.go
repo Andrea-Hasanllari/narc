@@ -30,6 +30,9 @@ func Why(args []string) error {
 		noPath  = fs.Bool("no-path", false, "skip the path-MTU probe and the hop walk")
 		deep    = fs.Bool("deep", false, "also run nmap -sV for a product/version string (adds seconds; needs nmap)")
 		dsnFile = fs.String("dsn-file", "", "read the database connection string from this file (\"-\" for stdin)")
+		every   = fs.Duration("every", 0, "walk again on this interval, printing only when the answer changes (Ctrl-C stops)")
+		until   = fs.Bool("until-change", false, "with --every: exit at the first change, with the new walk's status")
+		hook    = fs.String("exec", "", "with --every: run this through /bin/sh on each change (the report is on stdin, NARC_WHY_* in the environment)")
 	)
 	fs.Usage = func() {
 		fmt.Fprintf(os.Stderr, `usage: narc why <host[:port]>
@@ -49,11 +52,19 @@ verdict. narc refuses to use it if it points somewhere other than the target.
 
 exit status: 0 healthy · 1 degraded · 2 broken
 
+To catch a fault that comes and goes, --every re-walks on an interval and
+prints only when the answer changes — the exit status, the culprit or a
+layer's status, not a measurement. --until-change stops at the first change;
+--exec runs a command on each one with NARC_WHY_TARGET, _ANSWER, _PREVIOUS,
+_CULPRIT, _VERDICT, _EXIT and _PREVIOUS_EXIT set and the report as JSON on
+stdin. Interrupted, it exits with the last answer's status.
+
 examples:
   narc why db-prod.corp.lan:5432
   narc why 10.0.0.5
   narc why https://api.internal
   narc why db-prod:5432 --json | jq '.culprit'
+  narc why https://api.internal --every 30s --exec 'notify-send "$NARC_WHY_ANSWER"'
 
 flags:
 `)
@@ -86,6 +97,14 @@ flags:
 	opts.DSN, err = whyDSN(*dsnFile)
 	if err != nil {
 		return err
+	}
+
+	w := watchSpec{every: *every, untilChange: *until, exec: *hook, json: *jsonOut}
+	if err := w.validate(); err != nil {
+		return err
+	}
+	if w.every > 0 {
+		return whyWatch(target, opts, w)
 	}
 
 	var live *whyLive

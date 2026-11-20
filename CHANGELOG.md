@@ -43,6 +43,11 @@ may still change; anything that would break a script is called out explicitly.
   minutes (against the `Date` of one plain-HTTP request) or not synced at all;
   and a captive portal, from that same request being redirected or rewritten. A
   dead tunnel is named as the tunnel, not as the router's uplink.
+- **`narc why --every 30s`** catches the fault that comes and goes: it re-walks
+  on an interval and prints only when the answer changes (exit status, culprit,
+  or a layer's status — not a measurement). `--until-change` exits at the first
+  one; `--exec` runs a command on each, with `NARC_WHY_*` set and the report on
+  stdin. With `--json`, one report per change.
 - **`narc why` times HTTP.** On a port that speaks HTTP, one `GET` (the path of
   a pasted URL, or `/`) split into DNS / connect / TLS / first byte / transfer,
   with status and redirect target. A long first byte behind a quick network is

@@ -381,6 +381,34 @@ exactly the target host and port also tells narc the engine, which is how a
 database on a non-standard port (pgbouncer on 6432, a forwarded 55432) still
 gets a `DEP` row.
 
+### When it comes and goes
+
+The fault that matters is often gone by the time anyone types the command.
+`--every` walks again on an interval and prints only when the answer changes —
+the exit status, the culprit, or any layer's status; never a latency or a count,
+which differ on every run. On a terminal one line under the last answer says
+the watch is alive; in a pipe or a log, only the changes appear.
+
+```text
+── 19:45:43 · walking 127.0.0.1:8080 every 3s; printing only when the answer changes
+  …the full walk…
+── 19:45:52 · changed: broken at L4 → healthy (was broken at L4 for 9s)
+  …the full walk…
+  · 19:45:55 · run 5 · healthy since 19:45:52 · next in 2s
+```
+
+```bash
+narc why https://api.internal --every 30s --exec 'notify-send "api: $NARC_WHY_ANSWER"'
+narc why db-prod:5432 --every 10s --until-change; echo $?   # waits for the next change
+narc why db-prod:5432 --every 1m --json >> why.jsonl       # one report per change
+```
+
+`--exec` runs through `/bin/sh` on each change (not on the first walk), with
+`NARC_WHY_TARGET`, `_ANSWER`, `_PREVIOUS`, `_CULPRIT`, `_VERDICT`, `_EXIT` and
+`_PREVIOUS_EXIT` set and the new report as JSON on stdin. Nothing from the
+report is put into the command line. A hook is killed after a minute (or the
+interval, if longer). Interrupted, the watch exits with the last answer's status.
+
 ### `why` flags
 
 | Flag | Default | Meaning |
@@ -390,6 +418,9 @@ gets a `DEP` row.
 | `--no-self` | off | skip the local socket correlation |
 | `--no-path` | off | skip the path-MTU probe and the hop walk |
 | `--dsn-file` | — | read the database connection string from a file (`-` for stdin) |
+| `--every` | — | walk again on this interval (≥ 1s), printing only changes |
+| `--until-change` | off | with `--every`: exit at the first change |
+| `--exec` | — | with `--every`: run a command on each change |
 
 Exit status: **0** healthy · **1** degraded · **2** broken — same contract as
 `doctor`, so both work from cron and CI.

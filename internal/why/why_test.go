@@ -630,3 +630,32 @@ func TestOrphanedClosing(t *testing.T) {
 		}
 	}
 }
+
+// WHY-02: a watch speaks when the answer changes, not when a number does.
+func TestAnswerIgnoresMeasurements(t *testing.T) {
+	mk := func(l4 Status, detail string) *Report {
+		r := &Report{Layers: []Layer{
+			{Name: LayerDNS, Status: OK, Detail: "1 address"},
+			{Name: LayerL4, Status: l4, Detail: detail},
+		}}
+		if l4 == Broken {
+			r.Culprit = LayerL4
+		}
+		return r
+	}
+	a, b := mk(OK, "open, 200µs handshake"), mk(OK, "open, 9ms handshake")
+	if a.Answer() != b.Answer() {
+		t.Errorf("a different latency changed the answer: %q vs %q", a.Answer(), b.Answer())
+	}
+	c := mk(Broken, "refused")
+	if a.Answer() == c.Answer() {
+		t.Error("a broken layer did not change the answer")
+	}
+	d := mk(Degraded, "slow")
+	if a.Answer() == d.Answer() || d.Summary() != "degraded at L4" {
+		t.Errorf("degraded: answer %q summary %q", d.Answer(), d.Summary())
+	}
+	if a.Summary() != "healthy" || c.Summary() != "broken at L4" {
+		t.Errorf("summaries %q %q", a.Summary(), c.Summary())
+	}
+}
