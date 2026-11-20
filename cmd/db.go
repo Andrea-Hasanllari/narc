@@ -171,23 +171,42 @@ func runDBLive(engine db.Engine, conn string, opts db.Options, interval, timeout
 func printReport(r *db.Report, all bool) {
 	fmt.Printf("%s  %s  up %s\n", r.Engine, r.Server, dur(r.Uptime))
 	fmt.Printf("%s\n", r.Version)
-	if len(r.Flags) == 0 {
+	var rows []db.Session
+	flagged := 0
+	for _, s := range r.Sessions {
+		if len(s.Flags) > 0 {
+			flagged++
+		}
+		if all || len(s.Flags) > 0 {
+			rows = append(rows, s)
+		}
+	}
+	switch {
+	case len(r.Flags) == 0 && flagged > 0:
+		// "no red flags" above a flagged session contradicted itself, as it
+		// did in conns (f530fb7).
+		fmt.Printf("\n⚠ no server-wide problem, but %d session%s flagged — listed below\n", flagged, plural(flagged))
+	case len(r.Flags) == 0:
 		fmt.Println("\n✓ no red flags")
-	} else {
+	default:
 		fmt.Println("\n⚠ " + join(r.Flags, "  ·  "))
 	}
 
-	tw := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "\nPID\tUSER\tDB\tSTATE\tXACT\tQUERY\tWAIT\tFLAGS\tSQL")
-	for _, s := range r.Sessions {
-		if !all && len(s.Flags) == 0 {
-			continue
+	if len(rows) == 0 {
+		// An empty table under "no red flags" says nothing twice (BUG-09).
+		if n := len(r.Sessions); n > 0 && !all {
+			fmt.Printf("  %d session%s, none flagged · --all lists them\n", n, plural(n))
 		}
-		fmt.Fprintf(tw, "%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
-			s.PID, dash(s.User), dash(s.DB), dash(s.State),
-			dur(s.XactAge), dur(s.QueryAge), dash(s.Wait), join(s.Flags, ","), dash(s.Query))
+	} else {
+		tw := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+		fmt.Fprintln(tw, "\nPID\tUSER\tDB\tSTATE\tXACT\tQUERY\tWAIT\tFLAGS\tSQL")
+		for _, s := range rows {
+			fmt.Fprintf(tw, "%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+				s.PID, dash(s.User), dash(s.DB), dash(s.State),
+				dur(s.XactAge), dur(s.QueryAge), dash(s.Wait), join(s.Flags, ","), dash(s.Query))
+		}
+		tw.Flush()
 	}
-	tw.Flush()
 
 	if len(r.Blocking) > 0 {
 		fmt.Println("\nblocking chains:")
