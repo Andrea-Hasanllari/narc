@@ -197,6 +197,23 @@ storms, with the owning process), **default-route reachability**, **DNS resolver
 `$NARC_DSN` is set, and **narc's own capabilities** — so a gap in what narc could
 see never reads as health.
 
+And the faults most people actually have, all without root:
+
+| Check | How | The sentence it can say |
+|---|---|---|
+| beyond the gateway | tcp/443 to 1.1.1.1 and 8.8.8.8 | "nothing beyond the gateway answers — the LAN is fine, the uplink is not" |
+| IPv6 | the same over IPv6, when this host has a v6 route | "IPv6 is routed here and broken — applications try it first and stall" |
+| listen queues | `ListenOverflows` sampled over 1 s, with the full listener named | "nginx(812) on :443 is dropping connections" |
+| retransmits | `RetransSegs ÷ OutSegs` over the same second | "19% of TCP segments are being retransmitted — the path is losing packets" |
+| conntrack | `nf_conntrack_count` against `_max` | "conntrack table is 97% full — new connections are being dropped" |
+| Wi-Fi | nl80211: signal, negotiated rate, retries over the second | "Wi-Fi signal on wlan0 is very weak (−81 dBm)" |
+
+Counters are judged on what changed while narc watched, never on since-boot
+totals. A gateway that ignores ping while traffic flows through it is reported as
+exactly that, not as down. A network that is meant to be offline (a lab, an OT
+cell) gets a warning, not a critical, and a host configured for a proxy gets a
+note.
+
 Severity means something specific, because a tool that cries wolf gets uninstalled:
 
 | | meaning |

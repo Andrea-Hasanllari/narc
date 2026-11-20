@@ -182,6 +182,9 @@ func Run(ctx context.Context, opts Options) *Report {
 		{"dns", checkDNS},
 		{"tls", checkLocalTLS},
 		{"database", checkDatabase},
+		{"tcp counters", checkTCPCounters},
+		{"conntrack", checkConntrack},
+		{"wifi", checkWiFi},
 	}
 
 	var wg sync.WaitGroup

@@ -26,6 +26,12 @@ may still change; anything that would break a script is called out explicitly.
 - **`narc conflicts`** — duplicate addresses, an address of this host answered by
   something else, and devices on this wire from another network. Reads the ARP
   cache; sends nothing. Recognises VRRP/HSRP/CARP failover and does not alarm on it.
+- **`narc doctor` sees past the gateway.** The uplink (tcp/443 to two anycast
+  addresses), broken IPv6, listen-queue overflows naming the full listener, TCP
+  retransmit rate, conntrack fill and the Wi-Fi link (signal, rate, retries via
+  nl80211) — all unprivileged, judged over a one-second sample. A gateway that
+  ignores ping but forwards traffic is no longer reported as down. `narc nic`
+  shows a radio's rate and signal.
 - **`narc why` times HTTP.** On a port that speaks HTTP, one `GET` (the path of
   a pasted URL, or `/`) split into DNS / connect / TLS / first byte / transfer,
   with status and redirect target. A long first byte behind a quick network is
@@ -77,8 +83,9 @@ one that admits a gap:
   and sweeps are local-only.
 - A remote posture has listeners without an owning process or systemd unit — pid
   and cgroup attribution cannot survive a file read.
-- `narc nic` assumes Ethernet: wireless links are shown
-  but never judged, and bond members are not walked.
+- `narc nic` walks no bond members. Wi-Fi is judged by `doctor` (signal, rate,
+  retries) but its retry threshold has not been tuned on a real interference
+  incident.
 - `drift` does not compare certificates.
 - Linux only, by decision. See [PORTING.md](PORTING.md).
 

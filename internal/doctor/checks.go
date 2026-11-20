@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Andrea-Hasanllari/narc/internal/conflict"
@@ -234,35 +235,55 @@ func checkGateway(ctx context.Context, r *Report, _ Options) {
 		return
 	}
 
+	f := upstreamFacts{gateway: r.Gateway, iface: r.Iface, proxy: proxyEnv()}
+	var wg sync.WaitGroup
+	wg.Add(2)
+	// Beyond the gateway, in parallel with the ping so it costs no extra time.
+	go func() {
+		defer wg.Done()
+		f.v4 = probeUpstream(ctx, upstream4)
+	}()
+	go func() {
+		defer wg.Done()
+		if hasRoute(upstream6[0]) {
+			f.v6 = probeUpstream(ctx, upstream6)
+		}
+	}()
+
 	opts := scan.DefaultOptions()
 	opts.Ports = nil // liveness only
 	opts.ResolveNames = false
 	opts.Timeout = 1500 * time.Millisecond
 	opts.Privileged = os.Geteuid() == 0
 
-	sc, err := scan.New(r.Gateway, opts)
-	if err != nil {
+	if sc, err := scan.New(r.Gateway, opts); err == nil {
+		var h scan.Host
+		for got := range sc.Run(ctx) {
+			h = got
+		}
+		switch {
+		case h.ICMP:
+			f.gate, f.gateRTT = gateUp, h.RTT
+		case !platform.ICMPAvailable():
+			// Don't call a gateway broken when narc was never able to ask. This
+			// is the false-CRITICAL trap, and it's the one that would get the
+			// tool uninstalled.
+			f.gate = gateUnknown
+		default:
+			f.gate = gateSilent
+		}
+	} else {
 		r.skip("gateway check: %v", err)
-		return
 	}
-	var h scan.Host
-	for got := range sc.Run(ctx) {
-		h = got
-	}
+	wg.Wait()
 
-	switch {
-	case h.ICMP:
-		r.ok("gateway %s reachable, %s", r.Gateway, h.RTT.Round(100*time.Microsecond))
-	case !platform.ICMPAvailable():
-		// Don't call a gateway broken when narc was never able to ask. This is
-		// the false-CRITICAL trap, and it's the one that would get the tool
-		// uninstalled.
-		r.skip("gateway %s: narc can't send ICMP here, so an unanswered probe means nothing (`narc caps`)", r.Gateway)
-	default:
-		r.add(NewFinding(Critical, "route",
-			fmt.Sprintf("gateway %s is not answering ICMP", r.Gateway),
-			"check the link, then the gateway itself: ip link; ping "+r.Gateway,
-		).WithDetail("via %s", r.Iface))
+	findings, oks, skips := judgeUpstream(f)
+	r.add(findings...)
+	for _, o := range oks {
+		r.ok("%s", o)
+	}
+	for _, sk := range skips {
+		r.skip("%s", sk)
 	}
 }
 

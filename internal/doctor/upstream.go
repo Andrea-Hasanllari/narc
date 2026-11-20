@@ -1,0 +1,191 @@
+package doctor
+
+import (
+	"context"
+	"fmt"
+	"net"
+	"os"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Beyond the gateway (DOC-CHK-01, DOC-CHK-02). A gateway that answers says the
+// LAN is fine; it says nothing about the uplink behind it, which is where most
+// home and branch-office outages actually are. And a host with an IPv6 route
+// tries IPv6 first: when that route goes nowhere, every new connection stalls
+// for seconds before falling back, and nothing reports an error.
+//
+// The probe is a TCP connect to port 443 on two anycast resolvers per family —
+// unprivileged, answered by every network that reaches the internet at all,
+// and not something a firewall drops while letting the web through.
+
+var (
+	upstream4 = []string{"1.1.1.1", "8.8.8.8"}
+	upstream6 = []string{"2606:4700:4700::1111", "2001:4860:4860::8888"}
+)
+
+const upstreamTimeout = 1500 * time.Millisecond
+
+// reach is one family's result.
+type reach struct {
+	tried bool          // the family was probed (for IPv6: the host has a route)
+	ok    bool          // something answered
+	via   string        // the address that answered first
+	rtt   time.Duration // its connect time
+}
+
+// probeUpstream connects to each address in parallel and keeps the fastest.
+func probeUpstream(ctx context.Context, addrs []string) reach {
+	r := reach{tried: true}
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	for _, a := range addrs {
+		wg.Add(1)
+		go func(a string) {
+			defer wg.Done()
+			d := net.Dialer{Timeout: upstreamTimeout}
+			start := time.Now()
+			c, err := d.DialContext(ctx, "tcp", net.JoinHostPort(a, "443"))
+			if err != nil {
+				return
+			}
+			c.Close()
+			rtt := time.Since(start)
+			mu.Lock()
+			if !r.ok || rtt < r.rtt {
+				r.ok, r.via, r.rtt = true, a, rtt
+			}
+			mu.Unlock()
+		}(a)
+	}
+	wg.Wait()
+	return r
+}
+
+// hasRoute reports whether the kernel has a route to ip. A UDP connect picks a
+// source address without sending anything, and fails when there is no route.
+func hasRoute(ip string) bool {
+	c, err := net.Dial("udp", net.JoinHostPort(ip, "443"))
+	if err != nil {
+		return false
+	}
+	c.Close()
+	return true
+}
+
+// gateState is what the gateway ping established.
+type gateState int
+
+const (
+	gateUnknown gateState = iota // narc could not ask (no ICMP here)
+	gateUp
+	gateSilent
+)
+
+// upstreamFacts is everything judgeUpstream needs; gathering is kept apart so
+// the judging can be tested on its own.
+type upstreamFacts struct {
+	gateway string
+	gateRTT time.Duration
+	gate    gateState
+	iface   string
+	v4, v6  reach
+	proxy   string // HTTPS_PROXY / HTTP_PROXY, when set
+}
+
+// judgeUpstream turns the facts into findings and OK lines.
+func judgeUpstream(f upstreamFacts) (findings []Finding, oks []string, skips []string) {
+	// The gateway is an IPv4 address (it comes from /proc/net/route), so only
+	// IPv4 traffic getting out proves it is forwarding. IPv6 leaves through a
+	// different router, and working IPv6 says nothing about this one.
+	switch f.gate {
+	case gateUp:
+		oks = append(oks, fmt.Sprintf("gateway %s reachable, %s", f.gateway, f.gateRTT.Round(100*time.Microsecond)))
+	case gateUnknown:
+		if !f.v4.ok {
+			skips = append(skips, fmt.Sprintf("gateway %s: narc can't send ICMP here, so an unanswered probe means nothing (`narc caps`)", f.gateway))
+		}
+	case gateSilent:
+		switch {
+		case f.v4.ok:
+			// Traffic is flowing through it, so it is up and ignoring ping.
+			// Calling this critical was the false alarm doctor exists to avoid.
+			oks = append(oks, fmt.Sprintf("gateway %s ignores ping, but traffic flows through it", f.gateway))
+		case f.v6.ok:
+			findings = append(findings, NewFinding(Warning, "route",
+				fmt.Sprintf("IPv4 is down at the gateway (%s is silent and nothing beyond it answers); only IPv6 gets out", f.gateway),
+				"anything IPv4-only is unreachable from here — check the link, then the gateway: ip link; ping "+f.gateway,
+			).WithDetail("via %s; IPv6 reached %s in %s", f.iface, f.v6.via, roundMs(f.v6.rtt)))
+			return findings, oks, skips
+		default:
+			findings = append(findings, NewFinding(Critical, "route",
+				fmt.Sprintf("gateway %s is not answering ICMP", f.gateway),
+				"check the link, then the gateway itself: ip link; ping "+f.gateway,
+			).WithDetail("via %s, and nothing beyond it answers either", f.iface))
+			return findings, oks, skips // everything below is downstream of this
+		}
+	}
+
+	switch {
+	case f.v4.ok:
+		oks = append(oks, fmt.Sprintf("internet reachable over IPv4 (%s in %s)", f.v4.via, roundMs(f.v4.rtt)))
+	case f.v4.tried && f.v6.ok:
+		findings = append(findings, NewFinding(Warning, "route",
+			"IPv4 beyond the gateway is down; only IPv6 gets out",
+			"anything IPv4-only is unreachable from here — check the router's IPv4 uplink (or the ISP's DS-Lite/CGNAT)",
+		).WithDetail("%s did not answer on tcp/443 in %s", strings.Join(upstream4, ", "), upstreamTimeout))
+	case f.v4.tried:
+		title := "nothing beyond the gateway answers — the LAN is fine, the uplink is not"
+		if f.gate != gateUp {
+			title = "nothing beyond this host's network answers"
+		}
+		sev, remedy := Warning, "check the router's WAN/uplink status, then the ISP; `narc path 1.1.1.1` shows where packets stop"
+		if f.proxy != "" {
+			// Direct connections being refused is the design on a proxied
+			// network, not an outage.
+			sev = Info
+			remedy = "this host is configured for a proxy (" + f.proxy + "), so direct connections may be blocked by design — test through the proxy"
+		}
+		findings = append(findings, NewFinding(sev, "route", title, remedy).
+			WithDetail("%s did not answer on tcp/443 in %s. if this network is meant to be offline (a lab, an OT cell), ignore this",
+				strings.Join(upstream4, ", "), upstreamTimeout))
+	}
+
+	switch {
+	case !f.v6.tried:
+		// No IPv6 route: applications don't try it, so it cannot stall them.
+	case f.v6.ok:
+		oks = append(oks, fmt.Sprintf("IPv6 works (%s in %s)", f.v6.via, roundMs(f.v6.rtt)))
+	case f.v4.ok:
+		iface := f.iface
+		if iface == "" {
+			iface = "<iface>"
+		}
+		findings = append(findings, NewFinding(Warning, "route",
+			"IPv6 is routed here and broken — applications try it first and stall before falling back to IPv4",
+			fmt.Sprintf("fix IPv6 on the router (or the advertisements it sends); until then stop using it here: sysctl -w net.ipv6.conf.%s.disable_ipv6=1", iface),
+		).WithDetail("this host has an IPv6 route, but %s did not answer on tcp/443 in %s; IPv4 did",
+			strings.Join(upstream6, ", "), upstreamTimeout))
+	}
+	return findings, oks, skips
+}
+
+func roundMs(d time.Duration) string {
+	if d >= 10*time.Millisecond {
+		return d.Round(time.Millisecond).String()
+	}
+	return d.Round(100 * time.Microsecond).String()
+}
+
+func proxyEnv() string {
+	var set []string
+	for _, k := range []string{"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"} {
+		if os.Getenv(k) != "" {
+			set = append(set, k)
+		}
+	}
+	sort.Strings(set)
+	return strings.Join(set, ", ")
+}

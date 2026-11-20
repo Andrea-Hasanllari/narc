@@ -13,6 +13,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/Andrea-Hasanllari/narc/internal/nic"
+	"github.com/Andrea-Hasanllari/narc/internal/wifi"
 )
 
 // Nic implements `narc nic`: the physical layer, which every other narc command
@@ -146,6 +147,21 @@ func printNic(r *nic.Report) {
 			speed = dDim.Render("wireless")
 		}
 		duplex := dDim.Render("—")
+		if l.Wireless && l.Carrier {
+			// A radio has no speed or duplex in sysfs; nl80211 has the rate
+			// it negotiated and the signal, which are what decide it.
+			if w, err := wifi.Read(l.Name); err == nil {
+				if w.TxMbps > 0 {
+					speed = fmt.Sprintf("%.0f Mb/s", w.TxMbps)
+				}
+				if sig := w.Signal(); sig != 0 {
+					duplex = fmt.Sprintf("%d dBm", sig)
+					if sig <= -75 {
+						duplex = dYellow.Render(duplex)
+					}
+				}
+			}
+		}
 		if l.DuplexKnown {
 			duplex = l.Duplex
 			if l.Duplex == "half" {
