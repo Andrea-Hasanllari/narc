@@ -18,9 +18,23 @@ import (
 
 // localCollector reads this host's connection tables, preferring netlink
 // sock_diag and falling back to /proc/net/*.
-type localCollector struct{ opts Options }
+type localCollector struct {
+	opts Options
+	// owners remembers which process held each socket inode, across Collect
+	// calls. A socket keeps its owner for life (fd passing aside), so in
+	// --watch only the sockets that are new since the last cycle need a walk.
+	owners map[uint64]owner
+}
 
-func newLocal(opts Options) (Collector, error) { return &localCollector{opts: opts}, nil }
+// owner is the process that holds a socket.
+type owner struct {
+	pid  int
+	comm string
+}
+
+func newLocal(opts Options) (Collector, error) {
+	return &localCollector{opts: opts, owners: map[uint64]owner{}}, nil
+}
 
 // Support reports whether this build can read the host's socket table, and how.
 // It probes netlink rather than assuming it, because sock_diag is filtered by
@@ -78,7 +92,7 @@ func (c *localCollector) Collect(ctx context.Context) (*Report, error) {
 	}
 
 	attributeUnits(r.Sockets)
-	attributeProcesses(ctx, r.Sockets)
+	c.owners = attributeProcesses(ctx, r.Sockets, c.owners)
 	r.analyze(c.opts)
 	return r, nil
 }
@@ -178,53 +192,78 @@ func parseProcNetRows(rd io.Reader, t procTable) ([]Socket, error) {
 }
 
 // attributeProcesses fills PID/Process by matching socket inodes to the
-// symlinks under /proc/<pid>/fd. Unreadable pids (permission) are skipped —
-// narc runs as root in the field, so it normally sees everything.
+// symlinks under /proc/<pid>/fd, and returns the owner cache for the next call.
+// Unreadable pids (permission) are skipped — narc runs as root in the field,
+// so it normally sees everything.
 //
-// This is finding ⑮ and it is still O(every fd on the box): the real fix is
-// netlink sock_diag, which asks the kernel for the socket→pid mapping instead
-// of reconstructing it, and that is Phase 4 work. Two bounds are applied here
-// in the meantime, because the unbounded version could not be interrupted at
-// all:
+// This is finding ⑮ (BUG-05). No netlink attribute carries a pid, so the fd
+// symlinks are the only source — but most of the box does not need reading:
 //
-//   - ctx is honoured between processes, so --timeout and Ctrl-C actually cut
-//     the walk short. It used to be checked nowhere, which meant a --watch
-//     refresh on a busy server ran to completion no matter what the caller
-//     asked for.
-//   - the walk stops as soon as every wanted inode has an owner. Sockets are a
-//     small fraction of the fds on a busy box, so this usually returns long
-//     before the pid list is exhausted. It is a best case, not a bound: one
-//     unresolvable inode (a socket in another namespace, or one closed between
-//     reading /proc/net and walking /proc) still costs a full sweep.
+//   - The netlink reply carries each socket's cgroup, and a cgroup's
+//     cgroup.procs lists the only processes that can be holding it. So only
+//     those processes are walked. A 200,000-fd process in another service
+//     used to be read in full whenever any one socket was unresolvable (a
+//     root-owned listener, for an unprivileged user — which is every run with
+//     --listen); now it is never opened.
+//   - Owners are remembered across calls, checked against the pid still
+//     existing, so a --watch cycle walks only for sockets it has not seen.
+//   - Sockets with no cgroup (the /proc fallback, kernels before 5.5, cgroup
+//     v1) still get the full walk, with the two old bounds: ctx is honoured
+//     between processes, and the walk stops once every inode has an owner.
 //
 // Partial attribution is deliberately kept when ctx expires. A socket with no
 // PID renders as blank, which is what an unattributable socket looks like
 // anyway; throwing away the rows already resolved would turn a slow answer
 // into no answer.
-func attributeProcesses(ctx context.Context, socks []Socket) {
-	want := make(map[uint64]bool, len(socks))
+func attributeProcesses(ctx context.Context, socks []Socket, cache map[uint64]owner) map[uint64]owner {
+	found := map[uint64]owner{}
+	want := map[uint64]bool{}
+	scoped := map[string]bool{} // cgroup paths whose processes may hold a wanted inode
+	unscoped := false           // some wanted inode has no cgroup: needs the full walk
+	alive := map[int]bool{}
 	for _, s := range socks {
-		if s.Inode != 0 {
-			want[s.Inode] = true
-		}
-	}
-	if len(want) == 0 {
-		return
-	}
-	owner := map[uint64]struct {
-		pid  int
-		comm string
-	}{}
-
-	procs, _ := filepath.Glob("/proc/[0-9]*")
-	for _, pdir := range procs {
-		if len(owner) == len(want) || ctx.Err() != nil {
-			break
-		}
-		pid, err := strconv.Atoi(filepath.Base(pdir))
-		if err != nil {
+		if s.Inode == 0 || want[s.Inode] {
 			continue
 		}
+		if o, ok := cache[s.Inode]; ok && stillOwns(o, alive) {
+			found[s.Inode] = o
+			continue
+		}
+		want[s.Inode] = true
+		if s.cgroupPath != "" {
+			scoped[s.cgroupPath] = true
+		} else {
+			unscoped = true
+		}
+	}
+
+	if len(want) > 0 {
+		var pids []int
+		if unscoped {
+			pids = allPids()
+		} else {
+			pids = cgroupPids(scoped)
+		}
+		walkFds(ctx, pids, want, found)
+	}
+
+	for i := range socks {
+		if o, ok := found[socks[i].Inode]; ok {
+			socks[i].PID = o.pid
+			socks[i].Process = o.comm
+		}
+	}
+	return found // only live inodes: the cache never outgrows the table
+}
+
+// walkFds reads the fd symlinks of pids until every wanted inode has an owner.
+func walkFds(ctx context.Context, pids []int, want map[uint64]bool, found map[uint64]owner) {
+	left := len(want)
+	for _, pid := range pids {
+		if left == 0 || ctx.Err() != nil {
+			return
+		}
+		pdir := "/proc/" + strconv.Itoa(pid)
 		fds, err := os.ReadDir(pdir + "/fd")
 		if err != nil {
 			continue // process gone or not ours
@@ -239,25 +278,61 @@ func attributeProcesses(ctx context.Context, socks []Socket) {
 			if !want[ino] {
 				continue
 			}
-			if _, seen := owner[ino]; seen {
+			if _, seen := found[ino]; seen {
 				continue
 			}
 			if comm == "" {
 				comm = readComm(pid)
 			}
-			owner[ino] = struct {
-				pid  int
-				comm string
-			}{pid, comm}
+			found[ino] = owner{pid, comm}
+			left--
 		}
 	}
+}
 
-	for i := range socks {
-		if o, ok := owner[socks[i].Inode]; ok {
-			socks[i].PID = o.pid
-			socks[i].Process = o.comm
+func allPids() []int {
+	procs, _ := filepath.Glob("/proc/[0-9]*")
+	out := make([]int, 0, len(procs))
+	for _, p := range procs {
+		if pid, err := strconv.Atoi(filepath.Base(p)); err == nil {
+			out = append(out, pid)
 		}
 	}
+	return out
+}
+
+// cgroupPids lists the processes in each cgroup. A cgroup whose list cannot be
+// read contributes nothing — its sockets stay unattributed, as they would
+// have after the full walk failed to read those processes' fds anyway.
+func cgroupPids(paths map[string]bool) []int {
+	seen := map[int]bool{}
+	var out []int
+	for p := range paths {
+		b, err := os.ReadFile(cgroupRoot + p + "/cgroup.procs")
+		if err != nil {
+			continue
+		}
+		for _, f := range strings.Fields(string(b)) {
+			if pid, err := strconv.Atoi(f); err == nil && !seen[pid] {
+				seen[pid] = true
+				out = append(out, pid)
+			}
+		}
+	}
+	return out
+}
+
+// stillOwns checks a cached owner is the same program at the same pid, once
+// per pid per call. A socket can outlive the process that opened it (a
+// pre-fork server whose children inherited it), and that pid can be reused by
+// something unrelated; comparing the command name catches the reuse for the
+// price of one small read.
+func stillOwns(o owner, memo map[int]bool) bool {
+	if v, ok := memo[o.pid]; ok {
+		return v
+	}
+	memo[o.pid] = readComm(o.pid) == o.comm && o.comm != ""
+	return memo[o.pid]
 }
 
 func readComm(pid int) string {

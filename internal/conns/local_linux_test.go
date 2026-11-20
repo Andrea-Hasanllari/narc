@@ -238,7 +238,7 @@ func TestAttributeProcessesHonoursContext(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		attributeProcesses(ctx, socks)
+		attributeProcesses(ctx, socks, nil)
 	}()
 	select {
 	case <-done:
@@ -258,7 +258,7 @@ func TestAttributeProcessesEmptyWantIsNoWalk(t *testing.T) {
 	// Inode 0 means "no inode" — a socket narc can never attribute. A list of
 	// only those must not walk /proc at all.
 	socks := []Socket{{Inode: 0}, {Inode: 0}}
-	attributeProcesses(context.Background(), socks)
+	attributeProcesses(context.Background(), socks, nil)
 	for _, s := range socks {
 		if s.PID != 0 || s.Process != "" {
 			t.Errorf("attributed an inode-less socket: %+v", s)
@@ -292,11 +292,84 @@ func TestAttributeProcessesFindsOwnSocket(t *testing.T) {
 		t.Skipf("listener on :%d not visible in /proc/net/tcp", port)
 	}
 
-	attributeProcesses(context.Background(), mine)
+	attributeProcesses(context.Background(), mine, nil)
 	self := os.Getpid()
 	for _, s := range mine {
 		if s.PID != self {
 			t.Errorf("socket on :%d attributed to pid %d, want this process (%d)", port, s.PID, self)
 		}
+	}
+}
+
+// ownListener returns this test process's listening socket as the table sees it.
+func ownListener(t *testing.T) []Socket {
+	t.Helper()
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	port := ln.Addr().(*net.TCPAddr).Port
+	socks, err := parseProcNet(procTable{"/proc/net/tcp", "tcp", false})
+	if err != nil {
+		t.Skipf("no /proc/net/tcp: %v", err)
+	}
+	var mine []Socket
+	for _, s := range socks {
+		if s.LocalPort == port {
+			mine = append(mine, s)
+		}
+	}
+	if len(mine) == 0 {
+		t.Skipf("listener on :%d not visible", port)
+	}
+	return mine
+}
+
+// BUG-05: with a cgroup on the socket, only that cgroup's processes are read.
+func TestAttributeScopedToCgroup(t *testing.T) {
+	b, err := os.ReadFile("/proc/self/cgroup")
+	if err != nil || !strings.HasPrefix(string(b), "0::") {
+		t.Skip("no cgroup v2 here")
+	}
+	path := strings.TrimSpace(strings.TrimPrefix(string(b), "0::"))
+	mine := ownListener(t)
+	for i := range mine {
+		mine[i].cgroupPath = path
+	}
+	cache := attributeProcesses(context.Background(), mine, nil)
+	if mine[0].PID != os.Getpid() {
+		t.Fatalf("scoped walk found pid %d, want %d", mine[0].PID, os.Getpid())
+	}
+	if _, ok := cache[mine[0].Inode]; !ok {
+		t.Error("the owner was not cached for the next cycle")
+	}
+
+	// A cgroup that holds nobody must not fall back to the full walk.
+	for i := range mine {
+		mine[i].PID, mine[i].Process, mine[i].cgroupPath = 0, "", "/narc-test-no-such-cgroup"
+	}
+	attributeProcesses(context.Background(), mine, nil)
+	if mine[0].PID != 0 {
+		t.Errorf("an empty cgroup still found pid %d: the walk was not scoped", mine[0].PID)
+	}
+}
+
+// A cached owner is trusted only while the same program holds that pid.
+func TestAttributeCacheRejectsReusedPid(t *testing.T) {
+	mine := ownListener(t)
+	ino := mine[0].Inode
+	stale := map[uint64]owner{ino: {pid: os.Getpid(), comm: "not-this-program"}}
+	attributeProcesses(context.Background(), mine, stale)
+	if mine[0].Process == "not-this-program" || mine[0].PID != os.Getpid() {
+		t.Errorf("trusted a stale cache entry: %+v", mine[0])
+	}
+	good := map[uint64]owner{ino: {pid: 4242, comm: readComm(os.Getpid())}}
+	for i := range mine {
+		mine[i].PID, mine[i].Process = 0, ""
+	}
+	attributeProcesses(context.Background(), mine, good)
+	if mine[0].PID == 4242 && readComm(4242) != readComm(os.Getpid()) {
+		t.Errorf("trusted pid 4242 though it is not this program")
 	}
 }
