@@ -34,8 +34,8 @@ func Subnet(args []string) error {
 		resolver    = fs.String("resolver", "", "DNS server for PTR lookups, e.g. 8.8.8.8 (bypass local/router DNS)")
 		jsonOut     = fs.Bool("json", false, "print JSON to stdout instead of the TUI")
 		maxHosts    = fs.Int("max-hosts", scan.DefaultMaxHosts, "refuse a prefix covering more than this many addresses")
-		noSnapshot  = fs.Bool("no-snapshot", false, "don't record this sweep to disk (see `narc snapshots`)")
-		snapshot    = fs.Bool("snapshot", false, "with --json: record this sweep, so a scheduled run builds history for `narc log`/`narc diff`")
+		noSnapshot  = fs.Bool("no-snapshot", false, "don't record this sweep to disk (see narc snapshots)")
+		snapshot    = fs.Bool("snapshot", false, "with --json: record this sweep, so a scheduled run builds history for narc log and narc diff")
 		deadline    = fs.Duration("deadline", 0, "with --json: give up after this long and print what was found (exit 124)")
 	)
 	fs.Usage = func() {

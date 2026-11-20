@@ -3,6 +3,9 @@ package cmd
 import (
 	"flag"
 	"io"
+	"os"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -262,6 +265,25 @@ func TestWatchSpecValidate(t *testing.T) {
 	} {
 		if err := c.w.validate(); (err == nil) != c.ok {
 			t.Errorf("%+v: err %v", c.w, err)
+		}
+	}
+}
+
+// The flag package reads a `backquoted` word in a usage string as the name of
+// the flag's argument, so `--no-snapshot` once rendered as
+// "--no-snapshot <narc snapshots>" — a boolean that seemed to take a value.
+func TestFlagUsageHasNoBackquotes(t *testing.T) {
+	files, _ := filepath.Glob("*.go")
+	re := regexp.MustCompile(`fs\.(Bool|String|Int|Duration|Float64|Uint)(Var)?\(.*"[^"]*` + "`" + `[^"]*"\)`)
+	for _, f := range files {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, l := range strings.Split(string(b), "\n") {
+			if re.MatchString(l) {
+				t.Errorf("%s:%d: a backquote in a flag's usage becomes its argument name in --help", f, i+1)
+			}
 		}
 	}
 }

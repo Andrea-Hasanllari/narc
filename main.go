@@ -153,23 +153,25 @@ commands:
   help               this help
 
 examples:
-  sudo narc doctor
+  narc doctor
   narc doctor --json | jq '.findings[] | select(.severity=="critical")'
   narc why db-prod.corp.lan:5432
   narc why 10.0.0.5
+  narc why https://api.internal --every 30s     # print only when it changes
   narc path db-prod.corp.lan
   narc log 192.168.1.0/24
   narc diff 192.168.1.0/24 24h latest
-  sudo narc subnet 192.168.1.0/24
-  sudo narc subnet 10.0.0.0/24 --ports 22,443,3306
+  narc subnet 192.168.1.0/24
+  narc subnet 10.0.0.0/24 --ports 22,443,3306
   narc subnet 10.0.0.5 --json
   narc db pg postgres://user:pass@host:5432/db?sslmode=disable
   narc db mysql mysql://user:pass@host:3306/db --watch
-  sudo narc conns
+  narc conns
   narc conns --flagged --json
-  sudo narc conns --watch
+  sudo narc conns --watch     # root also names other users' processes
 
-run as root for ICMP/ARP (raw sockets) and full socket→process attribution.
+no root needed where net.ipv4.ping_group_range allows ICMP (most distributions).
+root adds other users' processes to conns and OS fingerprinting to subnet.
 narc targets Linux; run 'narc caps' to see what's available on this host.
 `)
 }

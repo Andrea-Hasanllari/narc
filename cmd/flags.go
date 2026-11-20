@@ -169,3 +169,16 @@ func atLeastOne(name string, v int) error {
 	}
 	return nil
 }
+
+// subFlags ends a parent command's usage with the flags of the subcommand that
+// was asked for help, so `narc baseline save --help` shows --host and --note
+// instead of only the overview.
+func subFlags(fs *flag.FlagSet) {
+	has := false
+	fs.VisitAll(func(*flag.Flag) { has = true })
+	if !has {
+		return
+	}
+	fmt.Fprintf(os.Stderr, "flags for %s:\n", fs.Name())
+	printFlags(fs)
+}

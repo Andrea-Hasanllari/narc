@@ -58,7 +58,7 @@ contain hostnames and MAC addresses of the network that was swept.
 
 func snapshotsList(args []string) error {
 	fs := flag.NewFlagSet("snapshots ls", flag.ContinueOnError)
-	fs.Usage = snapshotsUsage
+	fs.Usage = func() { snapshotsUsage(); subFlags(fs) }
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -95,7 +95,7 @@ func snapshotsPrune(args []string) error {
 		cidr      = fs.String("cidr", "", "limit to one CIDR, exactly as it was swept (default: all)")
 		dryRun    = fs.Bool("dry-run", false, "print what would be deleted and delete nothing")
 	)
-	fs.Usage = snapshotsUsage
+	fs.Usage = func() { snapshotsUsage(); subFlags(fs) }
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -140,7 +140,7 @@ func snapshotsPurge(args []string) error {
 		cidr = fs.String("cidr", "", "limit to one CIDR, exactly as it was swept (default: all)")
 		yes  = fs.Bool("yes", false, "required: confirm the deletion")
 	)
-	fs.Usage = snapshotsUsage
+	fs.Usage = func() { snapshotsUsage(); subFlags(fs) }
 	if err := fs.Parse(args); err != nil {
 		return err
 	}

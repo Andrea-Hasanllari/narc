@@ -74,7 +74,7 @@ func baselineSave(args []string) error {
 		host  = fs.String("host", "", "collect from a remote host over SSH (user@host, or an ~/.ssh/config alias)")
 		sshTO = fs.Duration("ssh-timeout", 30*time.Second, "budget for the remote collection")
 	)
-	fs.Usage = baselineUsage
+	fs.Usage = func() { baselineUsage(); subFlags(fs) }
 	positional, err := parseInterleaved(fs, args)
 	if err != nil {
 		return err
@@ -240,7 +240,7 @@ func sweepHosts(ctx context.Context, cidr string) ([]scan.Host, error) {
 func baselineList(args []string) error {
 	fs := flag.NewFlagSet("baseline list", flag.ContinueOnError)
 	jsonOut := fs.Bool("json", false, "machine-readable")
-	fs.Usage = baselineUsage
+	fs.Usage = func() { baselineUsage(); subFlags(fs) }
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
