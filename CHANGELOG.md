@@ -14,6 +14,12 @@ may still change; anything that would break a script is called out explicitly.
 
 ### Added
 
+- **`narc` on its own is a live console** (`narc ui`): Doctor, Hosts, Conns and
+  Path as tabs. Doctor re-checks every 30s (`--every`) and logs each finding as it
+  appears and clears; `y` walks any host or connection with `why` in an overlay;
+  `h` opens a live Path tab on it — hops re-walked every second with per-hop loss
+  and latency, and the MTU verdict. Conns shows one row per app, with its socket
+  count over time. Piped, bare `narc` still prints the usage.
 - **`narc doctor`** — one command, no arguments, ranked verdict. Works out where
   the machine sits, runs every cheap check concurrently under one deadline. Every
   finding carries a copy-pasteable fix.
@@ -73,6 +79,10 @@ may still change; anything that would break a script is called out explicitly.
 - **`narc subnet --ports ot`** — the industrial port set, opt-in.
 - **`narc subnet --json --snapshot`** — record a headless sweep so scheduled runs
   build history for `log` and `diff`.
+- **Shell completions complete every flag**, generated from each command's own
+  `--help` (`go run ./completions/gen ./narc`), with a test that fails when one
+  is missing. `baseline save --help` and `snapshots prune|purge --help` now list
+  their flags.
 - **Connects stuck to this host's own port** are told apart from an unreachable
   peer: `conns` and `doctor` name the local listener and say whether its accept
   queue is full, instead of "check route + firewall".
@@ -106,6 +116,13 @@ one that admits a gap:
   retries) but its retry threshold has not been tuned on a real interference
   incident.
 - `drift` does not compare certificates.
+- The captive-portal, VPN-routing and clock checks were staged (DNAT'd port 80, a
+  tun device with no far end, a server's `Date` header), not met on a real hotel
+  network, WireGuard split tunnel or drifted clock.
+- The README's GIF is from July 2026 and predates the uplink, IPv6, Wi-Fi, route,
+  clock and portal checks.
+- Shell completions are generated for bash, zsh and fish; only the bash file has
+  been exercised.
 - Linux only, by decision. See [PORTING.md](PORTING.md).
 
 [Unreleased]: https://github.com/Andrea-Hasanllari/narc/commits/main

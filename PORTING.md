@@ -21,7 +21,11 @@ narc's value is depth of diagnosis, and the depth is all kernel surface:
 | fast socket enumeration | netlink `sock_diag` | none |
 | MAC per IP | `/proc/net/arp` | per-OS: `sysctl NET_RT_FLAGS` (BSD/macOS), `GetIpNetTable` (Windows) |
 | remediation advice | `systemctl`, `net.ipv4.*`, `ulimit -n` | none — each OS needs its own catalog written by someone who knows it |
-| half-open dead-peer detection (planned) | `tcp_info` via netlink | none |
+| half-open dead-peer detection | `tcp_info` via netlink | none |
+| path walk and MTU blackholes | unprivileged ICMP/ICMPv6 ping sockets + `IP(V6)_RECVERR` error queue | none at that privilege level; elsewhere it needs raw sockets |
+| Wi-Fi link quality | nl80211 over generic netlink | per-OS: CoreWLAN (macOS), `WlanQueryInterface` (Windows) |
+| TCP health (listen overflows, retransmits), conntrack | `/proc/net/snmp`, `/proc/net/netstat`, `nf_conntrack_*` | per-OS counters with different names and meanings |
+| clock sync state | `adjtimex` | per-OS |
 
 The last row is the important one. narc's differentiator is the copy-pasteable `→` fix
 line, and **fix advice does not translate** — it multiplies. Three shallow remedy
@@ -42,20 +46,35 @@ Every OS-specific facility lives behind a build-tagged file pair. Adding a platf
 adding the matching `_<goos>.go` files below — nothing else.
 
 ```
-internal/scan/neigh_linux.go     neighborTable()  NeighborSupport()   ARP / IP→MAC
-internal/scan/neigh_other.go     ← stub for !linux
+internal/scan/neigh_linux.go       neighborTable() Neighbors() NeighborSupport()   ARP / IP→MAC
+internal/scan/arponly_linux.go     confirmedNeighbors()                            ARP entries the kernel confirmed
+internal/scan/{neigh,arponly}_other.go   ← stubs for !linux
 
-internal/nic/read_linux.go       Collect() Run()  Support()           link state + driver counters
-internal/nic/read_other.go       ← stub for !linux
+internal/platform/icmp_linux.go    icmpSupport()                                    can this user open ping sockets
+internal/platform/icmp_other.go    ← stub
 
-internal/remote/collect_linux.go Collect()                            SSH collection + remote path list
-internal/remote/posture_linux.go BuildPosture()                       remote bytes → nic/conns/doctor types
-internal/remote/collect_other.go ← stub for !linux
+internal/nic/read_linux.go         Collect() Run() Support()                        link state + driver counters
+internal/nic/read_other.go         ← stub
 
-internal/conns/local_linux.go    newLocal()       Support()           socket table + PID
-internal/conns/netlink_linux.go  netlinkSockets()                     socket table via sock_diag
-internal/conns/cgroup_linux.go   attributeUnits()                     socket → systemd unit
-internal/conns/local_other.go    ← stub for !linux
+internal/path/trace_linux.go       Trace() ProbeMTU() Support() systemResolvers()   hops, path MTU, resolvers
+internal/path/trace_other.go       ← stub
+
+internal/wifi/nl80211_linux.go     Read() Wireless()                                Wi-Fi station info
+internal/wifi/nl80211_other.go     ← stub
+
+internal/doctor/route_linux.go     defaultRoute() defaultRoutes4() RouteSupport()   /proc/net/route
+internal/doctor/counters_linux.go  procRoot                                         /proc tables for TCP + conntrack
+internal/doctor/clock_linux.go     kernelSynced()                                   adjtimex
+internal/doctor/{route,counters,clock}_other.go   ← stubs
+
+internal/remote/collect_linux.go   Collect()                                        SSH collection + remote path list
+internal/remote/posture_linux.go   BuildPosture()                                   remote bytes → nic/conns/doctor types
+internal/remote/collect_other.go   ← stub
+
+internal/conns/local_linux.go      newLocal() Support()                             socket table + PID
+internal/conns/netlink_linux.go    netlinkSockets()                                 socket table via sock_diag
+internal/conns/cgroup_linux.go     attributeUnits()                                 socket → systemd unit
+internal/conns/local_other.go      ← stub
 ```
 
 `netlink_linux.go` and `cgroup_linux.go` have no `_other.go` counterpart on purpose: nothing
@@ -68,12 +87,13 @@ Find them all with:
 ls internal/*/*_other.go internal/*/*_linux.go
 ```
 
-Two other things are OS-coupled but *not* build-tagged, and a porter must handle them:
+Four things are OS-coupled but *not* build-tagged, and a porter must handle them:
 
 | What | Where | Note |
 |---|---|---|
 | Raw-socket ICMP privilege model | `internal/scan/scan.go` (`SetPrivileged`) | root/`CAP_NET_RAW` on Linux; differs elsewhere. Reported at runtime by `platform.Capabilities()`, not at compile time. |
 | Physical remedy catalog | `internal/nic/nic.go` (the `judge*` functions) | Plain strings — `ethtool -G`, "replace the patch cable", "re-route away from the VFD". Ethernet-specific as well as Linux-specific; a port needs its own, and the compiler will **not** catch this. |
+| Doctor's own remedies | `internal/doctor/*.go` (`judge*`) | `sysctl`, `nmcli`, `timedatectl`, `ip link`, `wg show` — Linux strings in portable files, by design (they are text, not calls). |
 | Remedy catalog | `internal/conns/conns.go` (`analyze`, `restartCommand`, `restartAdvice`) | Plain strings — `systemctl`, `net.ipv4.*`. A port needs its own catalog; the compiler will **not** catch this. `restartCommand` also encodes systemd's unit model (scopes aren't restartable, user units need `--user`), which has no equivalent elsewhere. |
 
 ---

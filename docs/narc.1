@@ -1,9 +1,9 @@
-.TH NARC 1 "August 2026" "narc" "User Commands"
+.TH NARC 1 "November 2026" "narc" "User Commands"
 .SH NAME
 narc \- network diagnostic console: find what's broken and the command to fix it
 .SH SYNOPSIS
 .B narc
-.I command
+.RI [ command ]
 .RI [ options ]
 .SH DESCRIPTION
 .B narc
@@ -12,9 +12,18 @@ Every finding carries a copy\-pasteable remediation command, and
 .B narc
 never runs it for you: it diagnoses, you remediate.
 .PP
-Start with
+Run
+.B narc
+alone on a terminal for the live console, or start with
 .BR "narc doctor" ,
 which takes no arguments.
+No root is needed where
+.I net.ipv4.ping_group_range
+allows unprivileged ICMP, the default on most distributions; root adds other
+users' processes to
+.B conns
+and OS fingerprinting to
+.BR subnet .
 .PP
 .B narc
 is Linux\-only by decision, not omission. Its depth comes from Linux kernel
@@ -25,15 +34,40 @@ See
 .SH COMMANDS
 .SS Triage
 .TP
+.RB [ ui ] " [--every " \fIdur\fR ]
+The live console, and what bare
+.B narc
+opens on a terminal: Doctor, Hosts, Conns and Path as tabs.
+Doctor re-checks every
+.I dur
+(default 30s) and logs each finding as it appears and clears.
+.B y
+on any host or connection walks it with
+.BR why ;
+.B h
+opens its live hop walk.
+.TP
 .B doctor
 One command, no arguments. Works out where this machine sits, runs every cheap
-check concurrently under one deadline, and prints a ranked verdict.
+check concurrently under one deadline, and prints a ranked verdict: sockets,
+links, address conflicts, the gateway and the internet beyond it over IPv4 and
+IPv6, DNS, listen queues, retransmits, conntrack, Wi\-Fi, the route in use, the
+clock, captive portals, local TLS expiry, and narc's own capabilities.
 .B Start here.
 .TP
 .BI why " host" [: port ]
 Walk every layer between here and one destination \(em DNS, route, port, TLS,
 application, dependency, and what this host is doing to that peer \(em and name
-the first one that broke.
+the first one that broke. On HTTP ports it times one request and says when the
+server, not the network, is slow.
+.B --every
+.I dur
+walks again on an interval and prints only when the answer changes;
+.B --until-change
+and
+.B --exec
+.I cmd
+act on the first or every change.
 .SS The layers
 .TP
 .B nic
@@ -48,11 +82,11 @@ cache; sends nothing.
 .TP
 .BI path " host"
 Hops, the real path MTU including silently blackholed packets, and whether the
-configured resolvers agree.
+configured resolvers agree. IPv4 and IPv6, unprivileged.
 .TP
 .BI subnet " CIDR"
-Live sweep dashboard. Hosts are badged NEW, GONE or CHANGED against the previous
-sweep.
+Live sweep dashboard, with each MAC's vendor from an embedded IEEE registry.
+Hosts are badged NEW, GONE or CHANGED against the previous sweep.
 .TP
 .B conns
 Socket inspector: state, owning process and systemd unit, queue depths, and the
@@ -126,6 +160,8 @@ when
 was reached and
 .B 130
 when interrupted, printing partial output in both cases.
+.B why --every
+exits with the last answer's status when stopped.
 Run
 .BI "narc " command " --help"
 for each command's exact contract.
@@ -153,7 +189,12 @@ Recorded known\-good postures. Not subject to snapshot retention.
 .SH EXAMPLES
 .TP
 Triage a machine you know nothing about:
-.B sudo narc doctor
+.B narc doctor
+.TP
+Be told when a dependency breaks and when it recovers:
+.ad l
+.B narc why db\-prod:5432 \-\-every 30s \-\-exec 'notify\-send \(dq$NARC_WHY_ANSWER\(dq'
+.ad b
 .TP
 Find which layer broke for one destination:
 .B narc why db\-prod.corp.lan:5432

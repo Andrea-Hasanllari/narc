@@ -31,10 +31,16 @@ narc · doctor · fedora · 192.168.1.0/24 · via wlp3s0   1s
 </details>
 
 That recording is real output against a genuine socket leak — reproduce it with
-[`docs/demo/record.sh`](docs/demo/). It is recorded inside a container, which is why the
+[`docs/demo/record.sh`](docs/demo/). It dates from July 2026: today's front page
+has more `✓` lines (the uplink, IPv6, Wi-Fi, the clock and others — see
+[doctor](#doctor--start-here)), and the finding reads the same. It is recorded inside a container, which is why the
 remedy reads `systemctl restart <svc>`: unit attribution needs the host's cgroup tree, and a
 container can't see it. On a real host that line names the actual unit — see
 [who owns a socket](#conns--socket--connection-inspector).
+
+Run `narc` on its own and you get the [live console](#the-console--narc-on-its-own):
+the same checks as tabs, re-running, with `why` one key away from any host or
+connection.
 
 No daemon, no database, no install — one static Go binary you carry on a USB stick.
 Every finding comes with a fix, and **narc never runs it for you**: it diagnoses,
@@ -43,10 +49,9 @@ you remediate.
 When you already know *what* is broken and need to know *which layer*:
 
 ```console
-$ narc why db-prod.corp.lan:5432
+$ narc why 127.0.0.1:55432
 ...
-✗ verdict: the network is fine and db-prod.corp.lan:5432 is accepting connections.
-           the database is blocked: pid 4021 is holding up 3 sessions.
+✗ verdict: the network is fine and 127.0.0.1:55432 is accepting connections. the database is blocked: pid 110 is holding up 3 sessions.
 ```
 
 [`narc why`](#why--which-layer-broke) walks name → route → port → TLS → app →
@@ -99,6 +104,10 @@ Three things narc does that none of them do at all:
 
 ## Install
 
+> **No release has been tagged yet**, so the installer and `go install …@latest`
+> below have nothing to fetch. Until then, [build from source](#build-from-source)
+> — one command — and copy `./narc` onto your `PATH`.
+
 ```bash
 curl -sSfL https://raw.githubusercontent.com/Andrea-Hasanllari/narc/main/install.sh | sh
 ```
@@ -142,23 +151,29 @@ module cache in `~/.cache/narc-go`.
 
 If you'd rather use Go directly: `go build -o narc .`
 
-Drop the binary anywhere on `PATH` (e.g. `sudo cp narc /usr/local/bin/`).
+Put the binary on your `PATH` — `install -m 755 narc ~/.local/bin/` needs no root —
+and re-run that after each rebuild. Shell completions for bash, zsh and fish are in
+[`completions/`](completions/) (bash:
+`source completions/narc.bash` from `~/.bashrc`).
 
-Run as **root** for ICMP/ARP (raw sockets). You only need root on the machine
-running narc — never on the targets.
+**No root needed** on most distributions. narc uses the kernel's unprivileged ICMP
+and ICMPv6 sockets, which work wherever `net.ipv4.ping_group_range` includes your
+group (the default on Fedora, Ubuntu, Debian, Arch) — so RTT, loss, the hop walk and
+the MTU probe are all real. Where it isn't permitted, ICMP reports nothing and
+liveness falls back to TCP; `narc caps` tells you which you got.
 
-Without root, narc uses the kernel's unprivileged ICMP socket instead, which works
-wherever `net.ipv4.ping_group_range` includes your group (the default on most modern
-distros) — so RTT and loss are still real. Where it isn't permitted, ICMP simply
-reports nothing and liveness falls back to TCP; `narc caps` tells you which you got.
+Root adds two things: `conns` can name the processes of **other users** (the systemd
+unit is attributed for everyone either way), and the host detail's OS fingerprint
+(`nmap -O`). You never need root on the targets.
 
 ```bash
 narc caps        # what's available on this host, and what each gap costs you
 ```
 
 Run this first if a column looks empty. The two most common gaps aren't about the
-OS at all: **not running as root** (no raw-socket ICMP, so far fewer hosts appear)
-and **nmap not installed** (service detection falls back to a banner grab).
+OS at all: **ICMP not permitted** for your group (`ping_group_range`, so silent hosts
+that only answer ping are missed) and **nmap not installed** (`--deep` and the host
+detail's service versions fall back to native identification and a banner grab).
 
 ### See it working
 
@@ -181,6 +196,31 @@ removes it. See [What narc stores](#what-narc-stores-and-how-to-get-rid-of-it).
 
 ---
 
+## The console — `narc` on its own
+
+```bash
+narc            # on a terminal; `narc ui` is the same
+```
+
+Every command below also runs on its own, but most of the time you want them
+together. The console opens on **Doctor**, which re-runs on an interval
+(`--every`, default 30s) and logs each finding the moment it appears or clears —
+leave it open on a screen to catch the fault that comes and goes.
+
+| Key | |
+|---|---|
+| `1` `2` `3` `4` / `tab` | **Doctor** · **Hosts** (sweeps the local subnet when first opened) · **Conns** (one row per app) · **Path** |
+| `y` | `why` — walk every layer to the host or connection under the cursor, in an overlay (`r` re-walks, `esc` closes) |
+| `h` | hops — open the live Path tab on it: every hop re-walked each second, per-hop loss and latency, and the MTU verdict |
+| `q` / `ctrl+c` | quit |
+
+Inside a tab its own keys still work: the Hosts keys are under
+[Keys](#keys-tui), the Conns keys under [`--watch` panels](#keys---watch-panels).
+Piped or redirected, bare `narc` prints the usage instead and exits 2, so a
+script never starts a full-screen program by accident.
+
+---
+
 ## `doctor` — start here
 
 One command, no arguments. narc works out where this machine sits (interface,
@@ -188,14 +228,16 @@ subnet, default route, resolvers), runs every cheap check concurrently under one
 deadline, and gives you a ranked verdict.
 
 ```bash
-sudo narc doctor
+narc doctor
 ```
 
 What it checks: **socket anomalies** (CLOSE_WAIT leaks, port exhaustion, SYN
-storms, with the owning process), **default-route reachability**, **DNS resolvers**,
-**TLS certificate expiry on this host's own listeners**, **database health** if
-`$NARC_DSN` is set, and **narc's own capabilities** — so a gap in what narc could
-see never reads as health.
+storms, half-open peers, with the owning process), the **physical links**
+([`nic`](#nic--the-layer-underneath-all-the-others)), **address conflicts**
+([`conflicts`](#conflicts--the-its-intermittent-faults)), **default-route
+reachability**, **DNS resolvers**, **TLS certificate expiry on this host's own
+listeners**, **database health** if `$NARC_DSN` is set, and **narc's own
+capabilities** — so a gap in what narc could see never reads as health.
 
 And the faults most people actually have, all without root:
 
@@ -238,7 +280,7 @@ narc doctor --json | jq '.findings[] | select(.severity=="critical")'
 Exit status: **0** clean · **1** warnings · **2** critical.
 
 ```bash
-sudo narc doctor --quiet || notify-send "narc found problems on $(hostname)"
+narc doctor --quiet || notify-send "narc found problems on $(hostname)"
 ```
 
 ### Folding the database in
@@ -249,7 +291,8 @@ socket layers — the cross-layer correlation is the reason these live in one bi
 ```console
 $ NARC_DSN="$PROD_DSN" narc doctor
 ✓ 1 DNS resolver answering · postgres db01:5432 healthy — no blocking, no idle
-  transactions · 16 sockets, no leaks or port pressure · gateway reachable, 2.8ms
+  transactions · 16 sockets, no leaks, port pressure or half-open peers
+  gateway 192.168.1.254 reachable, 2.8ms
 ```
 
 ### `doctor` flags
@@ -275,22 +318,23 @@ It walks every layer between this host and that destination — name resolution,
 route, port, TLS, application, the dependency's own health — plus what *this*
 host is doing to that peer, and ends in one sentence naming the layer that broke.
 
+A real run against the lab's Postgres with a staged lock queue
+(`docs/demo/lab.sh block`, then `NARC_DSN="$(docs/demo/lab.sh dsn)"`):
+
 ```console
-$ narc why db-prod.corp.lan:5432
-narc · why · db-prod.corp.lan:5432   1.2s
-  db-prod.corp.lan → 10.0.0.5
+$ narc why 127.0.0.1:55432
+narc · why · 127.0.0.1:55432   800ms
 
-DNS  db-prod.corp.lan                    ✓ 10.0.0.5
-L3   reachability                        ✓ 0.8ms, 0% loss
-L4   tcp/5432                            ✓ open, 1.2ms handshake
+DNS  127.0.0.1                           · literal address, nothing to resolve
+L3   reachability                        ✓ <100µs, 0% loss
+L4   tcp/55432                           ✓ open, 100µs handshake
 TLS  —                                   · not TLS
-APP  PostgreSQL DB 16.3                  ✓ accepting connections
-DEP  postgres @ db-prod.corp.lan         ✗ 4 blocking edges (3 sessions waiting)
-        → pid 4021 is the root — inspect it first, then SELECT pg_cancel_backend(4021)
-SELF sockets from here                   ✓ 6 sockets — 6 ESTABLISHED
+APP  PostgreSQL                          ✓ answering: PostgreSQL, no TLS
+DEP  postgres @ 127.0.0.1                ✗ 4 blocking edges (3 sessions waiting)
+        → pid 110 is the root — inspect it first, then SELECT pg_cancel_backend(110)
+SELF sockets from here                   ✓ no open sockets from this host to the target
 
-✗ verdict: the network is fine and db-prod.corp.lan:5432 is accepting connections.
-           the database is blocked: pid 4021 is holding up 3 sessions.
+✗ verdict: the network is fine and 127.0.0.1:55432 is accepting connections. the database is blocked: pid 110 is holding up 3 sessions.
 ```
 
 **That last line is the point.** Most of an incident is spent eliminating layers
@@ -418,6 +462,7 @@ interval, if longer). Interrupted, the watch exits with the last answer's status
 | `--no-self` | off | skip the local socket correlation |
 | `--no-path` | off | skip the path-MTU probe and the hop walk |
 | `--dsn-file` | — | read the database connection string from a file (`-` for stdin) |
+| `--deep` | off | also run `nmap -sV` for a product/version string (adds seconds; needs nmap) |
 | `--every` | — | walk again on this interval (≥ 1s), printing only changes |
 | `--until-change` | off | with `--every`: exit at the first change |
 | `--exec` | — | with `--every`: run a command on each change |
@@ -445,14 +490,14 @@ route for it), the same path `narc why` walks; `-4` / `-6` pick the other.
 
 ```console
 $ narc path 8.8.8.8
-narc · path · 8.8.8.8   0.9s
+narc · path · 8.8.8.8   900ms
 
-  1 _gateway (192.168.1.254)  970µs
-  2 198.51.100.38  4.51ms
+  1   _gateway (192.168.1.254)  1.11ms
+  2   198.51.100.32  4.24ms
   3 *
-  4 172.253.72.111  6.73ms
-  5 108.170.233.57  5.43ms
-  6 ✓ dns.google (8.8.8.8)  4.46ms
+  4   172.253.72.111  7.79ms
+  5   108.170.233.57  6.2ms
+  6 ✓ dns.google (8.8.8.8)  5.45ms
 
 ✓ MTU   carries the full 1500-byte interface MTU
 ```
@@ -466,8 +511,10 @@ every other layer — ping, port, TLS, the application — reports perfect healt
 
 ```console
 $ narc path 10.99.1.2
-  1   10.99.0.2  60µs
-  2 ✓ 10.99.1.2  40µs
+narc · path · 10.99.1.2   5.8s
+
+  1   10.99.0.2  50µs
+  2 ✓ 10.99.1.2  20µs
 
 ✗ MTU   packets above 1284 bytes vanish and nothing reports why (interface MTU
         is 1500) — an ICMP 'fragmentation needed' is being filtered
@@ -507,6 +554,7 @@ excluded rather than counted as disagreement.
 
 | Flag | Default | Meaning |
 |---|---|---|
+| `-4` / `-6` | the family applications use | walk the name's IPv4 / IPv6 address |
 | `--json` | off | machine-readable report |
 | `--max-hops` | 30 | stop after this many hops |
 | `--probe-timeout` | 800ms | per-hop wait |
@@ -547,6 +595,10 @@ veth1        up         10000 Mb/s  full      1500        0        0
         transceiver, then the switch port. If it correlates with machinery starting,
         treat it as an EMI or bonding problem, not a network one
 ```
+
+On a Wi-Fi interface the SPEED and DUPLEX columns show the radio's negotiated
+rate and signal (`390 Mb/s`, `-66 dBm`) instead of an Ethernet speed; `doctor`'s
+Wi-Fi check judges them.
 
 What it names:
 
@@ -609,7 +661,7 @@ narc · conflicts · 14 neighbour(s)   4 sample(s) over 3s
       two machines are answering for the same address, so traffic goes to whichever
       replied last. It is the classic result of configuring a replacement device
       from a photograph of the old one.
-      evidence: MACs 52:54:00:aa:00:01 and 52:54:00:bb:00:02 on eth0, all within 3s
+      evidence: MACs 52:54:00:aa:00:01 (QEMU/KVM virtual NIC) and 52:54:00:bb:00:02 (QEMU/KVM virtual NIC) on eth0, all within 3s
       → find both devices and change one: `ip neigh show 10.9.9.50` here, then the
         switch's MAC-address table to get the port for each
 ```
@@ -792,6 +844,8 @@ socket state over time — that needs a daemon, and narc deliberately isn't one.
 A link flap only appears here if a sweep or baseline straddled it. Use
 [`narc drift`](#baseline--drift--what-changed-since-it-worked) for the rest.
 
+`--limit` (default 30) caps the events shown; `--json` for scripts.
+
 ---
 
 ## `ot` — ask a PLC what's wrong
@@ -838,6 +892,14 @@ Protocols: **Modbus/TCP** (502), **EtherNet/IP** (44818), **OPC UA** (4840).
 Try it against a stand-in first: [`docs/demo/fakeplc.py`](docs/demo/) speaks all
 three protocols and can be told to answer with a fault, stay mute, or serve
 something else entirely.
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--yes` | — | required: you have authorisation to probe this equipment |
+| `--ports` | every industrial protocol narc knows | which to speak to |
+| `--pace` | 200ms | minimum gap between devices |
+| `--timeout` | 2s | per-device budget |
+| `--json` | off | machine-readable |
 
 ---
 
@@ -950,7 +1012,7 @@ A sweep is named by any of:
 ordered oldest → newest before diffing, so `NEW` and `GONE` always mean what they
 say, and naming the same sweep twice is an error rather than a silent "no
 changes". Both commands take `--json`; `narc log --full` lists every changed host
-inline.
+inline, and `--limit` (default 20) caps how many sweeps `log` shows.
 
 Retention still applies — see [What narc stores](#what-narc-stores-and-how-to-get-rid-of-it).
 
@@ -959,24 +1021,24 @@ Retention still applies — see [What narc stores](#what-narc-stores-and-how-to-
 ## `subnet` — live sweep dashboard
 
 ```bash
-sudo narc subnet 192.168.1.0/24
+narc subnet 192.168.1.0/24
 ```
 
 Live grid, populated in seconds:
 
 ```
-narc · subnet 192.168.1.0/24   done 9 hosts in 4.4s   ·  +1 new  -1 gone  ~1 changed
+narc · subnet 192.168.1.0/24   done 9 hosts in 4.4s  ·  +1 new  -1 gone  ~1 changed
 
-     IP              HOSTNAME               SRC   MAC               RTT      PORTS                  FLAGS
- ●   192.168.1.1     gw.lan                 dns   a4:2b:8c:00:53:01 0.8ms    53,80,443              multi-ip
- ●   192.168.1.10    DC01                   nb    00:15:5d:00:53:10 0.4ms    445,3389,53            NEW
- ●   192.168.1.20    db-prod.corp.lan       dns   00:15:5d:00:53:20 0.6ms    1433,3389
- ●   192.168.1.21    macbook.local          mdns  00:15:5d:00:53:21 0.7ms    5432,22
- ●   192.168.1.50    esxi-01.corp.lan       dns   e4:3d:1a:00:53:50 1.1ms    443,22
- ●   192.168.1.77    Host-014.lan           ptr?  b8:27:eb:00:53:77 2.3ms    22,80                  CHANGED
- ●   192.168.1.99    —                      —     —                 -        8080                   no-icmp
- ✗   192.168.1.30    old-nas.corp.lan       dns   —                 -        -                      GONE
- ●   192.168.1.200   BRW00005E005314        nb    3c:2a:f4:00:53:14 0.9ms    80,443,515
+  IP              HOSTNAME               SRC   MAC               VENDOR           RTT      PORTS                  FLAGS
+● 192.168.1.1     gw.lan                 dns   a4:2b:8c:00:53:01 Netgear          0.8ms    53,80,443              multi-ip
+● 192.168.1.10    DC01                   nb    00:15:5d:00:53:10 Microsoft        0.4ms    445,3389,53            NEW
+● 192.168.1.20    db-prod.corp.lan       dns   00:15:5d:00:53:20 Microsoft        0.6ms    1433,3389
+● 192.168.1.21    macbook.local          mdns  5a:1e:94:00:53:21 randomized       0.7ms    5432,22
+● 192.168.1.50    esxi-01.corp.lan       dns   00:50:56:00:53:50 VMware           1.1ms    443,22
+● 192.168.1.77    Host-014.lan           ptr?  b8:27:eb:00:53:77 Raspberry Pi     2.3ms    22,80                  CHANGED
+● 192.168.1.99    —                      —     —                 —                -        8080                   no-icmp
+✗ 192.168.1.30    old-nas.corp.lan       dns   —                 —                -        -                      GONE
+● 192.168.1.200   BRW00005E005314        nb    3c:2a:f4:00:53:14 Brother          0.9ms    80,443,515
 ```
 
 Reading it:
@@ -993,6 +1055,7 @@ Reading it:
 | `no-icmp` | responds on a port but not to ping → host firewall / filtered |
 | `multi-ip` | one MAC answering for several IPs → gateway / proxy-ARP (or a duplicate) |
 | `NEW` / `GONE` / `CHANGED` | diff vs. the previous sweep of this exact CIDR |
+| **`VENDOR`** | who made the network card, from IEEE's registry (embedded; nothing is looked up online). **`randomized`** is a phone or laptop using a private MAC, so there is no maker to name. On a narrow terminal VENDOR is kept and MAC dropped |
 
 ### How long a sweep takes
 
@@ -1024,28 +1087,28 @@ To go faster, cut the work rather than the timeout: fewer `--ports`, higher `-c`
 
 **"I just plugged into a strange switch — what's on this wire?"**
 ```bash
-sudo narc subnet 10.10.0.0/24
+narc subnet 10.10.0.0/24
 ```
 
 **"Did anything appear or vanish since I was last here?"**
 Just run it again — every sweep is diffed against the last one for that CIDR.
 ```bash
-sudo narc subnet 10.10.0.0/24      # second run shows NEW / GONE / CHANGED
+narc subnet 10.10.0.0/24      # second run shows NEW / GONE / CHANGED
 ```
 
 **"Is the database actually listening, and who else has 1433/5432/3306 open?"**
 ```bash
-sudo narc subnet 10.20.0.0/24 --ports 1433,3306,5432,1521
+narc subnet 10.20.0.0/24 --ports 1433,3306,5432,1521
 ```
 
 **"Sweep a /22 fast, I only care about web + SSH."**
 ```bash
-sudo narc subnet 10.0.0.0/22 --ports 22,80,443 -c 200 --timeout 400ms
+narc subnet 10.0.0.0/22 --ports 22,80,443 -c 200 --timeout 400ms
 ```
 
 **"This segment blocks ICMP — find live hosts by TCP only."**
 ```bash
-sudo narc subnet 172.16.5.0/24 --no-ping --ports 22,135,445,3389
+narc subnet 172.16.5.0/24 --no-ping --ports 22,135,445,3389
 ```
 Hosts that answer here but not to ping get the `no-icmp` flag — exactly the
 firewalled boxes you're usually hunting.
@@ -1103,7 +1166,8 @@ narc subnet 10.4.0.0/24 --ports default,ot    # both
 | `--no-ping` | off | skip ICMP entirely, TCP-only liveness |
 | `--resolver` | system | DNS server for PTR lookups, e.g. `8.8.8.8` (bypass a lying router) |
 | `--no-resolve` | off | skip hostname resolution (NetBIOS/mDNS/DNS) entirely |
-| `--json` | off | print JSON to stdout instead of the TUI (never writes a snapshot) |
+| `--json` | off | print JSON to stdout instead of the TUI (writes no snapshot unless `--snapshot`) |
+| `--snapshot` | off | with `--json`: record the sweep, so scheduled runs build history for `log` / `diff` |
 | `--deadline` | none | with `--json`: give up after this long and print what was found |
 | `--max-hosts` | 65536 | refuse a prefix covering more than this many addresses |
 | `--no-snapshot` | off | don't record this sweep to disk — you still get the diff |
@@ -1264,26 +1328,40 @@ prints the exact remediation command; it never kills a socket or restarts a
 service.
 
 ```bash
-sudo narc conns
+narc conns
 ```
 
 ```
-fedora  30 sockets  10:53:41
+fedora  47 sockets  22:44:05
 
-⚠ close-wait pileup: python3(40799) in narcleak.service ×12
+⚠ close-wait pileup: python3(224382) in narcleak.service ×12
 
-PROTO  LOCAL              REMOTE             STATE        PID    PROCESS  RXQ  TXQ  FLAGS
-tcp    127.0.0.1:44975    127.0.0.1:53692    CLOSE_WAIT   40799  python3  1    0    close-wait
-tcp    127.0.0.1:44975    127.0.0.1:53722    CLOSE_WAIT   40799  python3  1    0    close-wait
+PROCESS                     PIDS       SOCKETS  STATES                        TOP PEER          FLAGGED
+python3 [narcleak.service]  224382     12       CLOSE_WAIT 12                 127.0.0.1 (12)    12
+…                                                                                               (the other apps on the host)
+(no owner)                  -          18       FIN_WAIT2 12 · TIME_WAIT 6    127.0.0.1 (12)
+
+12 flagged sockets:
+
+PROTO  LOCAL            REMOTE           STATE       PID     PROCESS  RXQ  TXQ  FLAGS
+tcp    127.0.0.1:44989  127.0.0.1:58984  CLOSE_WAIT  224382  python3  1    0    close-wait
+tcp    127.0.0.1:44989  127.0.0.1:58972  CLOSE_WAIT  224382  python3  1    0    close-wait
 ...
 
 processes under pressure:
-  python3(40799)  12 sockets  [close-wait-pileup]
-    → app is not close()ing sockets — restart it: systemctl --user restart narcleak.service   (or: kill 40799)
+  python3(224382)  12 sockets  [close-wait-pileup]
+    → app is not close()ing sockets — restart it: systemctl --user restart narcleak.service   (or: kill 224382)
+
+narc conns --all lists every socket · --watch is the live panel
 ```
 
+One row per **app**, not per process: a browser's twenty pids are one line, and
+the unit is in brackets. Flagged sockets are listed underneath; `--all` lists every
+socket, `--flagged` only the flagged ones.
+
 Anomaly flags: **CLOSE_WAIT pileup** (app leaking sockets), **TIME_WAIT / ephemeral-port
-pressure** (port exhaustion), **SYN_SENT storm** (path to a peer broken) / **SYN_RECV
+pressure** (port exhaustion), **SYN_SENT storm** (path to a peer broken — or, when the peer is this host, a
+local listener whose accept queue is full, which narc names instead of blaming the network) / **SYN_RECV
 storm** (accept-backlog stall or SYN flood), **socket-hog** fd pressure, and
 **half-open connections to a dead peer** — each with a copy-pasteable `→`
 remediation line.
@@ -1303,6 +1381,9 @@ idle pooled connection — see [the discriminator](examples.md#the-half-open-con
   running six of them.
 - **The pid**, by matching socket inodes against `/proc/<pid>/fd`. Run as **root** to
   attribute sockets owned by other users' processes; own processes resolve unprivileged.
+  Only the processes in the sockets' own cgroups are read, and owners are remembered
+  between `--watch` refreshes, so a box with 200,000 open fds costs milliseconds, not
+  most of a second.
 
 narc will only print `systemctl restart` for a unit it can safely name. A `.scope` isn't
 restartable (systemd adopted the process rather than starting it), and `user@1000.service`
@@ -1317,22 +1398,22 @@ normally there.
 
 **"A service is leaking sockets — who, and how do I fix it?"**
 ```bash
-sudo narc conns --flagged        # just the anomalies + the remediation lines
+narc conns --flagged        # just the anomalies + the remediation lines
 ```
 
 **"Watch the CLOSE_WAIT count while I restart the app."**
 ```bash
-sudo narc conns --watch
+narc conns --watch
 ```
 
 **"Include listeners and UDP too."**
 ```bash
-sudo narc conns --listen --udp
+narc conns --listen --udp
 ```
 
 **"Feed the socket table to jq / a ticket."**
 ```bash
-sudo narc conns --json | jq '.pressure'
+narc conns --json | jq '.pressure'
 ```
 
 ### `conns` flags
@@ -1377,12 +1458,13 @@ Both `db --watch` and `conns --watch` share the same keys:
 
 ---
 
-## How it works
+## How a sweep works
 
 For every address in the CIDR, concurrently: ICMP echo (latency), TCP connect to
-the port set, and reverse DNS. After the sweep it reads the kernel neighbor
-(ARP) table — which your own probes just populated — to attach a **MAC** to each
-host for free, then computes anomaly flags.
+the port set, and name resolution (NetBIOS, mDNS, forward-confirmed PTR). After
+the sweep it reads the kernel neighbour (ARP) table — which your own probes just
+populated — to attach a **MAC** to each host for free, names the maker from an
+embedded copy of IEEE's OUI registry, then computes anomaly flags.
 
 Every sweep is written to `~/.local/share/narc/snapshots/` (a timestamped file
 plus a `-latest` pointer per CIDR), so the next run can tell you **what changed
@@ -1422,7 +1504,8 @@ narc snapshots purge --yes          # everything, including the latest pointers
 - **Files are written `0600`**, and the directory `0700`.
 - **`narc subnet --no-snapshot`** runs without recording anything. You still get
   the diff against the previous snapshot — only the write is suppressed.
-- **`narc subnet --json` never writes a snapshot**, so it leaves no trace.
+- **`narc subnet --json` writes no snapshot** unless you add `--snapshot` (for a
+  scheduled run that should build history), so by default it leaves no trace.
 - `purge` also deletes the `-latest` pointers, so the next sweep of those
   networks has nothing to diff against and reports every host as `NEW`. That's
   why it insists on `--yes`.
@@ -1446,19 +1529,26 @@ narc between customer sites, that is the file to remember.
 
 ## Roadmap (short version)
 
-**Shipped:** M1 subnet dashboard · M2 DB health (open/idle txns, blocking chains,
-orphan rollbacks/2PC, replication lag — Postgres/MySQL/MSSQL) · M2.5 `conns`
-socket inspector (netlink `sock_diag`, socket→systemd unit) · M3 host detail ·
-`doctor` triage · `why` layer-walking root cause · M4 `path` (hops, MTU
-blackholes, resolver disagreement) · snapshot history (`log`/`diff`) · **M7 in
-full** — `nic` (physical layer), `baseline`/`drift`, `conflicts`, `compare`,
-`timeline`, `bundle`, and read-only OT identification (`ot`).
+**Shipped:** the live console (bare `narc`) · `doctor` triage, including the
+uplink beyond the gateway, IPv6 health, listen-queue overflows, retransmits,
+conntrack, Wi-Fi, route sanity, the clock and captive portals · `why`
+layer-walking root cause, with HTTP timing and `--every` to catch a fault that
+comes and goes · M4 `path` (hops and MTU blackholes over IPv4 and IPv6, resolver
+disagreement) · M1 subnet dashboard, with MAC vendors · M2 DB health (open/idle
+txns, blocking chains, orphan rollbacks/2PC, replication lag —
+Postgres/MySQL/MSSQL) · M2.5 `conns` (netlink `sock_diag`, socket → systemd unit,
+half-open dead peers) · M3 host detail · snapshot history (`log`/`diff`) · **M7
+in full** — `nic`, `baseline`/`drift`, `conflicts`, `compare`, `timeline`,
+`bundle`, read-only OT identification (`ot`) · agentless SSH collection for
+`baseline save --host`.
 
-**Next, and both bigger than what's left in the lists:** agentless SSH — the
-missing floor under `compare` (stored baselines only), `bundle` (one host) and
-"reach" generally — and M5's switch-port map, since every conflict narc reports
-ends with "now find which port that MAC is on".
+**Next, and bigger than what's left in the lists:** the rest of "reach" — the
+SSH transport already collects baselines, but `doctor`, `conns` and `why` still
+only run on the host they diagnose — and M5's switch-port map, since every
+conflict narc reports ends with "now find which port that MAC is on".
 
 **Not done, and said plainly:** narc has never been run against real industrial
-equipment, failing physical hardware, or a real address collision. All three are
-staged in [`docs/demo/`](docs/demo/) and those scripts say so themselves.
+equipment, failing physical hardware, a real address collision, or a real second
+host over SSH. The Wi-Fi checks have only seen one healthy link, and the captive
+portal, VPN and clock checks were staged, not met. Every staged case is in
+[`docs/demo/`](docs/demo/), and those scripts say so themselves.

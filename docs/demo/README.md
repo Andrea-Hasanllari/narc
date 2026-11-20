@@ -26,6 +26,12 @@ lives in a throwaway image built from `Containerfile`.
 | `ptyhold.py` | runs any command under a pty and holds it open — not used by the recording, but the only way to observe narc's `--watch` panels |
 | `evilmdns.py` | a **hostile** mDNS responder — the reproducer for ⑳, the cyclic-compression-pointer hang |
 | `evilbanner.py` | a **hostile** listener whose banner is an escape sequence — the reproducer for ㉑ |
+| `nicfault.sh` | stages physical-layer faults on veth pairs in a private namespace — `healthy`, `flap`, `lost`, `unused`, `doctor` — for `narc nic` |
+| `conflicts.sh` | stages address conflicts in the ARP cache — `clean`, `duplicate`, `vrrp`, `netmask`, `stolen` — for `narc conflicts` |
+| `deadpeer.sh` | a genuinely half-open TCP connection (`dead`), and the idle pooled one that must not be flagged (`idle`) |
+| `fakeplc.py` | a stand-in PLC speaking Modbus/TCP, EtherNet/IP and OPC UA, healthy or faulted, for `narc ot` |
+| `fdhog.py` | holds N open fds or bound sockets, to measure `conns`'s process walk and table read |
+| `no-netlink.json` | a seccomp profile that makes netlink fail, so `conns`'s `/proc/net` fallback runs for real |
 
 These exist to put narc into a *real* state worth measuring, rather than a mock.
 

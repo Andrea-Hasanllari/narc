@@ -114,11 +114,11 @@ One session holds a row and sleeps; three more pile up behind it. Network fine,
 port fine, application fine — and:
 
 ```
-DEP  postgres @ 127.0.0.1     ✗ 4 blocking edges (3 sessions waiting)
-        → pid 70 is the root — inspect it first, then SELECT pg_cancel_backend(70)
+APP  PostgreSQL                          ✓ answering: PostgreSQL, no TLS
+DEP  postgres @ 127.0.0.1                ✗ 4 blocking edges (3 sessions waiting)
+        → pid 110 is the root — inspect it first, then SELECT pg_cancel_backend(110)
 
-✗ verdict: the network is fine and 127.0.0.1:55432 is accepting connections.
-           the database is blocked: pid 70 is holding up 3 sessions.
+✗ verdict: the network is fine and 127.0.0.1:55432 is accepting connections. the database is blocked: pid 110 is holding up 3 sessions.
 ```
 
 narc names the **root** of the lock graph, not the first edge it saw. Real
@@ -209,7 +209,7 @@ is. Unprivileged — no root needed for any of it.
 ### 13 · The network, and what changed since last time
 
 ```bash
-sudo narc subnet 192.168.1.0/24     # live dashboard — enter = host detail, w = watch
+narc subnet 192.168.1.0/24          # live dashboard — enter = host detail, w = watch
 narc log 192.168.1.0/24             # every stored sweep, and what changed at each
 narc diff 192.168.1.0/24 24h latest # any two points in time
 narc snapshots                      # what's on disk — hostnames and MACs
@@ -217,7 +217,19 @@ narc snapshots                      # what's on disk — hostnames and MACs
 
 Sweeps are named by `latest`/`prev`, an index, a duration, or a timestamp prefix.
 
-### 14 · What narc can and can't do here
+### 14 · Leave it watching
+
+```bash
+narc why 127.0.0.1:55432 --every 5s     # in one terminal: prints the walk once, then only changes
+docs/demo/lab.sh block 30               # in another: the database blocks, then recovers
+```
+
+Two changes appear — `healthy → broken at DEP`, then back — each with the full
+walk, and nothing in between. Add `--exec 'notify-send "$NARC_WHY_ANSWER"'` to be
+told. Bare `narc` is the same idea for the whole host: the console's Doctor tab
+re-checks every 30s and logs each finding as it appears and clears.
+
+### 15 · What narc can and can't do here
 
 ```bash
 narc caps

@@ -28,19 +28,17 @@ now regression tests:
 If you cannot stage the real thing, say so in the code and in the commit
 message rather than implying it was verified.
 
-## Building without a Go toolchain
-
-You do not need Go installed.
+## Building
 
 ```bash
-./build.sh --dev     # ./narc for this machine
+./build.sh --dev     # ./narc for this machine, stamped with git describe
 ./build.sh           # static release builds → dist/
+go build -o narc .   # also fine; the version then reads "dev"
 ```
 
-`build.sh` re-runs itself inside a `golang:1.26` container via podman or docker
-when `go` is not on PATH. Output is owned by you, not by container root.
-
-With a local Go it just uses that.
+Go 1.26 or newer (see `go.mod`). **No Go installed?** `build.sh` re-runs itself
+inside a `golang:1.26` container via podman or docker when `go` is not on PATH;
+the output is owned by you, not by container root.
 
 ## The gate, exactly as CI runs it
 
@@ -53,6 +51,9 @@ GOOS=darwin go build ./...   # boundary lint — see below
 GOOS=windows go build ./...
 grep -rn '"/proc' --include='*.go' . | grep -vE '_linux(_test)?\.go:'   # must be empty
 ```
+
+Run all of it, not just vet and the tests: a change can pass every Linux test
+and still break the two cross-builds — that has happened here.
 
 The last three are **load-bearing, not ceremony.** narc is Linux-only, so the
 cross-builds are not shipping targets — they exist to catch a Linux facility
@@ -69,7 +70,9 @@ away from being untrue and nobody re-reads comments.
 | Industrial ports never enter the default sweep | `TestDefaultPortsContainNoIndustrialPorts` — `doctor` sweeps with that set and must stay safe to run blind |
 | narc never writes to a PLC | `TestRequestsAreReadOnly` checks the actual request bytes against Modbus write function codes |
 | One connection, one request per device | `TestProbeOpensOneConnectionAndSendsOneRequest` counts them against a real listener |
-| Completions cover every command | `completions/completions_test.go` reads `main.go`'s dispatch |
+| Completions cover every command | `TestEveryCommandIsCompletable` reads `main.go`'s dispatch |
+| …and every flag | `TestEveryFlagIsCompletable` builds narc and checks each flag in its `--help` against all three shells. The files are generated: `go build -o narc . && go run ./completions/gen ./narc` |
+| `--help` never shows a boolean as taking a value | `TestFlagUsageHasNoBackquotes` (the flag package turns a backquoted word into the argument's name) |
 
 If you extend one of these areas, add to the test rather than weakening it to fit.
 
@@ -98,7 +101,7 @@ If you extend one of these areas, add to the test rather than weakening it to fi
 ## Testing
 
 - **Parsers get fuzzed.** Anything reading bytes off a wire, a kernel interface
-  or a remote host has a fuzz target. There are eight; they have found four real
+  or a remote host has a fuzz target. There are nine; they have found four real
   bugs including a remote hang and an escape-sequence injection.
 - **TUI models are testable headlessly** by driving `Update()` directly — see
   `internal/tui/conns_model_test.go`. No terminal required.

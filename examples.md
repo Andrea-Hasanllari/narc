@@ -20,6 +20,8 @@ requests to industrial devices and requires `--yes`.
 - [Something is wrong and I don't know what](#something-is-wrong-and-i-dont-know-what)
 - [I know what's broken but not *why*](#i-know-whats-broken-but-not-why)
 - [It's intermittent and nothing correlates](#its-intermittent-and-nothing-correlates)
+- [It's slow — the network or the server?](#its-slow--the-network-or-the-server)
+- [The internet is down — or is it?](#the-internet-is-down--or-is-it)
 - [It worked yesterday](#it-worked-yesterday)
 - [This machine works, that one doesn't](#this-machine-works-that-one-doesnt)
 - [The app is leaking connections](#the-app-is-leaking-connections)
@@ -48,26 +50,36 @@ requests to industrial devices and requires `--yes`.
 **Start here. Always.** One command, no arguments, ranked verdict.
 
 ```bash
-sudo narc doctor
+narc doctor
 ```
+
+Against a staged socket leak (`docs/demo/leak.py` run as a user service):
 
 ```
 narc · doctor · fedora · 192.168.1.0/24 · via wlp3s0   1s
 
-⚠ 1 critical  ·  1 note
+⚠ 1 critical
 
- 1  CRITICAL  python3(40799) is leaking sockets — 15 in CLOSE_WAIT
-      → app is not close()ing sockets — restart it: systemctl --user restart narcleak.service   (or: kill 40799)
- 2  NOTE      service-version unavailable — host detail falls back to a banner grab
-      → install nmap for service/version detection (TLS checks work without it)
+ 1  CRITICAL  python3(226348) is leaking sockets — 15 in CLOSE_WAIT
+      → app is not close()ing sockets — restart it: systemctl --user restart narcleak.service   (or: kill 226348)
 
-✓ 1 DNS resolver(s) answering · gateway 192.168.1.254 reachable, 3.9ms
-  3 link(s) with no physical-layer errors · 1 local TLS certificate(s) valid for 30+ days
+✓ conntrack 0% full (0 of 262144) · traffic to the internet leaves by wlp3s0, MTU 1500
+  narc has every capability it needs · 2 DNS resolver(s) answering
+  clock is in sync (within 1s of the internet)
+  no captive portal: plain HTTP reaches the internet unmodified
+  gateway 192.168.1.254 reachable, 2.3ms · internet reachable over IPv4 (8.8.8.8 in 5.4ms)
+  IPv6 works (2001:4860:4860::8888 in 5.3ms) · 9 neighbour(s), no address conflicts
+  Wi-Fi wlp3s0: -69 dBm (fair) · 390 Mbit/s up · 5 GHz · 11% retried since joining
+  no listen-queue overflows in a 1s sample (1139 since boot)
+  TCP retransmits 0.0% (0 of 55 segments in 1s) · 3 link(s) with no physical-layer errors
+  4 local listener(s), no TLS certificates to expire
 ```
 
 It works out where this machine sits, then checks sockets, the physical layer,
-address conflicts, the default route, DNS, local TLS expiry, and its own
-capabilities — concurrently, under one deadline.
+address conflicts, the default route and the internet beyond it (IPv4 and IPv6),
+DNS, TCP listen queues and retransmits, conntrack, Wi-Fi, the route actually in
+use, the clock, captive portals, local TLS expiry, and its own capabilities —
+concurrently, under one deadline.
 
 Three things worth knowing:
 
@@ -78,8 +90,9 @@ Three things worth knowing:
 - **Severity is deliberate.** `CRITICAL` means broken now and the remedy applies
   now. A tool that cries wolf gets uninstalled.
 
-Run it without root and it still works — you lose raw-socket ICMP and other
-users' process attribution. `narc caps` tells you exactly what you're missing.
+It needs no root on most distributions. Root adds the names of other users'
+processes to the socket findings (their systemd unit is named either way).
+`narc caps` tells you exactly what you have.
 
 ---
 
@@ -92,16 +105,22 @@ there and names the one that broke.
 narc why db-prod.corp.lan:5432
 ```
 
-```
-DNS  db-prod.corp.lan                    ✓ 10.0.0.5
-L3   reachability                        ✓ 0.8ms, 0% loss
-L4   tcp/5432                            ✓ open, 1.2ms handshake
-TLS  —                                   · not TLS
-APP  PostgreSQL DB 16.3                  ✓ accepting connections
-DEP  postgres @ db-prod.corp.lan         ✗ 4 blocking edges (3 sessions waiting)
+Against the lab's Postgres with a staged lock queue (`docs/demo/lab.sh block`,
+then `NARC_DSN="$(docs/demo/lab.sh dsn)" narc why 127.0.0.1:55432`):
 
-✗ verdict: the network is fine and db-prod.corp.lan:5432 is accepting connections.
-           the database is blocked: pid 4021 is holding up 3 sessions.
+```
+narc · why · 127.0.0.1:55432   800ms
+
+DNS  127.0.0.1                           · literal address, nothing to resolve
+L3   reachability                        ✓ <100µs, 0% loss
+L4   tcp/55432                           ✓ open, 100µs handshake
+TLS  —                                   · not TLS
+APP  PostgreSQL                          ✓ answering: PostgreSQL, no TLS
+DEP  postgres @ 127.0.0.1                ✗ 4 blocking edges (3 sessions waiting)
+        → pid 110 is the root — inspect it first, then SELECT pg_cancel_backend(110)
+SELF sockets from here                   ✓ no open sockets from this host to the target
+
+✗ verdict: the network is fine and 127.0.0.1:55432 is accepting connections. the database is blocked: pid 110 is holding up 3 sessions.
 ```
 
 **It blames the *first* broken layer and stops.** Everything after it reads `not
@@ -117,7 +136,29 @@ downstream of anything.
 ## It's intermittent and nothing correlates
 
 Connections work, then don't, then do. Every layer tests fine. This is the
-hardest class of fault and narc has two commands for it.
+hardest class of fault.
+
+### Catch it in the act
+
+Leave something watching, so the answer is waiting when it happens:
+
+```bash
+narc                                              # the console: Doctor re-checks every 30s and logs each change
+narc why db-prod:5432 --every 10s                 # one destination; prints only when the answer changes
+narc why db-prod:5432 --every 10s --exec 'notify-send "db-prod: $NARC_WHY_ANSWER"'
+```
+
+`why --every` compares the *answer* — exit status, culprit, each layer's status —
+never a latency, so a quiet run prints nothing and a change looks like this:
+
+```
+── 19:43:39 · changed: healthy → broken at L4 (was healthy for 4s)
+narc · why · 127.0.0.1:18091   600ms
+...
+L4   tcp/18091                           ✗ nothing is listening on tcp/18091
+```
+
+Then look underneath, with the two commands made for this class of fault.
 
 ### First: is it physical?
 
@@ -170,6 +211,51 @@ nothing to check and narc says so — run `narc subnet <CIDR>` first to populate
 
 It deliberately does *not* alarm on VRRP/HSRP failover (that's the redundancy
 working), on a DHCP lease that moved slowly, or on a router doing proxy ARP.
+
+---
+
+## It's slow — the network or the server?
+
+```bash
+narc why https://api.internal/orders?id=42
+```
+
+On a port that speaks HTTP, `why` makes one `GET` to the path you gave and splits
+the time. Against a staged server that sleeps 2.5 s
+(`narc why http://127.0.0.1:18081/slow`):
+
+```
+APP  BaseHTTP 0.6                        ⚠ GET /slow: first byte took 2.5s — the server is slow, not the network
+        → the network part took 70µs; the wait is inside the application — check its slow-request log and the upstreams it calls
+        · connect 70µs · first byte 2.5s · 292 KB in 230µs
+```
+
+It says "the server is slow" only when the first byte took over a second *and*
+more than three times the network's share; otherwise the split is just numbers.
+No answer at all is "the application is stuck"; a `5xx` is "erroring".
+
+---
+
+## The internet is down — or is it?
+
+```bash
+narc doctor
+```
+
+The gateway answering is not the internet working. `doctor` tells apart:
+
+| What you'd see | What doctor says |
+|---|---|
+| the router is fine, nothing beyond it answers | "nothing beyond the gateway answers — the LAN is fine, the uplink is not" |
+| everything stalls for seconds, then works | "IPv6 is routed here and broken — applications try it first and stall before falling back" |
+| hotel / airport Wi-Fi: connected, nothing loads | "you are behind a login page — the network redirects web requests to …" |
+| HTTPS fails with "certificate not yet valid" | "the clock is 3 hours behind" |
+| the VPN is up, but some sites skip it | "IPv4 goes through wg0 (wireguard), but IPv6 leaves by wlan0 — around it" |
+| the VPN is up, nothing gets through | "IPv4 goes into wg0 (wireguard) and nothing comes back" |
+| slow, drops, only on Wi-Fi | the signal, the negotiated rate and the retry rate, judged |
+
+A gateway that ignores ping while traffic flows through it is reported as exactly
+that, never as down.
 
 ---
 
@@ -281,8 +367,11 @@ baseline — a wrong answer rather than a missing one.
 ## The app is leaking connections
 
 ```bash
-sudo narc conns
+narc conns
 ```
+
+One row per app (a browser's twenty processes are one line), flagged sockets
+underneath, then:
 
 ```
 processes under pressure:
@@ -302,7 +391,8 @@ Two independent attribution paths, and they fail independently:
 - **The pid**, from `/proc/<pid>/fd` — needs root for *other users'* processes.
 
 Flags it raises: CLOSE_WAIT pileup (app not closing sockets), TIME_WAIT /
-ephemeral-port exhaustion, SYN_SENT storm (path to a peer broken), SYN_RECV storm
+ephemeral-port exhaustion, SYN_SENT storm (path to a peer broken — or, if the peer is this host, the full
+local listener it is stuck on), SYN_RECV storm
 (accept-backlog stall or flood), socket-hog fd pressure, and **half-open
 connections to a dead peer**.
 
@@ -343,7 +433,7 @@ A peer whose *application* has stopped reading (rather than vanished) is a
 separate `zero-window` flag with a different fix — the far side is stuck, not the
 network.
 
-Live panel: `sudo narc conns --watch`. Only flagged sockets: `--flagged`.
+Live panel: `narc conns --watch`. Only flagged sockets: `--flagged`.
 
 ---
 
@@ -380,16 +470,24 @@ segments vanish silently while every other layer reports perfect health.
 narc path db-prod.corp.lan
 ```
 
-```
-  1   _gateway (192.168.1.254)  4.1ms
-  2   198.51.100.38  5.01ms
-  ...
-  7 ✓ one.one.one.one (1.1.1.1)  14.6ms
+Staged with [`docs/demo/mtuhole.sh`](docs/demo/) (a router whose far side
+receives only 1280 and drops "fragmentation needed"):
 
-✓ MTU   carries the full 1500-byte interface MTU
+```
+narc · path · 10.99.1.2   5.8s
+
+  1   10.99.0.2  50µs
+  2 ✓ 10.99.1.2  20µs
+
+✗ MTU   packets above 1284 bytes vanish and nothing reports why (interface MTU is 1500) — an ICMP 'fragmentation needed' is being filtered
+      → clamp MSS to the path: iptables -t mangle -A FORWARD -p tcp --syn -j TCPMSS --set-mss 1244   (or find the hop filtering ICMP type 3 code 4)
 ```
 
-No root needed — it uses Linux's unprivileged ICMP socket.
+A healthy path ends in `✓ MTU   carries the full 1500-byte interface MTU`. It
+works over IPv6 too, where the missing message is "packet too big" and the fix
+names `ip6tables`; `-4` / `-6` choose the family.
+
+No root needed — it uses Linux's unprivileged ICMP and ICMPv6 sockets.
 
 narc distinguishes a *signalled* smaller MTU (normal: tunnels, PPPoE) from
 silent loss. Only the silent kind is a blackhole; calling the other one a fault
@@ -403,7 +501,7 @@ disagreement explains "it works from my machine".
 ## What's actually on this network?
 
 ```bash
-sudo narc subnet 10.4.0.0/24
+narc subnet 10.4.0.0/24
 ```
 
 Live grid: who's up, RTT, MAC, hostname, open ports, and a `NEW`/`GONE`/`CHANGED`
@@ -567,8 +665,8 @@ If a baseline exists, the bundle carries the drift report too.
 
 ```bash
 narc caps                                  # what works here, and what doesn't
-sudo narc doctor                           # the verdict
-sudo narc subnet 10.4.0.0/24               # what's on the wire
+narc doctor                           # the verdict
+narc subnet 10.4.0.0/24               # what's on the wire
 narc baseline save --sweep 10.4.0.0/24 \
      --note "as found, $(date +%F)"        # so the next visit has a reference
 ```
@@ -586,8 +684,8 @@ That one line is what makes the *next* callout an hour instead of a day.
 ## Sysadmin on one server
 
 ```bash
-sudo narc doctor                 # start here
-sudo narc conns --flagged        # who's leaking
+narc doctor                 # start here
+narc conns --flagged        # who's leaking
 narc nic                         # is the NIC or cable at fault
 narc why some-dependency:5432    # which layer broke
 narc drift                       # what changed since it was healthy
@@ -618,7 +716,7 @@ Everything takes `--json`, and exit codes are stable enough to branch on.
 
 ```bash
 # alert only on critical
-sudo narc doctor --quiet || notify-send "narc found problems on $(hostname)"
+narc doctor --quiet || notify-send "narc found problems on $(hostname)"
 
 # just the critical findings
 narc doctor --json | jq '.findings[] | select(.severity=="critical")'
@@ -626,11 +724,15 @@ narc doctor --json | jq '.findings[] | select(.severity=="critical")'
 # fail a pipeline on a physical-layer fault
 narc nic --json > nic.json || [ $? -lt 2 ]
 
+# page when a dependency's answer changes, and when it recovers
+narc why db-prod:5432 --every 30s --exec 'curl -fsS -d "$NARC_WHY_PREVIOUS → $NARC_WHY_ANSWER" https://hooks.example/narc'
+
 # nightly drift check
 narc drift --json | jq -e '.changes | length == 0' || mail -s "drift on $(hostname)" ops@
 ```
 
-`narc subnet --json` is the one with extra codes: **124** if `--deadline` was
+`narc why --every` exits with the last answer's status when stopped (130 if it was
+stopped before the first walk finished). `narc subnet --json` has extra codes too: **124** if `--deadline` was
 reached, **130** if interrupted — and it prints the partial array either way, so
 branch on the code rather than assuming all-or-nothing.
 
@@ -642,7 +744,9 @@ branch on the code rather than assuming all-or-nothing.
 |---|---|
 | no idea what's wrong | `doctor` |
 | a specific failing destination | `why <host:port>` |
-| "it's intermittent" | `nic`, then `conflicts` |
+| "it's intermittent" | leave `narc` (the console) or `why --every` running; then `nic`, `conflicts` |
+| a slow web app or API | `why <url>` |
+| "the internet is down", hotel Wi-Fi, a VPN | `doctor` |
 | "it worked yesterday" | `drift` (needs a baseline), `log`, `timeline` |
 | two machines, one broken | `compare a b` |
 | a slow or leaking app | `conns` |
@@ -687,7 +791,8 @@ an error.
 - **Probe industrial ports by default.** `--ports ot` and `narc ot --yes` are
   opt-in per run, and a test fails the build if an OT port ever enters the
   default set.
-- **Run as a daemon**, poll, or keep a database. Its only on-disk state is sweep
+- **Run as a daemon** or keep a database. The console and `why --every`
+  re-check only while you have them open. Its only on-disk state is sweep
   snapshots and baselines — see
   [What narc stores](README.md#what-narc-stores-and-how-to-get-rid-of-it).
 - **Pretend it looked.** Anything narc couldn't check is reported as unchecked,
