@@ -1,6 +1,7 @@
 package why
 
 import (
+	"github.com/Andrea-Hasanllari/narc/internal/conns"
 	"strings"
 	"testing"
 	"time"
@@ -603,5 +604,29 @@ func TestProbeAppReadsTheStatusLine(t *testing.T) {
 	guess := &hostdetail.Report{Services: []hostdetail.Service{{Port: 445, State: "open", Name: "microsoft-ds", Source: "port"}}}
 	if l := tlsWalk("a.test", false).probeApp(guess); !strings.Contains(l.Detail, "named from the port number") {
 		t.Errorf("a port-table guess read as an observation: %s", l.Detail)
+	}
+}
+
+// SELF must not count sockets nobody holds — narc's own last run leaves exactly
+// those — and must keep counting what a process does hold, CLOSE_WAIT above all.
+func TestOrphanedClosing(t *testing.T) {
+	cases := []struct {
+		state string
+		pid   int
+		want  bool
+	}{
+		{"TIME_WAIT", 0, true},
+		{"FIN_WAIT1", 0, true},
+		{"LAST_ACK", 0, true},
+		{"FIN_WAIT2", 4021, false}, // half-closed, still held: real behaviour
+		{"CLOSE_WAIT", 0, false},   // the leak SELF exists to find
+		{"CLOSE_WAIT", 4021, false},
+		{"ESTABLISHED", 0, false}, // another user's socket, pid unknown
+		{"SYN_SENT", 0, false},
+	}
+	for _, c := range cases {
+		if got := orphanedClosing(conns.Socket{State: c.state, PID: c.pid}); got != c.want {
+			t.Errorf("%s pid %d: got %v, want %v", c.state, c.pid, got, c.want)
+		}
 	}
 }

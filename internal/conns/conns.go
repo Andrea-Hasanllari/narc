@@ -146,6 +146,12 @@ type Options struct {
 	// DeadPeerSilence is how long the far end must have gone without acking
 	// data that is in flight. Both conditions are required.
 	DeadPeerSilence time.Duration
+
+	// Dumped, when set, is called once the kernel's socket table has been
+	// read and before the slow attribution to processes begins. It lets a
+	// caller that is about to open connections of its own wait until the
+	// picture it gets back cannot contain them.
+	Dumped func()
 }
 
 // DefaultOptions returns field-sane thresholds.

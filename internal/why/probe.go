@@ -71,7 +71,16 @@ func (w *walk) run(ctx context.Context) {
 	// "target never resolved" about a target that resolved a moment later.
 	ipCh := make(chan string, 1)
 	selfCh := make(chan Layer, 1)
+	// dumped closes once SELF has its picture of the socket table. The walk's
+	// own connections wait for it: SELF is "what this host was doing to the
+	// target", and a table read after narc's first connect counted narc
+	// (BUG-10). Closed on every path, so the walk can never wait on a probe
+	// that failed.
+	dumped := make(chan struct{})
+	var dumpOnce sync.Once
+	markDumped := func() { dumpOnce.Do(func() { close(dumped) }) }
 	go func() {
+		defer markDumped()
 		defer func() {
 			if p := recover(); p != nil {
 				selfCh <- Layer{Name: LayerSelf, Status: Skipped,
@@ -82,7 +91,7 @@ func (w *walk) run(ctx context.Context) {
 			selfCh <- Layer{Name: LayerSelf, Status: NA, Detail: "not checked (--no-self)"}
 			return
 		}
-		selfCh <- w.probeSelf(ctx, ipCh)
+		selfCh <- w.probeSelf(ctx, ipCh, markDumped)
 	}()
 	defer func() { w.add(<-selfCh) }()
 
@@ -95,6 +104,15 @@ func (w *walk) run(ctx context.Context) {
 	}
 	w.report.IP = ip
 	ipCh <- ip
+	// DNS opens nothing to the target; L3 is where narc's connections start.
+	// The table is a netlink dump that takes milliseconds, so the cap only
+	// matters on a host where it has hung, and then a slightly impure SELF
+	// beats a stalled walk.
+	select {
+	case <-dumped:
+	case <-time.After(300 * time.Millisecond):
+	case <-ctx.Done():
+	}
 
 	// A dual-stacked name is walked over the family this host's applications
 	// try first (IPv6, when there is a route for it), and the other family is
@@ -1083,10 +1101,12 @@ func sameHost(dsnHost, targetHost, targetIP string) bool {
 // row no other single command produces: the far end can be perfectly healthy
 // while this side has hundreds of sockets stuck against it, and that is a
 // completely different fix from anything the layers above suggest.
-func (w *walk) probeSelf(ctx context.Context, resolved <-chan string) Layer {
+func (w *walk) probeSelf(ctx context.Context, resolved <-chan string, dumped func()) Layer {
 	l := Layer{Name: LayerSelf, Subject: "sockets from here"}
 
-	c, err := conns.Local(conns.DefaultOptions())
+	co := conns.DefaultOptions()
+	co.Dumped = dumped
+	c, err := conns.Local(co)
 	if err != nil {
 		l.Status, l.Detail = Skipped, fmt.Sprintf("socket inspection: %v", err)
 		return l
@@ -1099,8 +1119,9 @@ func (w *walk) probeSelf(ctx context.Context, resolved <-chan string) Layer {
 	}
 
 	// Match on the resolved IP. The table above was read before narc opened a
-	// single connection of its own, which is deliberate: it is a picture of what
-	// this host was doing to the target before narc started asking.
+	// single connection of its own — run() waits for Dumped before L3 — which
+	// is the point: it is a picture of what this host was doing to the target
+	// before narc started asking.
 	var ip string
 	select {
 	case ip = <-resolved:
@@ -1124,6 +1145,14 @@ func (w *walk) probeSelf(ctx context.Context, resolved <-chan string) Layer {
 		}
 		if s.PID == self {
 			continue // narc's own probes are not the host's behaviour
+		}
+		if orphanedClosing(s) {
+			// Already closed by its application and now held by the kernel
+			// alone, so narc's previous run's probes look exactly like
+			// anyone's (BUG-10: "1 socket — 1 FIN_WAIT1" about narc's own
+			// last connection). SELF judges what this host holds open;
+			// TIME_WAIT pressure is conns' and doctor's to report.
+			continue
 		}
 		total++
 		byState[s.State]++
@@ -1160,6 +1189,19 @@ func (w *walk) probeSelf(ctx context.Context, resolved <-chan string) Layer {
 		l.Status = OK
 	}
 	return l
+}
+
+// orphanedClosing: a socket its application has closed, that no process owns.
+// CLOSE_WAIT is not among them — that is the far end having closed while this
+// side's process still holds the socket, which is the leak SELF exists to find.
+func orphanedClosing(s conns.Socket) bool {
+	switch s.State {
+	case "TIME_WAIT":
+		return true
+	case "FIN_WAIT1", "FIN_WAIT2", "CLOSING", "LAST_ACK":
+		return s.PID == 0
+	}
+	return false
 }
 
 func statesCSV(byState map[string]int) string {

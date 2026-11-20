@@ -67,6 +67,9 @@ func (c *localCollector) Collect(ctx context.Context) (*Report, error) {
 		}
 	}
 
+	if c.opts.Dumped != nil {
+		c.opts.Dumped()
+	}
 	for _, s := range socks {
 		if !c.opts.IncludeListen && s.State == "LISTEN" {
 			continue
