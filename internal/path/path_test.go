@@ -201,3 +201,34 @@ func TestIsName(t *testing.T) {
 		}
 	}
 }
+
+// An IPv6 blackhole is the same verdict with different tools: the message that
+// is missing is "packet too big", the headers are 20 bytes longer, and the
+// clamp goes in ip6tables. An IPv4 remedy on an IPv6 path fixes nothing.
+func TestMTUFamilyWording(t *testing.T) {
+	v4 := classifyMTU(MTU{Family: "IPv4", Probed: true, Interface: 1500, Measured: 1284})
+	v6 := classifyMTU(MTU{Family: "IPv6", Probed: true, Interface: 1500, Measured: 1284})
+	if !v4.Blackhole || !v6.Blackhole {
+		t.Fatalf("both should be blackholes: v4 %+v v6 %+v", v4, v6)
+	}
+	if !strings.Contains(v4.Detail, "fragmentation needed") || strings.Contains(v4.Detail, "ICMPv6") {
+		t.Errorf("v4 detail = %q", v4.Detail)
+	}
+	if !strings.Contains(v6.Detail, "ICMPv6 'packet too big'") {
+		t.Errorf("v6 detail = %q", v6.Detail)
+	}
+	if v4.MSS() != 1244 || v6.MSS() != 1224 {
+		t.Errorf("MSS v4 %d v6 %d, want 1244 and 1224", v4.MSS(), v6.MSS())
+	}
+	if r := v4.Remedy(); !strings.Contains(r, "iptables -t mangle") || strings.Contains(r, "ip6tables") || !strings.Contains(r, "--set-mss 1244") {
+		t.Errorf("v4 remedy = %q", r)
+	}
+	if r := v6.Remedy(); !strings.Contains(r, "ip6tables -t mangle") || !strings.Contains(r, "--set-mss 1224") || !strings.Contains(r, "ICMPv6 type 2") {
+		t.Errorf("v6 remedy = %q", r)
+	}
+	// A JSON consumer from before the field existed sees no family, which must
+	// keep reading as IPv4.
+	if old := (MTU{Measured: 1284}); old.MSS() != 1244 {
+		t.Errorf("no family: MSS %d, want the IPv4 1244", old.MSS())
+	}
+}

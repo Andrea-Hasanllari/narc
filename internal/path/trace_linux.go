@@ -15,6 +15,7 @@ import (
 
 	"golang.org/x/net/icmp"
 	"golang.org/x/net/ipv4"
+	"golang.org/x/net/ipv6"
 	"golang.org/x/sys/unix"
 )
 
@@ -33,16 +34,35 @@ import (
 // sockaddr — plus, for a "fragmentation needed", the next-hop MTU in ee_info.
 // That single field is what separates a working small MTU from a blackhole.
 
-// ipHeaderLen + icmpHeaderLen is the overhead between an echo payload and the
-// IP packet on the wire, which is what an MTU is measured in.
+// IPv6 is the same mechanism with different numbers: an ICMPv6 ping socket
+// (gated by the same net.ipv4.ping_group_range), IPV6_RECVERR, a hop limit
+// instead of a TTL, and "packet too big" (ICMPv6 type 2) instead of "fragmentation
+// needed". The one difference that matters for the verdict: IPv6 routers never
+// fragment, so on a v6 path *every* undersized link must send packet-too-big,
+// and a missing one is a blackhole with no other explanation.
+
+// The overhead between an echo payload and the IP packet on the wire, which is
+// what an MTU is measured in.
 const (
-	ipHeaderLen   = 20
 	icmpHeaderLen = 8
-	probeOverhead = ipHeaderLen + icmpHeaderLen
+	ip4Overhead   = 20 + icmpHeaderLen
+	ip6Overhead   = 40 + icmpHeaderLen
 
 	// maxIPPacket is the largest value the IPv4 total-length field can hold.
-	// Nothing above it can be sent regardless of what the interface claims.
+	// Nothing above it can be sent regardless of what the interface claims. IPv6
+	// can express a little more (the payload-length field excludes the header),
+	// but no interface narc will meet carries it, so one cap serves both.
 	maxIPPacket = 65535
+
+	// The floors: RFC 791 guarantees 576 for IPv4, RFC 8200 guarantees 1280 for
+	// IPv6. Nothing below them is a path anyone can use, so a target that won't
+	// answer at the floor isn't answering at all.
+	ip4Floor = 576
+	ip6Floor = 1280
+
+	// Linux's IPV6_RECVERR control message type and the ICMPv6 origin; x/sys
+	// names the first but not the second.
+	soEEOriginICMP6 = 3
 )
 
 // probeResult separates the four outcomes a size can have. The last two are the
@@ -72,49 +92,72 @@ func Support() (bool, string) {
 			"allow it with sysctl -w net.ipv4.ping_group_range='0 2147483647', or run as root", err)
 	}
 	unix.Close(fd)
-	return true, "unprivileged ICMP socket (net.ipv4.ping_group_range)"
+	if fd6, err := unix.Socket(unix.AF_INET6, unix.SOCK_DGRAM, unix.IPPROTO_ICMPV6); err == nil {
+		unix.Close(fd6)
+		return true, "unprivileged ICMP and ICMPv6 sockets (net.ipv4.ping_group_range)"
+	}
+	return true, "unprivileged ICMP socket (net.ipv4.ping_group_range); no ICMPv6 socket, so IPv6 paths can't be walked"
 }
 
-// prober owns one ICMP socket for the duration of a walk.
+// prober owns one ICMP or ICMPv6 socket for the duration of a walk.
 type prober struct {
-	fd  int
-	sa  *unix.SockaddrInet4
-	dst net.IP
-	id  int
+	fd       int
+	v6       bool
+	sa       unix.Sockaddr
+	dst      net.IP
+	id       int
+	overhead int // IP + ICMP header bytes on top of the echo payload
 }
 
 func newProber(ip string) (*prober, error) {
 	dst := net.ParseIP(ip)
-	if dst == nil || dst.To4() == nil {
-		// IPv6 would need ICMPv6 and a second code path; say so rather than
-		// silently producing an empty walk.
-		return nil, fmt.Errorf("%s: only IPv4 paths are supported", ip)
+	if dst == nil {
+		return nil, fmt.Errorf("%s is not an IP address", ip)
 	}
-	fd, err := unix.Socket(unix.AF_INET, unix.SOCK_DGRAM, unix.IPPROTO_ICMP)
+	p := &prober{id: os.Getpid() & 0xffff}
+	var (
+		fam, proto, lvl, recverr int
+		what                     = "ICMP"
+	)
+	if d4 := dst.To4(); d4 != nil {
+		sa := &unix.SockaddrInet4{}
+		copy(sa.Addr[:], d4)
+		p.sa, p.dst, p.overhead = sa, d4, ip4Overhead
+		fam, proto, lvl, recverr = unix.AF_INET, unix.IPPROTO_ICMP, unix.IPPROTO_IP, unix.IP_RECVERR
+	} else {
+		sa := &unix.SockaddrInet6{}
+		copy(sa.Addr[:], dst.To16())
+		p.sa, p.dst, p.overhead, p.v6 = sa, dst.To16(), ip6Overhead, true
+		fam, proto, lvl, recverr = unix.AF_INET6, unix.IPPROTO_ICMPV6, unix.IPPROTO_IPV6, unix.IPV6_RECVERR
+		what = "ICMPv6"
+	}
+	fd, err := unix.Socket(fam, unix.SOCK_DGRAM, proto)
 	if err != nil {
-		return nil, fmt.Errorf("unprivileged ICMP socket: %w "+
-			"(allow it with sysctl -w net.ipv4.ping_group_range='0 2147483647', or run as root)", err)
+		return nil, fmt.Errorf("unprivileged %s socket: %w "+
+			"(allow it with sysctl -w net.ipv4.ping_group_range='0 2147483647', or run as root)", what, err)
 	}
+	p.fd = fd
 	// Without this the whole walk is silent: time-exceeded lands on the error
 	// queue, and nothing on the normal receive path ever arrives.
-	if err := unix.SetsockoptInt(fd, unix.IPPROTO_IP, unix.IP_RECVERR, 1); err != nil {
+	if err := unix.SetsockoptInt(fd, lvl, recverr, 1); err != nil {
 		unix.Close(fd)
-		return nil, fmt.Errorf("IP_RECVERR: %w", err)
+		return nil, fmt.Errorf("%s RECVERR: %w", what, err)
 	}
-	sa := &unix.SockaddrInet4{}
-	copy(sa.Addr[:], dst.To4())
 	// Connecting is what makes IP_MTU meaningful: the kernel tracks a path MTU
 	// per destination, and an unconnected socket has no destination to track.
-	if err := unix.Connect(fd, sa); err != nil {
+	if err := unix.Connect(fd, p.sa); err != nil {
 		unix.Close(fd)
 		return nil, fmt.Errorf("connect %s: %w", ip, err)
 	}
-	return &prober{fd: fd, sa: sa, dst: dst.To4(), id: os.Getpid() & 0xffff}, nil
+	return p, nil
 }
 
 func (p *prober) close() { unix.Close(p.fd) }
 
 func (p *prober) setTTL(ttl int) error {
+	if p.v6 {
+		return unix.SetsockoptInt(p.fd, unix.IPPROTO_IPV6, unix.IPV6_UNICAST_HOPS, ttl)
+	}
 	return unix.SetsockoptInt(p.fd, unix.IPPROTO_IP, unix.IP_TTL, ttl)
 }
 
@@ -123,9 +166,23 @@ func (p *prober) setTimeout(d time.Duration) {
 	_ = unix.SetsockoptTimeval(p.fd, unix.SOL_SOCKET, unix.SO_RCVTIMEO, &tv)
 }
 
+// floor is the smallest MTU the family guarantees.
+func (p *prober) floor() int {
+	if p.v6 {
+		return ip6Floor
+	}
+	return ip4Floor
+}
+
 func (p *prober) send(seq, payload int) error {
+	var typ icmp.Type = ipv4.ICMPTypeEcho
+	if p.v6 {
+		// The kernel fills in the checksum for an ICMPv6 ping socket; Marshal
+		// leaves it zero without a pseudo-header, which is what it expects.
+		typ = ipv6.ICMPTypeEchoRequest
+	}
 	m := icmp.Message{
-		Type: ipv4.ICMPTypeEcho,
+		Type: typ,
 		Code: 0,
 		Body: &icmp.Echo{ID: p.id, Seq: seq, Data: make([]byte, payload)},
 	}
@@ -142,20 +199,57 @@ type reply struct {
 	hop     net.IP
 	icmpTyp int // ICMP type from the error queue (11 time-exceeded, 3 unreachable)
 	code    int
-	info    uint32 // for frag-needed: the next-hop MTU
+	info    uint32    // for frag-needed or packet-too-big: the next-hop MTU
+	v6      bool      // icmpTyp and code are ICMPv6 numbers
+	late    int       // sequence number of a stale echo reply seen while waiting, or 0
+	lateAt  time.Time // when it arrived
 	got     bool
 }
 
-// recv waits for either a genuine echo reply or an ICMP error.
-func (p *prober) recv() reply {
-	buf := make([]byte, 2048)
-	if n, _, err := unix.Recvfrom(p.fd, buf, 0); err == nil {
-		if m, perr := icmp.ParseMessage(1, buf[:n]); perr == nil && m.Type == ipv4.ICMPTypeEchoReply {
-			return reply{echoed: true, hop: p.dst, got: true}
-		}
-		return reply{got: false}
+// recv waits up to timeout for the echo reply to probe seq, or an ICMP error.
+//
+// An echo reply for a *different* sequence number is a late answer to an
+// earlier probe, and must not be credited to this one: in a walk that put the
+// destination one hop too far out (the reply to hop 2 arrived while hop 3 was
+// waiting — neighbour discovery on a cold path takes that long), and in the MTU
+// search a late reply to a small probe would "pass" a larger one and hide the
+// very blackhole being looked for. It is recorded in late instead, because in a
+// walk it is still evidence: the destination was within that many hops.
+func (p *prober) recv(seq int, timeout time.Duration) reply {
+	proto, want := 1, icmp.Type(ipv4.ICMPTypeEchoReply)
+	if p.v6 {
+		proto, want = 58, ipv6.ICMPTypeEchoReply
 	}
-	return p.recvErr()
+	deadline := time.Now().Add(timeout)
+	late, lateAt := 0, time.Time{}
+	buf := make([]byte, 2048)
+	for {
+		left := time.Until(deadline)
+		if left <= 0 {
+			return reply{late: late, lateAt: lateAt}
+		}
+		p.setTimeout(left)
+		n, _, err := unix.Recvfrom(p.fd, buf, 0)
+		if err != nil {
+			r := p.recvErr()
+			r.late, r.lateAt = late, lateAt
+			return r
+		}
+		m, perr := icmp.ParseMessage(proto, buf[:n])
+		if perr != nil || m.Type != want {
+			continue
+		}
+		e, ok := m.Body.(*icmp.Echo)
+		if !ok {
+			continue
+		}
+		if e.Seq == seq {
+			return reply{echoed: true, hop: p.dst, got: true, late: late, lateAt: lateAt}
+		}
+		if late == 0 {
+			late, lateAt = e.Seq, time.Now()
+		}
+	}
 }
 
 // recvErr pulls one message off the error queue and decodes the kernel's
@@ -164,7 +258,7 @@ func (p *prober) recv() reply {
 //	struct sock_extended_err {
 //	    __u32 ee_errno;  __u8 ee_origin; __u8 ee_type;
 //	    __u8  ee_code;   __u8 ee_pad;    __u32 ee_info;  __u32 ee_data;
-//	};  // 16 bytes, then SO_EE_OFFENDER: struct sockaddr_in
+//	};  // 16 bytes, then SO_EE_OFFENDER: struct sockaddr_in or sockaddr_in6
 func (p *prober) recvErr() reply {
 	buf := make([]byte, 2048)
 	oob := make([]byte, 1024)
@@ -177,7 +271,9 @@ func (p *prober) recvErr() reply {
 		return reply{}
 	}
 	for _, scm := range scms {
-		if scm.Header.Level != unix.IPPROTO_IP || scm.Header.Type != unix.IP_RECVERR {
+		v4 := scm.Header.Level == unix.IPPROTO_IP && scm.Header.Type == unix.IP_RECVERR
+		v6 := scm.Header.Level == unix.IPPROTO_IPV6 && scm.Header.Type == unix.IPV6_RECVERR
+		if !v4 && !v6 {
 			continue
 		}
 		d := scm.Data
@@ -189,11 +285,16 @@ func (p *prober) recvErr() reply {
 			icmpTyp: int(d[5]),
 			code:    int(d[6]),
 			info:    binary.LittleEndian.Uint32(d[8:12]),
+			v6:      d[4] == soEEOriginICMP6,
 		}
-		// SO_EE_OFFENDER — the router that sent the ICMP error.
-		if len(d) >= 24 {
-			if fam := binary.LittleEndian.Uint16(d[16:18]); fam == unix.AF_INET {
+		// SO_EE_OFFENDER — the router that sent the ICMP error. sockaddr_in6 is
+		// family, port, flowinfo, then the 16-byte address.
+		if len(d) >= 18 {
+			switch fam := binary.LittleEndian.Uint16(d[16:18]); {
+			case fam == unix.AF_INET && len(d) >= 24:
 				r.hop = net.IPv4(d[20], d[21], d[22], d[23])
+			case fam == unix.AF_INET6 && len(d) >= 40:
+				r.hop = net.IP(append([]byte(nil), d[24:40]...))
 			}
 		}
 		return r
@@ -227,7 +328,10 @@ func Trace(ctx context.Context, ip string, opts Options) ([]Hop, error) {
 	}
 	defer p.close()
 
-	var hops []Hop
+	var (
+		hops []Hop
+		sent []time.Time // when each TTL's probe left, to time a late reply
+	)
 	silent := 0
 	for ttl := 1; ttl <= opts.MaxHops; ttl++ {
 		select {
@@ -240,14 +344,23 @@ func Trace(ctx context.Context, ip string, opts Options) ([]Hop, error) {
 		if err := p.setTTL(ttl); err != nil {
 			return hops, fmt.Errorf("set TTL %d: %w", ttl, err)
 		}
-		p.setTimeout(opts.ProbeTimeout)
-
 		start := time.Now()
 		if err := p.send(ttl, 16); err != nil {
 			return hops, fmt.Errorf("send at TTL %d: %w", ttl, err)
 		}
-		r := p.recv()
+		sent = append(sent, start)
+		r := p.recv(ttl, opts.ProbeTimeout)
 		rtt := time.Since(start)
+
+		// A late echo reply to an earlier TTL: the destination was that close,
+		// and the rows since were waiting on a reply already in flight.
+		if r.late >= 1 && r.late < ttl {
+			k := r.late
+			if k-1 <= len(hops) {
+				hops = append(hops[:k-1], Hop{TTL: k, IP: ip, Dest: true, RTT: r.lateAt.Sub(sent[k-1])})
+				return hops, nil
+			}
+		}
 
 		h := Hop{TTL: ttl, RTT: rtt}
 		switch {
@@ -261,10 +374,10 @@ func Trace(ctx context.Context, ip string, opts Options) ([]Hop, error) {
 			if r.hop != nil {
 				h.IP = r.hop.String()
 			}
-			// Type 3 is "destination unreachable" — the path has an opinion and
-			// it is a rejection, not a transit hop.
-			if r.icmpTyp == 3 {
-				h.Unreach = unreachText(r.code)
+			// "Destination unreachable" (type 3, or 1 in ICMPv6) — the path has
+			// an opinion and it is a rejection, not a transit hop.
+			if text, ok := r.unreachable(); ok {
+				h.Unreach = text
 				h.Dest = r.hop != nil && r.hop.Equal(p.dst)
 			}
 		}
@@ -280,6 +393,48 @@ func Trace(ctx context.Context, ip string, opts Options) ([]Hop, error) {
 		}
 	}
 	return hops, nil
+}
+
+// unreachable reports whether the reply is a "destination unreachable", and
+// says which kind.
+func (r reply) unreachable() (string, bool) {
+	if r.v6 {
+		if r.icmpTyp != 1 {
+			return "", false
+		}
+		return unreach6Text(r.code), true
+	}
+	if r.icmpTyp != 3 {
+		return "", false
+	}
+	return unreachText(r.code), true
+}
+
+// tooBig reports whether the reply is a hop saying the packet exceeds its
+// next-hop MTU: "fragmentation needed" in ICMP, "packet too big" in ICMPv6.
+func (r reply) tooBig() bool {
+	if r.v6 {
+		return r.icmpTyp == 2
+	}
+	return r.icmpTyp == 3 && r.code == 4
+}
+
+// unreach6Text names an ICMPv6 destination-unreachable code (RFC 4443 §3.1).
+func unreach6Text(code int) string {
+	switch code {
+	case 0:
+		return "no route to destination"
+	case 1, 5, 6:
+		return "administratively prohibited"
+	case 2:
+		return "beyond scope of source address"
+	case 3:
+		return "address unreachable"
+	case 4:
+		return "port unreachable"
+	default:
+		return fmt.Sprintf("unreachable (code %d)", code)
+	}
 }
 
 func unreachText(code int) string {
@@ -309,12 +464,15 @@ func unreachText(code int) string {
 // previously-discovered small MTU makes every larger probe fail with EMSGSIZE
 // and narc would "measure" the cache rather than the path.
 func ProbeMTU(ctx context.Context, ip string, opts Options) (MTU, error) {
-	m := MTU{}
+	m := MTU{Family: "IPv4"}
 	p, err := newProber(ip)
 	if err != nil {
 		return m, err
 	}
 	defer p.close()
+	if p.v6 {
+		m.Family = "IPv6"
+	}
 
 	m.Interface = outgoingMTU(ip)
 	if m.Interface <= 0 {
@@ -329,35 +487,49 @@ func ProbeMTU(ctx context.Context, ip string, opts Options) (MTU, error) {
 	if m.Ceiling > maxIPPacket {
 		m.Ceiling = maxIPPacket
 	}
-	if k, err := unix.GetsockoptInt(p.fd, unix.IPPROTO_IP, unix.IP_MTU); err == nil {
-		m.Kernel = k
-	}
-	if err := unix.SetsockoptInt(p.fd, unix.IPPROTO_IP, unix.IP_MTU_DISCOVER, unix.IP_PMTUDISC_PROBE); err != nil {
-		return m, fmt.Errorf("IP_MTU_DISCOVER=PROBE: %w", err)
+	if p.v6 {
+		if k, err := unix.GetsockoptInt(p.fd, unix.IPPROTO_IPV6, unix.IPV6_MTU); err == nil {
+			m.Kernel = k
+		}
+		// IPv6 has no DF bit: the sender fragments or nobody does. DONTFRAG
+		// stops this kernel fragmenting the probe itself, which would otherwise
+		// "pass" any size by sending it in pieces.
+		if err := unix.SetsockoptInt(p.fd, unix.IPPROTO_IPV6, unix.IPV6_DONTFRAG, 1); err != nil {
+			return m, fmt.Errorf("IPV6_DONTFRAG: %w", err)
+		}
+		if err := unix.SetsockoptInt(p.fd, unix.IPPROTO_IPV6, unix.IPV6_MTU_DISCOVER, unix.IPV6_PMTUDISC_PROBE); err != nil {
+			return m, fmt.Errorf("IPV6_MTU_DISCOVER=PROBE: %w", err)
+		}
+	} else {
+		if k, err := unix.GetsockoptInt(p.fd, unix.IPPROTO_IP, unix.IP_MTU); err == nil {
+			m.Kernel = k
+		}
+		if err := unix.SetsockoptInt(p.fd, unix.IPPROTO_IP, unix.IP_MTU_DISCOVER, unix.IP_PMTUDISC_PROBE); err != nil {
+			return m, fmt.Errorf("IP_MTU_DISCOVER=PROBE: %w", err)
+		}
 	}
 	_ = p.setTTL(64)
 
-	// The floor. RFC 791 guarantees 576, and nothing below it is a path anyone
-	// can use, so a target that won't answer at this size isn't answering at all.
-	const floor = 576
+	floor := p.floor()
+	seq := 1000
 	send := func(size int) (probeResult, uint32) {
-		payload := size - probeOverhead
+		payload := size - p.overhead
 		if payload < 0 {
 			return probeUnsendable, 0
 		}
 		p.drainErrors()
-		p.setTimeout(opts.ProbeTimeout)
-		if err := p.send(9000+size%1000, payload); err != nil {
+		seq++
+		if err := p.send(seq, payload); err != nil {
 			if errors.Is(err, unix.EMSGSIZE) {
 				return probeTooBig, 0
 			}
 			return probeUnsendable, 0
 		}
-		r := p.recv()
+		r := p.recv(seq, opts.ProbeTimeout)
 		switch {
 		case r.echoed:
 			return probeReplied, 0
-		case r.got && r.icmpTyp == 3 && r.code == 4:
+		case r.got && r.tooBig():
 			return probeLost, r.info // a hop told us the next-hop MTU
 		default:
 			return probeLost, 0
@@ -390,7 +562,7 @@ func ProbeMTU(ctx context.Context, ip string, opts Options) (MTU, error) {
 	// measure, and reporting a blackhole would be flatly wrong.
 	if res, _ := send(floor); res != probeReplied {
 		if res2, _ := send(floor); res2 != probeReplied {
-			return m, errors.New("target does not answer ICMP echo, so the path MTU can't be measured")
+			return m, ErrNoEcho
 		}
 	}
 	m.Probed = true
@@ -440,7 +612,7 @@ func ProbeMTU(ctx context.Context, ip string, opts Options) (MTU, error) {
 func outgoingMTU(ip string) int {
 	// A UDP "connect" performs a route lookup without sending anything, which is
 	// the cheapest way to ask the kernel which local address it would use.
-	c, err := net.Dial("udp4", net.JoinHostPort(ip, "9"))
+	c, err := net.Dial("udp", net.JoinHostPort(ip, "9"))
 	if err != nil {
 		return 0
 	}
@@ -448,6 +620,9 @@ func outgoingMTU(ip string) int {
 	local, _, err := net.SplitHostPort(c.LocalAddr().String())
 	if err != nil {
 		return 0
+	}
+	if i := strings.IndexByte(local, '%'); i >= 0 {
+		local = local[:i] // a link-local source carries its zone; Addrs() does not
 	}
 	ifaces, err := net.Interfaces()
 	if err != nil {

@@ -17,6 +17,10 @@
 # So: three namespaces, with the constriction one hop away.
 #
 #   A (10.99.0.1) ──1500── R ──1500── B (10.99.1.2, receives on a 1280 link)
+#     (fd99:0::1)                         (fd99:1::2)
+#
+# Both families are staged on the same links. Over IPv6 the blackhole is the
+# same receive-side drop, with "packet too big" as the message that never comes.
 #
 # A's link is 1500, so A sends full-size packets without complaint. R forwards
 # them. B's interface is 1280, so the kernel drops anything larger *on receive* —
@@ -29,6 +33,8 @@
 #
 #   docs/demo/mtuhole.sh ./narc path 10.99.1.2
 #   docs/demo/mtuhole.sh ./narc why 10.99.1.2:8080
+#   docs/demo/mtuhole.sh ./narc path fd99:1::2
+#   docs/demo/mtuhole.sh ./narc why '[fd99:1::2]:8080'
 #   docs/demo/mtuhole.sh ping -c1 -M do -s 1400 10.99.1.2     # the raw symptom
 set -euo pipefail
 
@@ -87,15 +93,26 @@ nsenter -t "$far" -n sh -c 'echo "0 0" > /proc/sys/net/ipv4/ping_group_range'
 ip route add 10.99.1.0/24 via 10.99.0.2
 nsenter -t "$far" -n ip route add 10.99.0.0/24 via 10.99.1.1
 
+# The same over IPv6. nodad skips duplicate-address detection, which would
+# otherwise leave every address "tentative" (unusable) for the first second.
+ip addr add fd99:0::1/64 dev a2r nodad
+nsenter -t "$router" -n ip addr add fd99:0::2/64 dev r2a nodad
+nsenter -t "$router" -n ip addr add fd99:1::1/64 dev r2b nodad
+nsenter -t "$router" -n sysctl -qw net.ipv6.conf.all.forwarding=1
+nsenter -t "$far" -n ip addr add fd99:1::2/64 dev b2r nodad
+ip route add fd99:1::/64 via fd99:0::2
+nsenter -t "$far" -n ip route add fd99:0::/64 via fd99:1::1
+
 # Something for the far end to accept connections on, so the blackhole can be
 # demonstrated where it actually bites: a port that opens fine and then hangs.
-nsenter -t "$far" -n python3 -m http.server 8080 --bind 10.99.1.2 >/dev/null 2>&1 &
+nsenter -t "$far" -n python3 -m http.server 8080 --bind :: >/dev/null 2>&1 &
 listener=$!
 sleep 0.4
 
 echo "staged: 10.99.0.1 ──1500── 10.99.0.2 [router] 10.99.1.1 ──1500── 10.99.1.2 (receives on 1280)"
 echo "        the sender's kernel sees only 1500 links; packets die out of sight, with no ICMP"
-echo "        10.99.1.2:8080 is listening — the port opens, then large responses vanish"
+echo "        IPv6 the same way: fd99:0::1 ── fd99:0::2 [router] fd99:1::1 ── fd99:1::2"
+echo "        :8080 is listening on both — the port opens, then large responses vanish"
 echo
 
 set +e

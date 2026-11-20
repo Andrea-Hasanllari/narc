@@ -353,7 +353,9 @@ narc path db-prod.corp.lan
 
 Three things no other narc command can see: where packets actually go, the
 **real** path MTU, and whether the resolvers agree about where the target is.
-No root — narc uses Linux's unprivileged ICMP socket.
+No root — narc uses Linux's unprivileged ICMP and ICMPv6 sockets. A name is
+walked over the family this host's applications try first (IPv6 when there is a
+route for it), the same path `narc why` walks; `-4` / `-6` pick the other.
 
 ```console
 $ narc path 8.8.8.8
@@ -384,8 +386,12 @@ $ narc path 10.99.1.2
 ✗ MTU   packets above 1284 bytes vanish and nothing reports why (interface MTU
         is 1500) — an ICMP 'fragmentation needed' is being filtered
       → clamp MSS to the path: iptables -t mangle -A FORWARD -p tcp --syn
-        -j TCPMSS --set-mss 1244   (or fix the filter dropping ICMP type 3 code 4)
+        -j TCPMSS --set-mss 1244   (or find the hop filtering ICMP type 3 code 4)
 ```
+
+Over IPv6 the missing message is "packet too big" (ICMPv6 type 2), and since IPv6
+routers never fragment, filtering it breaks every full-size packet. narc says so
+and names `ip6tables`, with an MSS 20 bytes smaller for the longer header.
 
 narc is careful about that word, because a false blackhole would send you hunting
 a firewall that doesn't exist. Two things are ruled out before it uses the label:

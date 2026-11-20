@@ -44,6 +44,17 @@ func pickFamily(addrs []string, routable func(string) bool) (pick, alt string) {
 	return addrs[0], ""
 }
 
+// PreferredAddr picks, from a name's addresses, the one this host's
+// applications would try first — the same choice `narc why` walks. `narc path`
+// and the console's Path tab use it so all three look at the same path.
+func PreferredAddr(addrs []string) string {
+	if len(addrs) == 0 {
+		return ""
+	}
+	pick, _ := pickFamily(addrs, routable)
+	return pick
+}
+
 // routable reports whether this host has a route to ip. A UDP "connect" picks a
 // source address and fails with "network is unreachable" when there is no
 // route, without sending a packet.

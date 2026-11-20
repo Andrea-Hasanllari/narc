@@ -27,7 +27,8 @@ may still change; anything that would break a script is called out explicitly.
   something else, and devices on this wire from another network. Reads the ARP
   cache; sends nothing. Recognises VRRP/HSRP/CARP failover and does not alarm on it.
 - **`narc path <host>`** — hop walk, real path MTU including *silent* blackholes,
-  and whether the configured resolvers agree. No root required.
+  and whether the configured resolvers agree, over IPv4 and IPv6 (`-4` / `-6`).
+  No root required.
 - **`narc conns`** — socket inspector with owning process **and systemd unit**.
   CLOSE_WAIT pileups, port exhaustion, SYN storms, and **half-open connections to
   a peer that has stopped answering** — the anomaly no other tool reports.
@@ -72,7 +73,7 @@ one that admits a gap:
   and sweeps are local-only.
 - A remote posture has listeners without an owning process or systemd unit — pid
   and cgroup attribution cannot survive a file read.
-- `narc path` is IPv4 only. `narc nic` assumes Ethernet: wireless links are shown
+- `narc nic` assumes Ethernet: wireless links are shown
   but never judged, and bond members are not walked.
 - `drift` does not compare certificates.
 - Linux only, by decision. See [PORTING.md](PORTING.md).

@@ -121,10 +121,14 @@ func (w *walk) run(ctx context.Context) {
 		}
 	}
 	l3, l4 := classify(ev, w.target.Port)
-	if !w.opts.NoPath && !ev.mtuProbed && family(ip) == "IPv6" && l3.Status == OK {
-		// The MTU probe is IPv4-only (see `narc path`). Say the blackhole check
-		// did not run rather than let a clean row imply it passed.
-		l3.Detail += " · path MTU not checked over IPv6"
+	if !w.opts.NoPath && !ev.mtuProbed && l3.Status == OK {
+		// Say the blackhole check did not run rather than let a clean row imply
+		// it passed.
+		why := "no ICMP socket"
+		if errors.Is(ev.mtuErr, path.ErrNoEcho) {
+			why = "no echo reply"
+		}
+		l3.Detail += " · path MTU not checked (" + why + ")"
 	}
 	// "Unreachable" is a much more useful answer when it says *where*. Only walk
 	// the path once L3 has actually failed — on a working path it would be pure
@@ -291,6 +295,7 @@ type evidence struct {
 	// segment, so every other signal in this struct says "healthy" while the
 	// connection hangs.
 	mtu       path.MTU
+	mtuErr    error // why the MTU probe did not run, when it did not
 	mtuProbed bool
 }
 
@@ -327,6 +332,7 @@ func (w *walk) gather(ctx context.Context, ip string) evidence {
 			o.SkipHops = true // hops are only walked if L3 turns out to be broken
 			o.ProbeTimeout = 700 * time.Millisecond
 			m, err := path.ProbeMTU(ctx, ip, o)
+			ev.mtuErr = err
 			if err == nil {
 				ev.mtu, ev.mtuProbed = m, m.Probed
 			}
@@ -515,8 +521,7 @@ func classify(ev evidence, port int) (l3, l4 Layer) {
 func blackholeLayer(l Layer, m path.MTU) Layer {
 	f := doctor.NewFinding(doctor.Critical, "route",
 		fmt.Sprintf("the path silently drops packets over %d bytes", m.Measured),
-		fmt.Sprintf("clamp MSS to the path: iptables -t mangle -A FORWARD -p tcp --syn "+
-			"-j TCPMSS --set-mss %d   (or find the hop filtering ICMP type 3 code 4)", m.Measured-40),
+		m.Remedy(),
 	).WithDetail("%s", m.Detail)
 	l.Status, l.Finding = Broken, &f
 	l.Detail = ""

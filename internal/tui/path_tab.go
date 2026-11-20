@@ -9,6 +9,7 @@ import (
 
 	"github.com/Andrea-Hasanllari/narc/internal/path"
 	"github.com/Andrea-Hasanllari/narc/internal/scan"
+	"github.com/Andrea-Hasanllari/narc/internal/why"
 	tea "github.com/charmbracelet/bubbletea"
 )
 
@@ -82,7 +83,7 @@ func (m *PathModel) Start(target string) tea.Cmd {
 	m.started = time.Now()
 	m.ctx, m.cancel = context.WithCancel(context.Background())
 
-	ip, err := resolve4(m.ctx, target)
+	ip, err := resolveTarget(m.ctx, target)
 	if err != nil {
 		m.err = err
 		return nil
@@ -91,21 +92,20 @@ func (m *PathModel) Start(target string) tea.Cmd {
 	return m.round(true)
 }
 
-// resolve4 picks an IPv4 address: the hop walk and MTU probe are IPv4-only.
-func resolve4(ctx context.Context, target string) (string, error) {
-	if ip := net.ParseIP(target); ip != nil {
-		if ip.To4() == nil {
-			return "", fmt.Errorf("%s is IPv6, and the hop walk is IPv4-only so far", target)
-		}
-		return target, nil
+// resolveTarget picks the address to walk: a literal as given, a name the way
+// this host's applications would (IPv6 first when there is a route for it), so
+// the tab shows the path the software here is actually using.
+func resolveTarget(ctx context.Context, target string) (string, error) {
+	if ip := net.ParseIP(strings.Trim(target, "[]")); ip != nil {
+		return ip.String(), nil
 	}
 	cctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	addrs, err := net.DefaultResolver.LookupIP(cctx, "ip4", target)
+	addrs, err := net.DefaultResolver.LookupHost(cctx, target)
 	if err != nil || len(addrs) == 0 {
-		return "", fmt.Errorf("%s has no IPv4 address: %v", target, err)
+		return "", fmt.Errorf("%s does not resolve: %v", target, err)
 	}
-	return addrs[0].String(), nil
+	return why.PreferredAddr(addrs), nil
 }
 
 // round runs one walk. The first is a full `narc path` — names and the MTU

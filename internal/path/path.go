@@ -17,6 +17,7 @@ package path
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"sort"
@@ -37,6 +38,10 @@ type Hop struct {
 
 // MTU is what the path will actually carry.
 type MTU struct {
+	// Family is "IPv4" or "IPv6": which protocol the path was measured over.
+	// They are different paths, and an IPv6 blackhole is fixed with different
+	// tools (ip6tables, ICMPv6 type 2).
+	Family string `json:"family,omitempty"`
 	// Interface is the MTU of the outgoing interface.
 	Interface int `json:"interface"`
 	// Ceiling is the largest packet narc could actually attempt: the interface
@@ -51,8 +56,8 @@ type MTU struct {
 	// Measured is the largest IP packet that actually came back, or 0 if narc
 	// couldn't measure (the target doesn't answer ICMP echo at all).
 	Measured int `json:"measured"`
-	// Signalled is the next-hop MTU from an ICMP "fragmentation needed", when one
-	// arrived. Its presence is what separates a small path MTU (fine, PMTUD is
+	// Signalled is the next-hop MTU from an ICMP "fragmentation needed" (ICMPv6
+	// "packet too big"), when one arrived. Its presence is what separates a small path MTU (fine, PMTUD is
 	// working) from a blackhole (not fine).
 	Signalled int `json:"signalled,omitempty"`
 	// Untestable is the smallest size this kernel refused to send for a reason
@@ -88,6 +93,10 @@ type Report struct {
 	Elapsed   time.Duration `json:"elapsed_ns"`
 	Skipped   []string      `json:"skipped"`
 }
+
+// ErrNoEcho is ProbeMTU's answer when the target ignores echo requests: there
+// is nothing to measure, which is not the same as a path that is fine.
+var ErrNoEcho = errors.New("target does not answer ICMP echo, so the path MTU can't be measured")
 
 // Options tunes a walk.
 type Options struct {
@@ -326,8 +335,39 @@ func classifyMTU(m MTU) MTU {
 	default:
 		m.Blackhole = true
 		m.Detail = fmt.Sprintf("packets above %d bytes vanish and nothing reports why "+
-			"(interface MTU is %d) — an ICMP 'fragmentation needed' is being filtered",
-			m.Measured, m.Ceiling)
+			"(interface MTU is %d) — %s is being filtered",
+			m.Measured, m.Ceiling, m.signalName())
 	}
 	return m
+}
+
+// signalName is the ICMP message whose absence makes a blackhole.
+func (m MTU) signalName() string {
+	if m.Family == "IPv6" {
+		return "an ICMPv6 'packet too big'"
+	}
+	return "an ICMP 'fragmentation needed'"
+}
+
+// MSS is the TCP segment size that fits the measured path: the MTU less the IP
+// and TCP headers, which are 20 bytes longer over IPv6.
+func (m MTU) MSS() int {
+	if m.Family == "IPv6" {
+		return m.Measured - 60
+	}
+	return m.Measured - 40
+}
+
+// Remedy is the fix line for a blackhole. Clamping MSS is the thing that
+// actually works, because it makes the endpoints negotiate a size the path can
+// carry instead of relying on an ICMP message that is being dropped.
+func (m MTU) Remedy() string {
+	tool, msg := "iptables", "ICMP type 3 code 4"
+	if m.Family == "IPv6" {
+		// Filtering this one breaks IPv6 outright (RFC 4890 says never drop it),
+		// because no router on the path will fragment instead.
+		tool, msg = "ip6tables", "ICMPv6 type 2, packet too big"
+	}
+	return fmt.Sprintf("clamp MSS to the path: %s -t mangle -A FORWARD -p tcp --syn "+
+		"-j TCPMSS --set-mss %d   (or find the hop filtering %s)", tool, m.MSS(), msg)
 }

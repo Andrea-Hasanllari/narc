@@ -24,6 +24,8 @@ func Path(args []string) error {
 		noResolve = fs.Bool("no-resolve", false, "don't reverse-DNS the hops")
 		noMTU     = fs.Bool("no-mtu", false, "skip the path-MTU probe")
 		noHops    = fs.Bool("no-hops", false, "skip the hop walk, probe MTU only")
+		only4     = fs.Bool("4", false, "walk the name's IPv4 address")
+		only6     = fs.Bool("6", false, "walk the name's IPv6 address")
 	)
 	fs.Usage = func() {
 		fmt.Fprintf(os.Stderr, `usage: narc path <host[:port]>
@@ -36,13 +38,18 @@ Walks the path to a target and reports three things the other commands can't see
               every other layer reports perfect health
   resolvers   whether the configured nameservers agree about where the target is
 
-No root needed: narc uses Linux's unprivileged ICMP socket.
+A name is walked over the address family this host's applications try first
+(IPv6 when there is a route for it), the same path `+"`narc why`"+` walks. -4 or -6
+picks the other one.
+
+No root needed: narc uses Linux's unprivileged ICMP and ICMPv6 sockets.
 
 exit status: 0 clean · 1 something worth knowing · 2 the path is broken
 
 examples:
   narc path db-prod.corp.lan
   narc path 8.8.8.8 --no-mtu
+  narc path -4 github.com
   narc path api.internal --json | jq '.mtu'
 
 flags:
@@ -73,19 +80,21 @@ flags:
 	if err != nil {
 		return err
 	}
+	if *only4 && *only6 {
+		return fmt.Errorf("-4 and -6 together: pick one family")
+	}
 	ip := target.Host
 	if !target.IsAddr {
 		addrs, err := net.DefaultResolver.LookupHost(context.Background(), target.Host)
 		if err != nil || len(addrs) == 0 {
 			return fmt.Errorf("%s does not resolve: %w", target.Host, err)
 		}
-		ip = addrs[0]
-		for _, a := range addrs {
-			if p := net.ParseIP(a); p != nil && p.To4() != nil {
-				ip = a
-				break
-			}
+		ip, err = pickPathAddr(target.Host, addrs, *only4, *only6)
+		if err != nil {
+			return err
 		}
+	} else if p := net.ParseIP(ip); p != nil && ((*only4 && p.To4() == nil) || (*only6 && p.To4() != nil)) {
+		return fmt.Errorf("%s is an address; -4 and -6 only choose between a name's addresses", ip)
 	}
 
 	opts := path.DefaultOptions()
@@ -109,6 +118,28 @@ flags:
 		return ExitError{Code: code}
 	}
 	return nil
+}
+
+// pickPathAddr chooses the address to walk: the requested family, or the one
+// applications here would use.
+func pickPathAddr(name string, addrs []string, only4, only6 bool) (string, error) {
+	if !only4 && !only6 {
+		return why.PreferredAddr(addrs), nil
+	}
+	for _, a := range addrs {
+		p := net.ParseIP(a)
+		if p == nil {
+			continue
+		}
+		if (only4 && p.To4() != nil) || (only6 && p.To4() == nil) {
+			return a, nil
+		}
+	}
+	fam := "IPv4"
+	if only6 {
+		fam = "IPv6"
+	}
+	return "", fmt.Errorf("%s has no %s address (it resolves to %s)", name, fam, strings.Join(addrs, ", "))
 }
 
 // pathExitCode: 2 when the path is broken (never arrived, or a blackhole is
@@ -232,11 +263,5 @@ func answering(as []path.ResolverAnswer) int {
 	return n
 }
 
-// mtuRemedy is the fix line for a blackhole. Clamping MSS is the thing that
-// actually works, because it makes the endpoints negotiate a size the path can
-// carry instead of relying on an ICMP message that is being dropped.
-func mtuRemedy(m path.MTU) string {
-	return fmt.Sprintf("clamp MSS to the path: iptables -t mangle -A FORWARD -p tcp --syn "+
-		"-j TCPMSS --set-mss %d   (or fix the filter that's dropping ICMP type 3 code 4)",
-		m.Measured-40)
-}
+// mtuRemedy is the fix line for a blackhole; see path.MTU.Remedy.
+func mtuRemedy(m path.MTU) string { return m.Remedy() }

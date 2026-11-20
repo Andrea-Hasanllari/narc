@@ -233,3 +233,17 @@ func TestWrapLines(t *testing.T) {
 		t.Errorf("width 0 means no wrapping, got %q", got)
 	}
 }
+
+func TestPickPathAddr(t *testing.T) {
+	addrs := []string{"192.0.2.1", "2001:db8::1"}
+	if a, err := pickPathAddr("x", addrs, true, false); err != nil || a != "192.0.2.1" {
+		t.Errorf("-4: %q %v", a, err)
+	}
+	if a, err := pickPathAddr("x", addrs, false, true); err != nil || a != "2001:db8::1" {
+		t.Errorf("-6: %q %v", a, err)
+	}
+	if _, err := pickPathAddr("x", []string{"192.0.2.1"}, false, true); err == nil ||
+		!strings.Contains(err.Error(), "no IPv6 address") {
+		t.Errorf("-6 on a v4-only name: %v", err)
+	}
+}
