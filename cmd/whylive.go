@@ -161,6 +161,9 @@ func liveDoing(name string, p why.Progress) string {
 	case why.LayerTLS:
 		return "handshaking…"
 	case why.LayerApp:
+		if p.Active == why.LayerApp {
+			return "timing a request…" // TLS is decided; this is the GET
+		}
 		return "asking the service what it is…"
 	case why.LayerDep:
 		return "checking the dependency…"

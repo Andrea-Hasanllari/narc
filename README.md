@@ -287,7 +287,7 @@ after it is a symptom, so narc marks those `not reached` rather than piling on.
 | `L3` | is the host reachable at all — and does the path silently eat large packets ([MTU blackhole](#the-mtu-blackhole)) |
 | `L4` | is the port open, **refused**, or **filtered** — three different teams |
 | `TLS` | is there a certificate, and is it about to end your week |
-| `APP` | is something actually answering, or is the listener wedged behind an open socket |
+| `APP` | is something actually answering, or is the listener wedged behind an open socket — and for HTTP, one timed `GET`: status, redirect, and where the time went |
 | `DEP` | if the target is a database narc has credentials for: is *it* the problem |
 | `SELF` | what this host holds toward that peer — the far end can be healthy while you leak sockets at it |
 
@@ -303,6 +303,40 @@ Two distinctions do most of the work:
 And the rule inherited from `doctor`: **if narc couldn't send ICMP, it says so
 rather than guessing.** An unanswered probe from a tool that was never able to
 ask is not evidence of anything.
+
+### "It's slow"
+
+When the port speaks HTTP, narc makes one `GET` (the path of a pasted URL, or
+`/`) over the same address the other rows measured, doesn't follow redirects, and
+splits the time:
+
+A real run against a staged server that sleeps 2.5 s before answering:
+
+```console
+$ narc why http://127.0.0.1:18081/slow
+narc · why · 127.0.0.1:18081   3.3s
+
+DNS  127.0.0.1                           · literal address, nothing to resolve
+L3   reachability                        ✓ 100µs, 0% loss
+L4   tcp/18081                           ✓ open, 100µs handshake
+TLS  —                                   · not TLS
+APP  BaseHTTP 0.6                        ⚠ GET /slow: first byte took 2.5s — the server is slow, not the network
+        → the network part took 70µs; the wait is inside the application — check its slow-request log and the upstreams it calls
+        · connect 70µs · first byte 2.5s · 292 KB in 230µs
+DEP  —                                   · not a database port
+SELF sockets from here                   ✓ no open sockets from this host to the target
+
+⚠ verdict: the request reached 127.0.0.1:18081 in 70µs and then waited 2.5s for the first byte. the server is slow, not the network.
+```
+
+Against a real site the same line reads `DNS 7.9ms · connect 24ms · TLS 26ms ·
+first byte 456ms · 141 KB in 73ms` (github.com, 2026-11-20), and is just numbers.
+
+It says that only when the wait is over a second *and* more than three times the
+network's share. A 1.3 s first byte behind a 1.3 s satellite handshake is the
+network, and narc leaves it as a number. A request that is never answered is
+"the application is stuck"; a `5xx` to the real request is "the application is
+erroring". The body read stops at 1 MB.
 
 ### Without a port
 

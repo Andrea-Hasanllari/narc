@@ -32,6 +32,8 @@ type walk struct {
 	alt string
 	// active is the layer being probed now, for Options.Progress.
 	active string
+	// dnsTime is how long the DNS row's lookup took, for the HTTP split.
+	dnsTime time.Duration
 }
 
 func (w *walk) add(l Layer) {
@@ -169,7 +171,15 @@ func (w *walk) run(ctx context.Context) {
 	})
 	tlsLayer := w.probeTLS(det)
 	w.add(tlsLayer)
+	w.start(LayerApp)
 	appLayer := w.probeApp(det)
+	// One real request, timed, when the port speaks HTTP and TLS has not
+	// already failed: the split between network and server is the answer to
+	// "it's slow" (F21).
+	if ok, overTLS := httpService(det); ok && tlsLayer.Status != Broken && appLayer.Status != Broken {
+		w.report.HTTP = probeHTTP(ctx, ip, w.target.Port, w.target.Host, w.target.Path, overTLS, w.dnsTime)
+		judgeHTTP(&appLayer, w.report.HTTP, w.report.Target)
+	}
 	w.add(appLayer)
 
 	if tlsLayer.Status == Broken || appLayer.Status == Broken {
@@ -250,7 +260,9 @@ func (w *walk) probeDNS(ctx context.Context) (string, bool) {
 
 	cctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
+	t0 := time.Now()
 	addrs, err := net.DefaultResolver.LookupHost(cctx, w.target.Host)
+	w.dnsTime = time.Since(t0)
 	if err != nil || len(addrs) == 0 {
 		f := doctor.NewFinding(doctor.Critical, "dns",
 			fmt.Sprintf("%s does not resolve", w.target.Host),

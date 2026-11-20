@@ -122,6 +122,8 @@ type Report struct {
 	Culprit string `json:"culprit"`
 	// Verdict is the sentence. It is the reason this command exists.
 	Verdict string `json:"verdict"`
+	// HTTP is the timed request, when the port speaks HTTP. Absent otherwise.
+	HTTP *HTTP `json:"http,omitempty"`
 }
 
 // Options tunes a walk.
@@ -161,6 +163,9 @@ type Target struct {
 	Host   string // name or literal address, as typed
 	Port   int    // 0 when none was given
 	IsAddr bool   // Host is already a literal IP, so there is nothing to resolve
+	// Path is the request path of a pasted URL ("/health?full=1"), for the
+	// HTTP row. Empty means "/".
+	Path string
 }
 
 // ParseTarget accepts "host", "host:port", "1.2.3.4", "[::1]:443".
@@ -176,11 +181,24 @@ func ParseTarget(s string) (Target, error) {
 	}
 	// Strip a scheme so `narc why https://host` does something sensible rather
 	// than treating "https" as the hostname.
+	var reqPath string
 	if scheme, rest, ok := strings.Cut(s, "://"); ok {
-		s = strings.TrimSuffix(rest, "/")
-		if !strings.Contains(s, ":") {
+		s = rest
+		if i := strings.IndexAny(s, "/?#"); i >= 0 {
+			s, reqPath = s[:i], s[i:]
+			reqPath, _, _ = strings.Cut(reqPath, "#") // a fragment never leaves the browser
+			if strings.HasPrefix(reqPath, "?") {
+				reqPath = "/" + reqPath
+			}
+		}
+		if l := strings.ToLower(scheme); l != "http" && l != "https" {
+			reqPath = "" // a database name or the like, not something to GET
+		}
+		if _, _, err := net.SplitHostPort(s); err != nil {
+			// No port in the URL: the scheme's own. Trimming the brackets
+			// first keeps https://[::1] from becoming "[[::1]]:443".
 			if p, known := schemePorts[strings.ToLower(scheme)]; known {
-				s = net.JoinHostPort(s, strconv.Itoa(p))
+				s = net.JoinHostPort(strings.Trim(s, "[]"), strconv.Itoa(p))
 			}
 		}
 	}
@@ -201,7 +219,7 @@ func ParseTarget(s string) (Target, error) {
 	if err != nil || port < 1 || port > 65535 {
 		return Target{}, fmt.Errorf("invalid port %q in %q", portStr, s)
 	}
-	t := Target{Host: host, Port: port}
+	t := Target{Host: host, Port: port, Path: reqPath}
 	t.IsAddr = net.ParseIP(host) != nil
 	return t, nil
 }

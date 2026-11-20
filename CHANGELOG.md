@@ -26,6 +26,10 @@ may still change; anything that would break a script is called out explicitly.
 - **`narc conflicts`** — duplicate addresses, an address of this host answered by
   something else, and devices on this wire from another network. Reads the ARP
   cache; sends nothing. Recognises VRRP/HSRP/CARP failover and does not alarm on it.
+- **`narc why` times HTTP.** On a port that speaks HTTP, one `GET` (the path of
+  a pasted URL, or `/`) split into DNS / connect / TLS / first byte / transfer,
+  with status and redirect target. A long first byte behind a quick network is
+  called "the server is slow, not the network". JSON: `.http`.
 - **`narc path <host>`** — hop walk, real path MTU including *silent* blackholes,
   and whether the configured resolvers agree, over IPv4 and IPv6 (`-4` / `-6`).
   No root required.

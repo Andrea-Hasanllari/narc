@@ -145,6 +145,11 @@ func (m *WhyModel) render() string {
 					b.WriteString("        " + cCyan.Render(line) + "\n")
 				}
 			}
+			for _, f := range l.Extra {
+				for _, line := range wrapText("· "+f.Title, m.width-10) {
+					b.WriteString("        " + cDim.Render(line) + "\n")
+				}
+			}
 		case m.report == nil && (inFlight[name] || name == why.LayerSelf):
 			b.WriteString("  " + cHead.Render(pad(name, 5)) + pad("", 26) + "  " +
 				cCyan.Render(whySpinner[m.frame%len(whySpinner)]) + cDim.Render(" …") + "\n")
