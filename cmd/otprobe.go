@@ -4,6 +4,7 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"net"
 	"os"
 	"os/signal"
 	"sort"
@@ -197,7 +198,7 @@ func printOT(results []*otprobe.Result) {
 	fmt.Println()
 
 	for _, r := range results {
-		who := fmt.Sprintf("%s:%d", r.IP, r.Port)
+		who := net.JoinHostPort(r.IP, strconv.Itoa(r.Port))
 		switch {
 		case r.Fault != "":
 			// The most valuable line this command prints: the device is alive

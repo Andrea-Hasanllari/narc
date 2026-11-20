@@ -3,6 +3,8 @@ package db
 import (
 	"context"
 	"fmt"
+	"net"
+	"strconv"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -38,7 +40,7 @@ func openPostgres(ctx context.Context, conn string, opts Options) (Collector, er
 	return &pgCollector{
 		conn: c,
 		opts: opts,
-		addr: fmt.Sprintf("%s:%d", cfg.Host, cfg.Port),
+		addr: net.JoinHostPort(cfg.Host, strconv.Itoa(int(cfg.Port))),
 	}, nil
 }
 
