@@ -191,6 +191,12 @@ func checkSockets(ctx context.Context, r *Report, _ Options) {
 				sev = Critical
 				title = fmt.Sprintf("%s(%d) can't reach its peer — %d connections stuck in SYN_SENT",
 					p.Process, p.PID, p.SynSent)
+			case "syn-sent-local":
+				// The far end is this host, so nothing on the network is at
+				// fault; conns's remedy names the listener and why it drops.
+				sev = Critical
+				title = fmt.Sprintf("%s(%d) can't connect to this host's own :%d — %d connections stuck in SYN_SENT",
+					p.Process, p.PID, p.LocalPort, p.SynSent)
 			case "socket-hog":
 				title = fmt.Sprintf("%s(%d) holds %d sockets", p.Process, p.PID, p.Total)
 			default:

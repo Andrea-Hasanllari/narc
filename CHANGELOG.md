@@ -62,6 +62,9 @@ may still change; anything that would break a script is called out explicitly.
 - **`narc subnet --ports ot`** — the industrial port set, opt-in.
 - **`narc subnet --json --snapshot`** — record a headless sweep so scheduled runs
   build history for `log` and `diff`.
+- **Connects stuck to this host's own port** are told apart from an unreachable
+  peer: `conns` and `doctor` name the local listener and say whether its accept
+  queue is full, instead of "check route + firewall".
 - **`narc caps`** — what this build can do on this host, and what each gap costs.
 - Shell completions (bash, zsh, fish), a man page, and an install script.
 

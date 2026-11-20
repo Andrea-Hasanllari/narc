@@ -13,6 +13,7 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -118,6 +119,9 @@ type ProcPressure struct {
 	Established int      `json:"established,omitempty"`
 	Flags       []string `json:"flags"`
 	Remedy      string   `json:"remedy,omitempty"`
+	// LocalPort is set with the syn-sent-local flag: the port on this host the
+	// stuck connects are aimed at.
+	LocalPort int `json:"local_port,omitempty"`
 }
 
 // Report is one socket-inspector snapshot.
@@ -127,6 +131,15 @@ type Report struct {
 	Sockets     []Socket       `json:"sockets"`
 	Pressure    []ProcPressure `json:"pressure"` // flagged processes
 	Flags       []string       `json:"flags"`    // report-level red-flag summary
+
+	// listeners and local are for analysis only: the LISTEN sockets (kept
+	// even when IncludeListen leaves them out of Sockets) and a test for "this
+	// is one of this host's own addresses". A connection stuck in SYN_SENT to
+	// this host is not a route or firewall problem between two machines, and
+	// these are what let analyze say what it is instead (BUG-11).
+	listeners []Socket
+	local     func(addr string) bool
+	attribute func([]Socket) // fills PID/Process on listeners, on demand
 }
 
 // Options tunes what counts as a red flag and what to include.
@@ -396,17 +409,31 @@ func (r *Report) analyze(o Options) {
 				ownerLabel(a.proc, pid, a.unit), a.closeWait))
 		}
 		if a.synSent >= o.SynSent {
-			p.Flags = append(p.Flags, "syn-sent-storm")
-			if p.Remedy == "" {
-				p.Remedy = fmt.Sprintf("%d half-open connects — peer unreachable/filtered: check route + firewall to the remote ports", a.synSent)
-			}
 			for _, i := range a.idx {
 				if r.Sockets[i].State == "SYN_SENT" {
 					r.Sockets[i].Flags = append(r.Sockets[i].Flags, "syn-sent")
 				}
 			}
-			r.Flags = append(r.Flags, fmt.Sprintf("syn-sent storm: %s ×%d (path likely broken)",
-				ownerLabel(a.proc, pid, a.unit), a.synSent))
+			if port, n, ok := r.localSynTarget(a.idx); ok {
+				// The far end is this host. Nothing between two machines can be
+				// at fault, and "check route + firewall" sent the reader to the
+				// network for a service that is not accepting.
+				p.Flags = append(p.Flags, "syn-sent-local")
+				why := r.localListenerReason(port)
+				if p.Remedy == "" {
+					p.Remedy = why
+				}
+				p.LocalPort = port
+				r.Flags = append(r.Flags, fmt.Sprintf("syn-sent to this host: %s ×%d to :%d (%s)",
+					ownerLabel(a.proc, pid, a.unit), n, port, shortReason(why)))
+			} else {
+				p.Flags = append(p.Flags, "syn-sent-storm")
+				if p.Remedy == "" {
+					p.Remedy = fmt.Sprintf("%d half-open connects — peer unreachable/filtered: check route + firewall to the remote ports", a.synSent)
+				}
+				r.Flags = append(r.Flags, fmt.Sprintf("syn-sent storm: %s ×%d (path likely broken)",
+					ownerLabel(a.proc, pid, a.unit), a.synSent))
+			}
 		}
 		if a.total >= o.SocketHog {
 			p.Flags = append(p.Flags, "socket-hog")
@@ -434,4 +461,69 @@ func (r *Report) analyze(o Options) {
 	}
 
 	sort.Slice(r.Pressure, func(i, j int) bool { return r.Pressure[i].Total > r.Pressure[j].Total })
+}
+
+// localSynTarget reports whether most of these SYN_SENT sockets are aimed at
+// this host itself, and at which port (the commonest).
+func (r *Report) localSynTarget(idx []int) (port, n int, ok bool) {
+	if r.local == nil {
+		return 0, 0, false
+	}
+	total := 0
+	byPort := map[int]int{}
+	for _, i := range idx {
+		s := r.Sockets[i]
+		if s.State != "SYN_SENT" {
+			continue
+		}
+		total++
+		if r.local(s.RemoteAddr) {
+			byPort[s.RemotePort]++
+		}
+	}
+	for p, c := range byPort {
+		if c > n || (c == n && p < port) {
+			port, n = p, c
+		}
+	}
+	return port, n, total > 0 && 2*n > total
+}
+
+// localListenerReason says why a SYN to this host's own port goes unanswered.
+// A port with no listener answers with a reset — that is "refused", never
+// SYN_SENT — so there are only two explanations, and the queue tells them apart.
+func (r *Report) localListenerReason(port int) string {
+	for _, l := range r.listeners {
+		if l.LocalPort != port || !strings.HasPrefix(l.Proto, "tcp") {
+			continue
+		}
+		if l.Process == "" && r.attribute != nil {
+			one := []Socket{l}
+			r.attribute(one)
+			l = one[0]
+		}
+		who := ":" + strconv.Itoa(port)
+		if l.Process != "" {
+			who = fmt.Sprintf("%s(%d) on :%d", l.Process, l.PID, port)
+		}
+		if l.TxQueue > 0 && l.RxQueue >= l.TxQueue {
+			return fmt.Sprintf("the peer is this host: %s has a full accept queue (%d waiting, limit %d) and is "+
+				"dropping new connections — it is not calling accept() fast enough; give it more workers or a "+
+				"bigger backlog (net.core.somaxconn)", who, l.RxQueue, l.TxQueue)
+		}
+		return fmt.Sprintf("the peer is this host: %s is listening but not completing handshakes — a local "+
+			"firewall rule (nft list ruleset) is dropping them, or its queue fills and drains in bursts", who)
+	}
+	return fmt.Sprintf("the peer is this host, and nothing here answers :%d — a closed port would refuse, so a local "+
+		"firewall rule is dropping it (nft list ruleset), or the listener lives in another network namespace (a container)", port)
+}
+
+// shortReason is the part of a reason before its advice, for one-line flags.
+func shortReason(s string) string {
+	s = strings.TrimPrefix(s, "the peer is this host: ")
+	s = strings.TrimPrefix(s, "the peer is this host, and ")
+	if i := strings.Index(s, " — "); i > 0 {
+		return s[:i]
+	}
+	return s
 }

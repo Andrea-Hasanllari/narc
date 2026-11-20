@@ -85,14 +85,24 @@ func (c *localCollector) Collect(ctx context.Context) (*Report, error) {
 		c.opts.Dumped()
 	}
 	for _, s := range socks {
-		if !c.opts.IncludeListen && s.State == "LISTEN" {
-			continue
+		if s.State == "LISTEN" {
+			r.listeners = append(r.listeners, s)
+			if !c.opts.IncludeListen {
+				continue
+			}
 		}
 		r.Sockets = append(r.Sockets, s)
 	}
 
 	attributeUnits(r.Sockets)
 	c.owners = attributeProcesses(ctx, r.Sockets, c.owners)
+	r.local = localAddrs()
+	r.attribute = func(ls []Socket) {
+		// Only the one listener a local SYN_SENT pile-up points at; its owner
+		// is not cached, so the --watch cache stays the size of the table.
+		attributeUnits(ls)
+		attributeProcesses(ctx, ls, nil)
+	}
 	r.analyze(c.opts)
 	return r, nil
 }
@@ -423,4 +433,30 @@ func parseQueue(s string) int {
 func parseDec(s string) uint64 {
 	v, _ := strconv.ParseUint(strings.TrimSpace(s), 10, 64)
 	return v
+}
+
+// localAddrs returns a test for "addr is one of this host's addresses". It
+// reads the interface list once per Collect; loopback is always local.
+func localAddrs() func(string) bool {
+	set := map[string]bool{}
+	if addrs, err := net.InterfaceAddrs(); err == nil {
+		for _, a := range addrs {
+			if n, ok := a.(*net.IPNet); ok {
+				set[n.IP.String()] = true
+			}
+		}
+	}
+	return func(addr string) bool {
+		ip := net.ParseIP(addr)
+		if ip == nil {
+			return false
+		}
+		if ip.IsLoopback() || ip.IsUnspecified() {
+			return true
+		}
+		if v4 := ip.To4(); v4 != nil {
+			ip = v4
+		}
+		return set[ip.String()]
+	}
 }
