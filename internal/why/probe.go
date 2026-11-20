@@ -443,7 +443,7 @@ func classify(ev evidence, port int) (l3, l4 Layer) {
 	l4 = Layer{Name: LayerL4, Subject: portSubject(port)}
 
 	rttDetail := func() string {
-		return fmt.Sprintf("%s, %.0f%% loss", ev.rtt.Round(100*time.Microsecond), ev.loss)
+		return fmt.Sprintf("%s, %.0f%% loss", doctor.FineRTT(ev.rtt), ev.loss)
 	}
 
 	// No port named: L3 stands alone and L4 reports what is listening.
@@ -479,7 +479,7 @@ func classify(ev evidence, port int) (l3, l4 Layer) {
 	switch {
 	case ev.tcpOpen:
 		l4.Status = OK
-		l4.Detail = fmt.Sprintf("open, %s handshake", ev.tcpElapsed.Round(100*time.Microsecond))
+		l4.Detail = fmt.Sprintf("open, %s handshake", doctor.FineRTT(ev.tcpElapsed))
 		if ev.icmpOK {
 			l3.Status, l3.Detail = OK, rttDetail()
 		} else {

@@ -170,3 +170,16 @@ func TestUpstreamNamesTheTunnel(t *testing.T) {
 		t.Errorf("no IPv6 either: %q", sevTitles(fs))
 	}
 }
+
+func TestFineRTTNeverZero(t *testing.T) {
+	for d, want := range map[time.Duration]string{
+		30 * time.Microsecond:   "<100µs",
+		0:                       "0s",
+		140 * time.Microsecond:  "100µs",
+		4210 * time.Microsecond: "4.2ms",
+	} {
+		if got := FineRTT(d); got != want {
+			t.Errorf("FineRTT(%s) = %q, want %q", d, got, want)
+		}
+	}
+}

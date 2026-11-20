@@ -103,7 +103,7 @@ func judgeUpstream(f upstreamFacts) (findings []Finding, oks []string, skips []s
 	// different router, and working IPv6 says nothing about this one.
 	switch f.gate {
 	case gateUp:
-		oks = append(oks, fmt.Sprintf("gateway %s reachable, %s", f.gateway, f.gateRTT.Round(100*time.Microsecond)))
+		oks = append(oks, fmt.Sprintf("gateway %s reachable, %s", f.gateway, FineRTT(f.gateRTT)))
 	case gateUnknown:
 		if !f.v4.ok {
 			skips = append(skips, fmt.Sprintf("gateway %s: narc can't send ICMP here, so an unanswered probe means nothing (`narc caps`)", f.gateway))
@@ -200,4 +200,15 @@ func proxyEnv() string {
 	}
 	sort.Strings(set)
 	return strings.Join(set, ", ")
+}
+
+// FineRTT rounds a LAN-scale time to 100µs, and never to "0s": a loopback or
+// same-switch reply is faster than the unit, not instant, and "0s" reads as
+// "nothing was measured".
+func FineRTT(d time.Duration) string {
+	r := d.Round(100 * time.Microsecond)
+	if r == 0 && d > 0 {
+		return "<100µs"
+	}
+	return r.String()
 }
