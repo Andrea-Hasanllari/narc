@@ -230,7 +230,7 @@ func splitRemedy(s string) (title, remedy string) {
 // most other network symptoms are downstream of it — which is why it's called
 // out separately rather than being one row in a sweep.
 func checkGateway(ctx context.Context, r *Report, _ Options) {
-	if r.Gateway == "" {
+	if r.Iface == "" {
 		ok, detail := RouteSupport()
 		if !ok {
 			r.skip("gateway check: %s", detail)
@@ -259,6 +259,15 @@ func checkGateway(ctx context.Context, r *Report, _ Options) {
 		}
 	}()
 
+	if r.Gateway == "" {
+		// A point-to-point default has no next hop: the far end of the
+		// tunnel is what forwards, and only traffic getting out can prove it.
+		f.gate = gateNone
+		wg.Wait()
+		r.reportUpstream(f)
+		return
+	}
+
 	opts := scan.DefaultOptions()
 	opts.Ports = nil // liveness only
 	opts.ResolveNames = false
@@ -285,7 +294,10 @@ func checkGateway(ctx context.Context, r *Report, _ Options) {
 		r.skip("gateway check: %v", err)
 	}
 	wg.Wait()
+	r.reportUpstream(f)
+}
 
+func (r *Report) reportUpstream(f upstreamFacts) {
 	findings, oks, skips := judgeUpstream(f)
 	r.add(findings...)
 	for _, o := range oks {

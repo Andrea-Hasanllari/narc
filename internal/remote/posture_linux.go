@@ -103,6 +103,9 @@ func parseRoute(s string) (iface, gateway string) {
 		if err != nil {
 			continue
 		}
+		if v == 0 {
+			return f[0], "" // point-to-point default (wg0, tun0): no next hop, not "0.0.0.0"
+		}
 		ip := make(net.IP, 4)
 		ip[0], ip[1], ip[2], ip[3] = byte(v), byte(v>>8), byte(v>>16), byte(v>>24)
 		return f[0], ip.String()

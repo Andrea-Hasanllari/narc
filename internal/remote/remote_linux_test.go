@@ -256,6 +256,11 @@ func TestParseRoute(t *testing.T) {
 	if _, gw := parseRoute("Iface\tDest\tGateway\neth0\t0001A8C0\t00000000\n"); gw != "" {
 		t.Errorf("a table with no default route returned a gateway: %q", gw)
 	}
+	// BUG-12: `default dev wg0` has no next hop. It is not "0.0.0.0", or a
+	// remote baseline and a local one disagree about the same host.
+	if iface, gw := parseRoute("Iface\tDest\tGateway\nwg0\t00000000\t00000000\n"); iface != "wg0" || gw != "" {
+		t.Errorf("point-to-point default: got %q %q, want wg0 and no gateway", iface, gw)
+	}
 }
 
 // ---- the transport, against a stand-in for ssh ---------------------------

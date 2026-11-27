@@ -171,6 +171,31 @@ func TestUpstreamNamesTheTunnel(t *testing.T) {
 	}
 }
 
+// BUG-12: with no gateway there is nothing to ping, and the tunnel is judged
+// by whether traffic gets out — never as a dead gateway or a missing route.
+func TestUpstreamPointToPoint(t *testing.T) {
+	f := upstreamFacts{gate: gateNone, iface: "wg0", tunnel4: "wg0 (wireguard)",
+		v4: reach{tried: true, ok: true, via: "1.1.1.1"}}
+	fs, oks, skips := judgeUpstream(f)
+	if len(fs) != 0 || len(skips) != 0 {
+		t.Errorf("a working tunnel gave findings %q, skips %q", sevTitles(fs), skips)
+	}
+	if got := strings.Join(oks, " | "); !strings.Contains(got, "traffic goes straight out wg0") ||
+		!strings.Contains(got, "internet reachable over IPv4") || strings.Contains(got, "gateway  ") {
+		t.Errorf("oks %q", got)
+	}
+	f.v4 = reach{tried: true}
+	fs, _, _ = judgeUpstream(f)
+	if got := sevTitles(fs); !strings.Contains(got, "CRITICAL: IPv4 goes into wg0 (wireguard) and nothing comes back") {
+		t.Errorf("a dead tunnel: %q", got)
+	}
+	f.tunnel4 = "" // ppp0 and the like: not a tunnel narc names
+	fs, _, _ = judgeUpstream(f)
+	if got := sevTitles(fs); !strings.Contains(got, "nothing beyond this host's network answers") || strings.Contains(got, "gateway") {
+		t.Errorf("a dead point-to-point uplink: %q", got)
+	}
+}
+
 func TestFineRTTNeverZero(t *testing.T) {
 	for d, want := range map[time.Duration]string{
 		30 * time.Microsecond:   "<100µs",

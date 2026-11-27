@@ -40,6 +40,7 @@ type DoctorModel struct {
 	// them; stopped by Close.
 	scanOpts   scan.Options
 	liveIPs    []string
+	liveLabels []string // GATEWAY / DNS, one per liveIPs entry
 	live       map[string]*hostHist
 	liveCancel context.CancelFunc
 	liveCh     <-chan scan.Sample
@@ -73,15 +74,22 @@ func NewDoctorModel(opts doctor.Options, interval time.Duration, scanOpts scan.O
 // what they are. A loopback resolver (systemd-resolved's 127.0.0.53) is this
 // machine, and pinging it would only measure the kernel.
 func (m *DoctorModel) startLive(r *doctor.Report) tea.Cmd {
-	if m.liveCancel != nil || r.Gateway == "" {
+	if m.liveCancel != nil {
 		return nil
 	}
-	m.liveIPs = []string{r.Gateway}
+	// A point-to-point default (wg0, tun0) has no gateway to sample; the
+	// resolver still is one.
+	if r.Gateway != "" {
+		m.liveIPs, m.liveLabels = []string{r.Gateway}, []string{"GATEWAY"}
+	}
 	for _, res := range r.Resolvers {
 		if ip := net.ParseIP(res); ip != nil && !ip.IsLoopback() && res != r.Gateway {
-			m.liveIPs = append(m.liveIPs, res)
+			m.liveIPs, m.liveLabels = append(m.liveIPs, res), append(m.liveLabels, "DNS")
 			break
 		}
+	}
+	if len(m.liveIPs) == 0 {
+		return nil
 	}
 	for _, ip := range m.liveIPs {
 		m.live[ip] = &hostHist{}
@@ -338,14 +346,11 @@ func (m *DoctorModel) verdictLines(w int) []string {
 // and the resolver when it is a different machine — sampled once a second.
 func (m *DoctorModel) liveLines(w int) []string {
 	if len(m.liveIPs) == 0 {
-		return []string{cDim.Render("no gateway located — nothing to sample")}
+		return []string{cDim.Render("no gateway or remote resolver located — nothing to sample")}
 	}
 	var out []string
 	for i, ip := range m.liveIPs {
-		label := "GATEWAY"
-		if i > 0 {
-			label = "DNS"
-		}
+		label := m.liveLabels[i]
 		hist := m.live[ip]
 		now := "…"
 		if last, ok := hist.last(); ok {

@@ -82,6 +82,7 @@ const (
 	gateUnknown gateState = iota // narc could not ask (no ICMP here)
 	gateUp
 	gateSilent
+	gateNone // a default with no next hop (`default dev wg0`, tun, PPP, on-link): nothing to ping
 )
 
 // upstreamFacts is everything judgeUpstream needs; gathering is kept apart so
@@ -102,6 +103,8 @@ func judgeUpstream(f upstreamFacts) (findings []Finding, oks []string, skips []s
 	// IPv4 traffic getting out proves it is forwarding. IPv6 leaves through a
 	// different router, and working IPv6 says nothing about this one.
 	switch f.gate {
+	case gateNone:
+		oks = append(oks, fmt.Sprintf("default route has no gateway: traffic goes straight out %s, so there is no next hop to ping", f.iface))
 	case gateUp:
 		oks = append(oks, fmt.Sprintf("gateway %s reachable, %s", f.gateway, FineRTT(f.gateRTT)))
 	case gateUnknown:
