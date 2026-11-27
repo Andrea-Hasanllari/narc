@@ -119,10 +119,12 @@ func delta(a, b uint64) uint64 {
 	return b - a
 }
 
-// judgeListenQueue: an overflow is a connection the kernel refused because the
-// application was not calling accept() fast enough. The client sees a timeout
-// or a reset; the application's logs see nothing at all, because the
-// connection never reached it.
+// judgeListenQueue: an overflow is a connection the kernel dropped because the
+// application was not calling accept() fast enough. Nothing is refused: the
+// SYN (or the handshake's last ACK) is discarded, so the client retries and
+// then times out — a reset only with net.ipv4.tcp_abort_on_overflow=1. The
+// application's logs see nothing at all, because the connection never
+// reached it.
 func judgeListenQueue(ctx context.Context, r *Report, before, after tcpCounters) {
 	over := delta(before.listenOverflows, after.listenOverflows)
 	drops := delta(before.listenDrops, after.listenDrops)
@@ -141,7 +143,7 @@ func judgeListenQueue(ctx context.Context, r *Report, before, after tcpCounters)
 	who, remedy := fullListeners(ctx)
 	title := fmt.Sprintf("%d connection(s) dropped at a full listen queue in %s", lost, sampleWindow)
 	if who != "" {
-		title = fmt.Sprintf("%s is dropping connections: %d refused at a full listen queue in %s", who, lost, sampleWindow)
+		title = fmt.Sprintf("%s is dropping connections: %d at a full listen queue in %s", who, lost, sampleWindow)
 	}
 	if remedy == "" {
 		remedy = "find the listener that is not keeping up (narc conns --all | grep LISTEN: a backlog at its limit), " +
