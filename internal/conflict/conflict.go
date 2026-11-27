@@ -103,6 +103,12 @@ type Options struct {
 	// LocalIPs are this host's own addresses. An address of ours answered by
 	// somebody else's MAC is the most serious case this package detects.
 	LocalIPs []string
+	// OnLink are the IPv4 prefixes this host's own routing table sends
+	// straight out Iface with no gateway — "0.0.0.0/0" for `default dev
+	// eth0`. This host ARPs for those addresses itself, so an answer from
+	// outside Subnet is the route working (proxy ARP, or a network that
+	// really is on this wire), not a netmask disagreement.
+	OnLink []string
 }
 
 // DefaultOptions returns field-sane settings.
@@ -281,6 +287,20 @@ func analyzeSubnet(last Sample, o Options, r *Report) {
 	if err != nil {
 		return
 	}
+	var onLink []*net.IPNet
+	for _, c := range o.OnLink {
+		if _, n, err := net.ParseCIDR(c); err == nil {
+			onLink = append(onLink, n)
+		}
+	}
+	routedHere := func(ip net.IP) bool {
+		for _, n := range onLink {
+			if n.Contains(ip) {
+				return true
+			}
+		}
+		return false
+	}
 
 	var strangers []string
 	for _, n := range last.Neighbors {
@@ -291,7 +311,7 @@ func analyzeSubnet(last Sample, o Options, r *Report) {
 		if ip == nil || ip.To4() == nil {
 			continue
 		}
-		if !netw.Contains(ip) {
+		if !netw.Contains(ip) && !routedHere(ip) {
 			strangers = append(strangers, n.IP+" ("+n.MAC+")")
 		}
 	}

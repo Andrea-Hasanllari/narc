@@ -4,6 +4,7 @@ package doctor
 
 import (
 	"encoding/binary"
+	"fmt"
 	"net"
 	"os"
 	"strconv"
@@ -80,6 +81,47 @@ func parseDefaultRoutes4(data string) []defRoute {
 		}
 		gw, _ := decodeLEHexIP(f[2]) // "" for a point-to-point default
 		out = append(out, defRoute{iface: f[0], gw: gw, metric: metric})
+	}
+	return out
+}
+
+// OnLinkRoutes lists the IPv4 prefixes the main table sends straight out iface
+// with no gateway: the interface's own subnet, any static `ip route add
+// 10.0.0.0/8 dev eth0`, and "0.0.0.0/0" for an on-link default. This host ARPs
+// for every address in them, so the conflict check must not read the answers
+// as a foreign network on the wire.
+func OnLinkRoutes(iface string) []string {
+	data, err := os.ReadFile("/proc/net/route")
+	if err != nil {
+		return nil
+	}
+	return parseOnLink4(string(data), iface)
+}
+
+func parseOnLink4(data, iface string) []string {
+	var out []string
+	for i, line := range strings.Split(data, "\n") {
+		f := strings.Fields(line)
+		if i == 0 || len(f) < 8 || f[0] != iface || f[2] != "00000000" {
+			continue
+		}
+		flags, _ := strconv.ParseUint(f[3], 16, 32)
+		if flags&0x1 == 0 { // RTF_UP
+			continue
+		}
+		dst, err1 := strconv.ParseUint(f[1], 16, 32)
+		mask, err2 := strconv.ParseUint(f[7], 16, 32)
+		if err1 != nil || err2 != nil {
+			continue
+		}
+		ip, m := make(net.IP, 4), make(net.IPMask, 4)
+		binary.LittleEndian.PutUint32(ip, uint32(dst))
+		binary.LittleEndian.PutUint32(m, uint32(mask))
+		ones, bits := m.Size()
+		if bits == 0 { // not a contiguous mask
+			continue
+		}
+		out = append(out, fmt.Sprintf("%s/%d", ip.Mask(m), ones))
 	}
 	return out
 }

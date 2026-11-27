@@ -155,6 +155,33 @@ func TestForeignSubnetIsReported(t *testing.T) {
 	}
 }
 
+// BUG-14: with `default dev eth0` this host ARPs for the internet itself, and
+// the router's proxy ARP answers every one with its own MAC. That is the route
+// working, not a second network on the wire. A static on-link route is the same.
+// A stranger outside every on-link route is still reported.
+func TestForeignSubnetRespectsOnLinkRoutes(t *testing.T) {
+	proxied := []scan.Neighbor{
+		nb("1.1.1.1", "9a:55:9a:55:9a:55", "eth0"),
+		nb("8.8.8.8", "9a:55:9a:55:9a:55", "eth0"),
+	}
+	o := opts()
+	o.OnLink = []string{"10.9.9.0/24", "0.0.0.0/0"}
+	r := Analyze(series(proxied), o)
+	if f, ok := find(r, "foreign-subnet"); ok {
+		t.Errorf("an on-link default read as a netmask conflict: %+v", f)
+	}
+	if _, ok := find(r, "shared-mac"); !ok {
+		t.Error("the proxy ARP itself should still be noted")
+	}
+
+	o.OnLink = []string{"10.9.9.0/24", "172.16.0.0/12"} // static `172.16.0.0/12 dev eth0`
+	r = Analyze(series(append(proxied, nb("172.20.1.5", "52:54:00:cc:00:04", "eth0"))), o)
+	f, ok := find(r, "foreign-subnet")
+	if !ok || strings.Contains(f.Evidence, "172.20.1.5") || !strings.Contains(f.Evidence, "1.1.1.1") {
+		t.Errorf("only addresses outside every on-link route are strangers: %+v (found %v)", f, ok)
+	}
+}
+
 // Neighbours learned on a different interface are on a different wire, so they
 // say nothing about this one's netmask.
 func TestForeignSubnetIgnoresOtherInterfaces(t *testing.T) {

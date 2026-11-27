@@ -72,6 +72,7 @@ flags:
 	o.Interval = *interval
 	o.Samples = *samples
 	o.Iface, o.Subnet = loc.Iface, loc.Subnet
+	o.OnLink = doctor.OnLinkRoutes(loc.Iface)
 	o.LocalIPs = conflict.LocalIPv4()
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

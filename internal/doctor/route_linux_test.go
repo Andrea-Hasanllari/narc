@@ -81,3 +81,22 @@ func TestParseDefaultRoutes4(t *testing.T) {
 		t.Error("no routes reported a default")
 	}
 }
+
+// BUG-14: the conflict check needs every prefix this host ARPs for itself.
+func TestParseOnLink4(t *testing.T) {
+	const table = "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT\n" +
+		"eth0\t00000000\t00000000\t0001\t0\t0\t0\t00000000\t0\t0\t0\n" + // default dev eth0
+		"eth0\t0001A8C0\t00000000\t0001\t0\t0\t600\t00FFFFFF\t0\t0\t0\n" + // 192.168.1.0/24 dev eth0
+		"eth0\t000010AC\t00000000\t0001\t0\t0\t0\t0000F0FF\t0\t0\t0\n" + // 172.16.0.0/12 dev eth0
+		"eth0\t0000000A\t0101A8C0\t0003\t0\t0\t0\t000000FF\t0\t0\t0\n" + // 10.0.0.0/8 via a gateway: not on-link
+		"eth0\t0000140A\t00000000\t0000\t0\t0\t0\t0000FFFF\t0\t0\t0\n" + // not RTF_UP
+		"wg0\t0000080A\t00000000\t0001\t0\t0\t0\t00FFFFFF\t0\t0\t0\n" // another interface
+	got := parseOnLink4(table, "eth0")
+	want := []string{"0.0.0.0/0", "192.168.1.0/24", "172.16.0.0/12"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("parseOnLink4 = %q, want %q", got, want)
+	}
+	if got := parseOnLink4(table, ""); got != nil {
+		t.Errorf("no interface gave %q", got)
+	}
+}

@@ -571,6 +571,7 @@ func checkConflicts(ctx context.Context, r *Report, _ Options) {
 	o := conflict.DefaultOptions()
 	o.Interval, o.Samples = time.Second, 3
 	o.Iface, o.Subnet = r.Iface, r.Subnet
+	o.OnLink = OnLinkRoutes(r.Iface)
 	o.LocalIPs = conflict.LocalIPv4()
 
 	rep := conflict.Collect(ctx, o)
