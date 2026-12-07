@@ -153,6 +153,9 @@ func (w *walk) run(ctx context.Context) {
 			defer func() { w.familyFinding(w.alt, ip, false) }()
 		}
 	}
+	if w.target.Port == 0 {
+		w.confirmTLSPort(ctx, ip, &ev)
+	}
 	l3, l4 := classify(ev, w.target.Port)
 	if !w.opts.NoPath && !ev.mtuProbed && l3.Status == OK {
 		// Say the blackhole check did not run rather than let a clean row imply
@@ -646,6 +649,25 @@ func portSubject(port int) string {
 		return "common ports"
 	}
 	return "tcp/" + strconv.Itoa(port)
+}
+
+// confirmTLSPort gives 443 a second, longer chance when the common-port scan
+// saw 80 open and 443 not. The scan allows each port 700 ms; a TLS front end
+// that is slow to accept missed it, the walk then fell back to 80, got
+// "301 → https://…", and called a site with an expired certificate healthy —
+// the false all-clear F45 exists to remove (seen on expired.badssl.com, whose
+// handshake took 1.2–2.2 s). A refusal answers at once; a filtered 443 costs
+// up to two seconds, and only on a host that serves plain HTTP.
+func (w *walk) confirmTLSPort(ctx context.Context, ip string, ev *evidence) {
+	if webPort(ev.openPorts) != 80 {
+		return
+	}
+	cctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	if open, _, _, _ := dialTCP(cctx, ip, 443); open {
+		ev.openPorts = append(ev.openPorts, 443)
+		sort.Ints(ev.openPorts)
+	}
 }
 
 // webPort is the port a portless walk assumes: 443 when it is open, else 80,
