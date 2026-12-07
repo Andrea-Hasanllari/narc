@@ -34,7 +34,7 @@ _narc() {
             if [ "$COMP_CWORD" -eq 2 ]; then COMPREPLY=( $(compgen -W "pg mysql mssql" -- "$cur") ); return; fi
             [[ "$cur" == -* ]] && COMPREPLY=( $(compgen -W "--all --dsn-file --idle-txn --interval --json --long-query --repl-lag --timeout -w --watch --help" -- "$cur") ) ;;
         baseline)
-            if [ "$COMP_CWORD" -eq 2 ]; then COMPREPLY=( $(compgen -W "save list show rm" -- "$cur") ); return; fi
+            if [ "$COMP_CWORD" -eq 2 ]; then COMPREPLY=( $(compgen -W "save list show rm path" -- "$cur") ); return; fi
             if [ "$sub" = "save" ] && [[ "$cur" == -* ]]; then COMPREPLY=( $(compgen -W "--force --host --name --note --ssh-timeout --sweep --help" -- "$cur") ); return; fi
             if [ "$sub" = "list" ] && [[ "$cur" == -* ]]; then COMPREPLY=( $(compgen -W "--json --help" -- "$cur") ); return; fi
             [[ "$cur" == -* ]] && COMPREPLY=( $(compgen -W "--help" -- "$cur") ) ;;

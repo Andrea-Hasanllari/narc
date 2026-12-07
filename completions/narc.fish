@@ -88,7 +88,7 @@ complete -c narc -n '__fish_seen_subcommand_from db' -l repl-lag -d 'flag replic
 complete -c narc -n '__fish_seen_subcommand_from db' -l timeout -d 'connect + collect timeout (default 10s)'
 complete -c narc -n '__fish_seen_subcommand_from db' -s w -d 'alias for --watch'
 complete -c narc -n '__fish_seen_subcommand_from db' -l watch -d 'live auto-refreshing TUI panel instead of a one-shot'
-complete -c narc -n "__fish_seen_subcommand_from baseline" -a 'save list show rm'
+complete -c narc -n "__fish_seen_subcommand_from baseline" -a 'save list show rm path'
 complete -c narc -n '__fish_seen_subcommand_from baseline; and __fish_seen_subcommand_from save' -l force -d 'replace an existing baseline of the same name'
 complete -c narc -n '__fish_seen_subcommand_from baseline; and __fish_seen_subcommand_from save' -l host -d 'collect from a remote host over SSH (user@host, or an ~/.ssh/config alias)'
 complete -c narc -n '__fish_seen_subcommand_from baseline; and __fish_seen_subcommand_from save' -l name -d 'baseline name (default default)'

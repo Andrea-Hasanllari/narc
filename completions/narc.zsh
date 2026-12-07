@@ -52,7 +52,7 @@ _narc() {
       if (( CURRENT == 3 )); then _values 'subcommand' pg mysql mssql; return; fi
       _arguments '--all[show every session, not just flagged ones]' '--dsn-file[a file, or "-" for stdin]' '--idle-txn[flag idle-in-transaction older than this (default 1m0s)]' '--interval[refresh interval in --watch mode (default 2s)]' '--json[print JSON to stdout instead of a table]' '--long-query[flag queries running longer than this (default 1m0s)]' '--repl-lag[flag replication lag worse than this (default 30s)]' '--timeout[connect + collect timeout (default 10s)]' '-w[alias for --watch]' '--watch[live auto-refreshing TUI panel instead of a one-shot]' '*:arg:_default' ;;
     baseline)
-      if (( CURRENT == 3 )); then _values 'subcommand' save list show rm; return; fi
+      if (( CURRENT == 3 )); then _values 'subcommand' save list show rm path; return; fi
       if [[ ${words[3]} == save ]]; then _arguments '--force[replace an existing baseline of the same name]' '--host[collect from a remote host over SSH (user@host, or an ~/.ssh/config alias)]' '--name[baseline name (default default)]' '--note[free-text note — why this state is the reference]' '--ssh-timeout[budget for the remote collection (default 30s)]' '--sweep[also inventory this CIDR (sends packets)]' '*:arg:_default'; return; fi
       if [[ ${words[3]} == list ]]; then _arguments '--json[machine-readable]' '*:arg:_default'; return; fi
       _arguments '*:arg:_default' ;;

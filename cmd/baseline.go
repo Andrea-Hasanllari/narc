@@ -36,6 +36,9 @@ func Baseline(args []string) error {
 		return baselineRemove(args[1:])
 	case "show":
 		return baselineShow(args[1:])
+	case "path":
+		fmt.Println(baseline.Dir())
+		return nil
 	default:
 		baselineUsage()
 		return usagef("unknown subcommand %q", args[0])
@@ -43,7 +46,7 @@ func Baseline(args []string) error {
 }
 
 func baselineUsage() {
-	fmt.Fprint(helpOut, `usage: narc baseline <save|list|show|rm>
+	fmt.Fprint(helpOut, `usage: narc baseline <save|list|show|rm|path>
 
 Records what this machine's network posture looks like while it is known good,
 so `+"`narc drift`"+` can later say what changed.
@@ -53,15 +56,17 @@ devices, the same open ports, every day for years. On a network like that,
 anything new is either the fault or the cause of it — and nobody remembers what
 the port list looked like eight months ago.
 
-**Take the baseline the day the line is signed off and working.** That is the
+Take the baseline the day the line is signed off and working. That is the
 whole trick; a baseline captured during an outage records the outage.
 
   narc baseline save                      capture this host's posture
   narc baseline save --sweep 10.4.0.0/24  also inventory the segment
   narc baseline save pre-upgrade          keep more than one (or --name)
+  narc baseline save --host pi@line3 l3   collect another machine's over SSH
   narc baseline list                      what's stored
   narc baseline show [name]               print one as JSON
   narc baseline rm <name>                 delete one
+  narc baseline path                      the directory they are stored in
 
 Sweeping is opt-in and needs a CIDR: it sends packets, and on a production or
 OT segment that is not narc's decision to make unasked.
@@ -274,7 +279,7 @@ func baselineList(args []string) error {
 			fmt.Printf("  %s\n", dDim.Render(e.Note))
 		}
 	}
-	fmt.Printf("\n%s\n", dDim.Render(baseline.Dir()))
+	fmt.Printf("\n%s\n", dDim.Render("stored in "+baseline.Dir()))
 	return nil
 }
 
@@ -461,9 +466,11 @@ boxes legitimately have different MACs and different lifetime error totals, and
 reporting those would bury the differences that matter — a service running on
 one and not the other, a link negotiated differently, an interface missing.
 
-narc compares stored baselines, not live hosts: collecting a remote posture is
-the agentless-SSH item and does not exist yet. Run `+"`narc baseline save`"+` on each
-machine and copy one file into `+"`narc baseline path`"+`, or lift it from a bundle.
+narc compares stored baselines, not live hosts. Record both machines while you
+can: `+"`narc baseline save --host user@host <name>`"+` collects another machine's
+posture over SSH with nothing installed on it. Or run `+"`narc baseline save`"+` there
+and copy the file into the directory `+"`narc baseline path`"+` prints, or lift it from
+a bundle.
 
 exit status: 0 identical · 1 differences found · 2 a baseline is missing
 

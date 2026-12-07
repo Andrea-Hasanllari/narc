@@ -1526,6 +1526,7 @@ listening ports:
 
 ```bash
 narc baseline list          # what's stored, and where
+narc baseline path          # the directory, to copy a baseline in or out
 narc baseline rm <name>     # delete one
 ```
 

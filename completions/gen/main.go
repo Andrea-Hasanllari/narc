@@ -36,7 +36,7 @@ var commands = []command{
 	{name: "conns", desc: "sockets, owning process and unit, anomalies"},
 	{name: "db", desc: "database health one-shot (read-only)", subs: []string{"pg", "mysql", "mssql"}},
 	{name: "baseline", desc: "record this posture while it is known good",
-		subs: []string{"save", "list", "show", "rm"}, subFlags: []string{"save", "list"}},
+		subs: []string{"save", "list", "show", "rm", "path"}, subFlags: []string{"save", "list"}},
 	{name: "drift", desc: "what changed since the baseline"},
 	{name: "compare", desc: "diff two recorded baselines"},
 	{name: "timeline", desc: "every sweep and baseline on one axis"},
