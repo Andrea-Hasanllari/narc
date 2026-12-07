@@ -162,67 +162,69 @@ func commandNames() []string {
 func usage(w io.Writer) {
 	fmt.Fprint(w, `narc — Network Analysis & Reconnaissance Console
 
-usage: narc <command> [args]
+usage: narc <command> [args]        narc help <command> for its flags
 
-commands:
-  (none)             on a terminal: the live console — Doctor, Hosts, Conns, and
-                     'why' on any row. Same as 'narc ui'
-  doctor             triage this host + network: what's wrong, and the fix for each
-                     (start here) — exit 0 clean · 1 warnings · 2 critical
+start here:
+  narc               on a terminal: the live console — Doctor, Hosts, Conns,
+                     Path, and 'why' on any row (same as 'narc ui')
+  doctor             what's wrong with this host and its network, ranked, with
+                     the fix for each — exit 0 clean · 1 warnings · 2 critical
   why <host[:port]>  walk every layer to one destination — name, route, port,
                      TLS, app, dependency — and name the one that broke
+
+one destination or one host:
   path <host>        hops, real path MTU (incl. silent blackholes), and whether
                      the resolvers agree — no root needed
-  nic                the physical layer every other command sits on: wire
-                     errors, duplex mismatch, link flap — no root needed
-  subnet <CIDR|IP>   live L2/L3 sweep dashboard (ICMP + TCP + DNS + ARP)
-  db <engine> <conn> database-health report (sessions, locks, repl) — read-only
-                     engines: pg · mysql · mssql   (--watch for a live panel)
-  conns              socket/connection inspector — owning process + anomalies
-                     (CLOSE_WAIT pileups, port exhaustion, SYN storms) — read-only
-                     (--watch for a live panel)
-  ot <host> --yes    ask industrial devices to identify themselves (Modbus,
-                     EtherNet/IP, OPC UA) — read-only, opt-in, never from doctor
-  timeline           every dated thing narc recorded — sweeps and baselines —
-                     newest first, on one axis
-  compare <a> <b>    diff two machines' baselines — the working one against
-                     the broken one
+  conns              sockets and their owning process — CLOSE_WAIT pileups,
+                     port exhaustion, half-open peers (--watch for a live panel)
+  nic                the physical layer: wire errors, duplex mismatch, link flap
+  db <engine>        database health (sessions, locks, replication), read-only —
+                     pg · mysql · mssql, DSN from $NARC_DSN (--watch for a panel)
+
+the network around it:
+  subnet <CIDR|IP>   sweep: who is on this network, what answers, what changed
+                     (ICMP + TCP + DNS + ARP; a live panel on a terminal)
   conflicts          duplicate IPs, stolen addresses, netmask disagreements —
                      the "it's intermittent" faults, from the ARP cache
+  ot <host> --yes    ask industrial devices to identify themselves (Modbus,
+                     EtherNet/IP, OPC UA) — read-only, opt-in, never from doctor
+
+over time:
   baseline           record this machine's posture while it's known good
   drift              what changed since the baseline — appeared, vanished,
                      changed identity (never reachability flap)
+  compare <a> <b>    diff two machines' baselines — the working one against
+                     the broken one
+  log [CIDR]         the stored sweeps of a network (default: this one), and
+                     what changed at each
+  diff [CIDR] [a b]  the full difference between two stored sweeps
+  timeline           every sweep and baseline narc recorded, newest first
+
+reporting and housekeeping:
   bundle             everything narc can determine, in one emailable file —
                      including what it could NOT determine
   caps               what this build can do on this host, and what it can't
-  log [CIDR]         the stored sweeps for a network (default: this one), and
-                     what changed at each
-  diff [CIDR] [a b]  the full difference between two stored sweeps
-  snapshots          list, prune or purge the sweep history narc stores on disk
-                     (it holds hostnames and MACs — see 'narc snapshots')
-  version            print version
-  help               this help
+  snapshots          list, prune or purge the stored sweeps (they hold
+                     hostnames and MACs)
+  version · help
 
 examples:
   narc doctor
   narc doctor --json | jq '.findings[] | select(.severity=="critical")'
   narc why db-prod.corp.lan:5432
-  narc why 10.0.0.5
   narc why https://api.internal --every 30s     # print only when it changes
   narc path db-prod.corp.lan
-  narc log 192.168.1.0/24
-  narc diff 192.168.1.0/24 24h latest
   narc subnet 192.168.1.0/24
   narc subnet 10.0.0.0/24 --ports 22,443,3306
-  narc subnet 10.0.0.5 --json
-  narc db pg postgres://user:pass@host:5432/db?sslmode=disable
-  narc db mysql mysql://user:pass@host:3306/db --watch
-  narc conns
   narc conns --flagged --json
-  sudo narc conns --watch     # root also names other users' processes
+  sudo narc conns --watch                       # root: other users' processes too
+  NARC_DSN='postgres://user@db:5432/app' narc db pg --watch
+  narc log
+  narc diff 24h latest
 
-no root needed where net.ipv4.ping_group_range allows ICMP (most distributions).
+Every command only reads and reports; narc never runs a fix for you.
+No root needed where net.ipv4.ping_group_range allows ICMP (most distributions);
 root adds other users' processes to conns and OS fingerprinting to subnet.
-narc targets Linux; run 'narc caps' to see what's available on this host.
+narc targets Linux; 'narc caps' says what is available on this host.
 `)
 }
