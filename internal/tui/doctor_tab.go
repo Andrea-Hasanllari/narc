@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/Andrea-Hasanllari/narc/internal/doctor"
+	"github.com/Andrea-Hasanllari/narc/internal/path"
 	tea "github.com/charmbracelet/bubbletea"
 )
 
@@ -63,6 +64,10 @@ type doctorReportMsg struct{ r *doctor.Report }
 type doctorTickMsg time.Time
 type doctorSampleMsg scan.Sample
 
+// doctorSameBoxMsg says the LIVE panel's resolver is the gateway itself,
+// under another address.
+type doctorSameBoxMsg struct{ ip string }
+
 // maxEvents bounds the log; it is a view, not a record (that is `baseline`).
 const maxEvents = 200
 
@@ -83,9 +88,21 @@ func (m *DoctorModel) startLive(r *doctor.Report) tea.Cmd {
 	if r.Gateway != "" {
 		m.liveIPs, m.liveLabels = []string{r.Gateway}, []string{"GATEWAY"}
 	}
+	var check tea.Cmd
 	for _, res := range r.Resolvers {
 		if ip := net.ParseIP(res); ip != nil && !ip.IsLoopback() && res != r.Gateway {
 			m.liveIPs, m.liveLabels = append(m.liveIPs, res), append(m.liveLabels, "DNS")
+			if gw := r.Gateway; gw != "" {
+				check = func() tea.Msg {
+					// The probe goes first: it is what puts the resolver's
+					// next hop in the neighbour table.
+					hop := answersAtFirstHop(res)
+					if sameBox(gw, res, scan.NeighborMACs(), hop) {
+						return doctorSameBoxMsg{res}
+					}
+					return nil
+				}
+			}
 			break
 		}
 	}
@@ -98,7 +115,46 @@ func (m *DoctorModel) startLive(r *doctor.Report) tea.Cmd {
 	ctx, cancel := context.WithCancel(context.Background())
 	m.liveCancel = cancel
 	m.liveCh = (&scan.Monitor{IPs: m.liveIPs, Interval: time.Second, Opts: m.scanOpts}).Run(ctx)
-	return m.waitLive()
+	return tea.Batch(m.waitLive(), check)
+}
+
+// sameBox reports whether the resolver res is the gateway gw under another
+// address — typically the router's IPv6 address beside its IPv4 one. The
+// LIVE panel then tracks one machine twice, sample for sample, and its DNS
+// row read as a second, independent measurement (F54).
+//
+// An on-link resolver is judged by its own MAC. An off-link one has no
+// neighbour entry of its own; it is the gateway when it answers a probe
+// limited to one hop — so it is the first router, not something beyond it —
+// and the first router of its family has the gateway's MAC. A Pi-hole on the
+// LAN has its own MAC; 8.8.8.8 does not answer at hop 1.
+func sameBox(gw, res string, macs map[string]string, answeredFirstHop bool) bool {
+	gwMAC := macs[gw]
+	if gwMAC == "" {
+		return false
+	}
+	if mac, ok := macs[res]; ok {
+		return mac == gwMAC
+	}
+	if !answeredFirstHop {
+		return false
+	}
+	resV6 := net.ParseIP(res).To4() == nil
+	for ip, mac := range macs {
+		if p := net.ParseIP(ip); p != nil && mac == gwMAC && (p.To4() == nil) == resV6 {
+			return true
+		}
+	}
+	return false
+}
+
+// answersAtFirstHop sends one echo with a hop limit of 1 and reports whether
+// the destination itself answered.
+func answersAtFirstHop(ip string) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	hops, err := path.Trace(ctx, ip, path.Options{MaxHops: 1, ProbeTimeout: 800 * time.Millisecond, MaxSilent: 1})
+	return err == nil && len(hops) == 1 && hops[0].Dest
 }
 
 func (m *DoctorModel) waitLive() tea.Cmd {
@@ -150,6 +206,12 @@ func (m *DoctorModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.report = msg.r
 		next := tea.Tick(m.interval, func(t time.Time) tea.Msg { return doctorTickMsg(t) })
 		return m, tea.Batch(next, m.startLive(msg.r))
+	case doctorSameBoxMsg:
+		for i, ip := range m.liveIPs {
+			if ip == msg.ip {
+				m.liveLabels[i] = "DNS@GW"
+			}
+		}
 	case doctorSampleMsg:
 		if h, ok := m.live[msg.IP]; ok {
 			h.add(scan.Sample(msg))
@@ -344,7 +406,9 @@ func (m *DoctorModel) verdictLines(w int) []string {
 }
 
 // liveLines is a latency strip per address doctor depends on — the gateway,
-// and the resolver when it is a different machine — sampled once a second.
+// and the resolver when it has a different address — sampled once a second.
+// A resolver that turns out to be the gateway under another address is
+// labelled DNS@GW, so two strips that move together read as one machine.
 func (m *DoctorModel) liveLines(w int) []string {
 	if len(m.liveIPs) == 0 {
 		return []string{cDim.Render("no gateway or remote resolver located — nothing to sample")}

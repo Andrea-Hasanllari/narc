@@ -26,7 +26,12 @@ func neighMsg(state uint16, ip net.IP, mac net.HardwareAddr, confirmedTicks uint
 		}
 	}
 	if ip != nil {
-		attr(ndaDst, ip.To4())
+		if v4 := ip.To4(); v4 != nil {
+			attr(ndaDst, v4)
+		} else {
+			b[0] = syscall.AF_INET6
+			attr(ndaDst, ip.To16())
+		}
 	}
 	if mac != nil {
 		attr(ndaLLAddr, mac) // 6 bytes: exercises the alignment padding
@@ -56,6 +61,18 @@ func TestParseNeigh(t *testing.T) {
 	// the caller's judgement.
 	if _, _, age, ok := parseNeigh(neighMsg(stale, ip, mac, 90000, true)); !ok || age != 15*time.Minute {
 		t.Errorf("stale entry: ok=%v age=%s", ok, age)
+	}
+
+	// IPv6 (F54): the same layout with a 16-byte destination.
+	v6 := net.ParseIP("2001:db8::53")
+	if gotIP, gotMAC, _, ok := parseNeigh(neighMsg(reachable, v6, mac, 10, true)); !ok || gotIP != "2001:db8::53" || gotMAC != "02:00:5e:10:00:01" {
+		t.Errorf("IPv6 entry: got %q %q ok=%v", gotIP, gotMAC, ok)
+	}
+	// A 4-byte destination under AF_INET6 is malformed, not an IPv4 entry.
+	bad := neighMsg(reachable, ip, mac, 10, true)
+	bad[0] = syscall.AF_INET6
+	if _, _, _, ok := parseNeigh(bad); ok {
+		t.Error("AF_INET6 with a 4-byte destination accepted")
 	}
 
 	rejected := map[string][]byte{

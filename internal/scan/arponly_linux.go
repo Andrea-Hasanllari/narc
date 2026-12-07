@@ -58,13 +58,42 @@ func confirmedNeighbors(maxAge time.Duration) map[string]string {
 	return out
 }
 
+// NeighborMACs is every address, of either family, the kernel has a
+// link-layer answer for — whatever its age — and the MAC it answered with.
+// Two addresses with one MAC are one machine's: how the console tells that
+// an IPv6 resolver is the IPv4 gateway (F54).
+func NeighborMACs() map[string]string {
+	raw, err := syscall.NetlinkRIB(syscall.RTM_GETNEIGH, syscall.AF_UNSPEC)
+	if err != nil {
+		return nil
+	}
+	msgs, err := syscall.ParseNetlinkMessage(raw)
+	if err != nil {
+		return nil
+	}
+	out := map[string]string{}
+	for _, m := range msgs {
+		if m.Header.Type != syscall.RTM_NEWNEIGH {
+			continue
+		}
+		if ip, mac, _, ok := parseNeigh(m.Data); ok {
+			out[ip] = mac
+		}
+	}
+	return out
+}
+
 // parseNeigh decodes one RTM_NEWNEIGH payload: a 12-byte ndmsg, then
-// attributes. ok is false for anything that is not a live IPv4 entry with a
-// hardware address and an age.
+// attributes. ok is false for anything that is not a live IPv4 or IPv6 entry
+// with a hardware address and an age. confirmedNeighbors asks for IPv4 alone.
 func parseNeigh(b []byte) (ip, mac string, age time.Duration, ok bool) {
 	const ndmsgLen = 12
-	if len(b) < ndmsgLen || b[0] != syscall.AF_INET {
+	if len(b) < ndmsgLen || (b[0] != syscall.AF_INET && b[0] != syscall.AF_INET6) {
 		return "", "", 0, false
+	}
+	dstLen := 4
+	if b[0] == syscall.AF_INET6 {
+		dstLen = 16
 	}
 	state := binary.NativeEndian.Uint16(b[8:10])
 	if state&(nudIncomplete|nudFailed|nudNoARP|nudPermanent) != 0 {
@@ -83,7 +112,7 @@ func parseNeigh(b []byte) (ip, mac string, age time.Duration, ok bool) {
 		val := attrs[4:alen]
 		switch atype {
 		case ndaDst:
-			if len(val) == 4 {
+			if len(val) == dstLen {
 				ip = net.IP(val).String()
 			}
 		case ndaLLAddr:
