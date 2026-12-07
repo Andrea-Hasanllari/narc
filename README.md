@@ -596,9 +596,9 @@ veth1        up         10000 Mb/s  full      1500        0        0
         treat it as an EMI or bonding problem, not a network one
 ```
 
-On a Wi-Fi interface the SPEED and DUPLEX columns show the radio's negotiated
-rate and signal (`390 Mb/s`, `-66 dBm`) instead of an Ethernet speed; `doctor`'s
-Wi-Fi check judges them.
+On a Wi-Fi interface SPEED is the radio's negotiated rate (`390 Mb/s`) and a
+SIGNAL column appears (`-66 dBm`); a radio has no duplex. `doctor`'s Wi-Fi check
+judges both.
 
 What it names:
 

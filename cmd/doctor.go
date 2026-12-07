@@ -213,3 +213,13 @@ func severityBadge(s doctor.Severity) string {
 		return dInfo.Render("NOTE    ")
 	}
 }
+
+// severityWord is how a terminal report names a severity. The lowest level is
+// "info" in every package's JSON, and NOTE on screen — doctor said NOTE and nic
+// and conflicts said INFO for the same level.
+func severityWord(s fmt.Stringer) string {
+	if w := s.String(); w != "INFO" {
+		return w
+	}
+	return "NOTE"
+}

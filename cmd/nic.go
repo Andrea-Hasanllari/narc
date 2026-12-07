@@ -130,8 +130,18 @@ func printNic(r *nic.Report) {
 	// Columns are padded with padRight, not %-Ns: these cells carry lipgloss
 	// styling, and a width computed over escape bytes misaligns every column to
 	// the right of the first coloured one.
-	fmt.Printf("%s\n", dDim.Render(fmt.Sprintf("%-12s %-10s %-11s %-7s %6s %8s %8s",
-		"IFACE", "STATE", "SPEED", "DUPLEX", "MTU", "RX ERR", "TX ERR")))
+	// A radio has no duplex; what decides it is the signal, which gets its
+	// own column when there is a radio. It used to sit under DUPLEX.
+	radio := false
+	for _, l := range r.Links {
+		radio = radio || l.Wireless
+	}
+	sigHead := ""
+	if radio {
+		sigHead = fmt.Sprintf(" %-8s", "SIGNAL")
+	}
+	fmt.Printf("%s\n", dDim.Render(fmt.Sprintf("%-12s %-10s %-11s %-7s%s %6s %8s %8s",
+		"IFACE", "STATE", "SPEED", "DUPLEX", sigHead, "MTU", "RX ERR", "TX ERR")))
 	for _, l := range r.Links {
 		state := dGreen.Render("up")
 		switch {
@@ -146,7 +156,7 @@ func printNic(r *nic.Report) {
 		} else if l.Wireless {
 			speed = dDim.Render("wireless")
 		}
-		duplex := dDim.Render("—")
+		duplex, signal := dDim.Render("—"), dDim.Render("—")
 		if l.Wireless && l.Carrier {
 			// A radio has no speed or duplex in sysfs; nl80211 has the rate
 			// it negotiated and the signal, which are what decide it.
@@ -155,9 +165,9 @@ func printNic(r *nic.Report) {
 					speed = fmt.Sprintf("%.0f Mb/s", w.TxMbps)
 				}
 				if sig := w.Signal(); sig != 0 {
-					duplex = fmt.Sprintf("%d dBm", sig)
+					signal = fmt.Sprintf("%d dBm", sig)
 					if sig <= -75 {
-						duplex = dYellow.Render(duplex)
+						signal = dYellow.Render(signal)
 					}
 				}
 			}
@@ -176,9 +186,13 @@ func printNic(r *nic.Report) {
 		if l.Stats.TxErrors > 0 {
 			txe = dYellow.Render(txe)
 		}
-		fmt.Printf("%s %s %s %s %6d %s %s\n",
+		sigCell := ""
+		if radio {
+			sigCell = " " + padRight(signal, 8)
+		}
+		fmt.Printf("%s %s %s %s%s %6d %s %s\n",
 			padRight(l.Name, 12), padRight(state, 10), padRight(speed, 11),
-			padRight(duplex, 7), l.MTU, padLeft(rxe, 8), padLeft(txe, 8))
+			padRight(duplex, 7), sigCell, l.MTU, padLeft(rxe, 8), padLeft(txe, 8))
 	}
 
 	if len(r.Findings) == 0 {
@@ -197,7 +211,7 @@ func printNic(r *nic.Report) {
 			mark, style = dYellow.Render("⚠"), dYellow
 		}
 		fmt.Printf("%2d  %s %s %s\n", i+1, mark,
-			padRight(style.Render(f.Severity.String()), 9), f.Title)
+			padRight(style.Render(severityWord(f.Severity)), 9), f.Title)
 		if f.Detail != "" {
 			printWrapped("      ", 6, f.Detail, dDim)
 		}

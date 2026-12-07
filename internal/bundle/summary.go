@@ -86,7 +86,7 @@ func (s Summary) Render() string {
 			fmt.Fprintf(&b, "%s\n\n", sec.Lead)
 		}
 		for _, it := range sec.Items {
-			fmt.Fprintf(&b, "### %s — %s\n\n", strings.ToUpper(it.Severity), it.Title)
+			fmt.Fprintf(&b, "### %s — %s\n\n", severityWord(it.Severity), it.Title)
 			if it.Detail != "" {
 				fmt.Fprintf(&b, "%s\n\n", it.Detail)
 			}
@@ -121,4 +121,13 @@ func nonEmpty(s, fallback string) string {
 		return fallback
 	}
 	return s
+}
+
+// severityWord is the heading for a severity: the level JSON calls "info"
+// reads NOTE to a person, as it does in every terminal report.
+func severityWord(s string) string {
+	if strings.EqualFold(s, "info") {
+		return "NOTE"
+	}
+	return strings.ToUpper(s)
 }

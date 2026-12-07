@@ -127,7 +127,7 @@ func printConflicts(r *conflict.Report) {
 				mark, style = dYellow.Render("⚠"), dYellow
 			}
 			fmt.Printf("%2d  %s %s %s\n", i+1, mark,
-				padRight(style.Render(f.Severity.String()), 9), f.Title)
+				padRight(style.Render(severityWord(f.Severity)), 9), f.Title)
 			if f.Detail != "" {
 				printWrapped("      ", 6, f.Detail, dDim)
 			}
