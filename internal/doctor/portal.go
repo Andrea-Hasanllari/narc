@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -36,10 +37,22 @@ type webProbe struct {
 	local    time.Time // local time at the midpoint of the request
 }
 
+// sharedWeb is the request's slot, shared by every check of one run.
+type sharedWeb struct {
+	once  sync.Once
+	probe *webProbe
+}
+
 // probeWeb runs the request once per doctor run, whichever check asks first.
 func (r *Report) probeWeb(ctx context.Context) *webProbe {
-	r.webOnce.Do(func() { r.web = fetchProbe(ctx, portalURL) })
-	return r.web
+	r.mu.Lock()
+	if r.web == nil {
+		r.web = &sharedWeb{}
+	}
+	w := r.web
+	r.mu.Unlock()
+	w.once.Do(func() { w.probe = fetchProbe(ctx, portalURL) })
+	return w.probe
 }
 
 func fetchProbe(ctx context.Context, u string) *webProbe {

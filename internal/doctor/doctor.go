@@ -89,8 +89,7 @@ type Report struct {
 
 	mu sync.Mutex
 
-	webOnce sync.Once // the portal/clock request, made once
-	web     *webProbe
+	web *sharedWeb // the portal/clock request, made once per run
 }
 
 // Options tunes a triage run.
@@ -176,25 +175,36 @@ func Run(ctx context.Context, opts Options) *Report {
 	r.Host = hostname()
 	locateNetwork(r) // fills Iface/Subnet/Gateway/Resolvers for the checks below
 
+	// The order the passed checks are listed in: up the stack, from the wire
+	// to this host's own services, and narc's capabilities last. They run
+	// concurrently; each writes into its own part, and the parts are joined
+	// in this order, so two runs read the same way and "is the gateway fine"
+	// is always in the same place. The ✓ lines used to come out in the order
+	// the checks happened to finish, reshuffled on every run.
 	checks := []check{
-		{"capabilities", checkCapabilities},
 		{"link", checkLink},
-		{"conflicts", checkConflicts},
-		{"sockets", checkSockets},
-		{"gateway", checkGateway},
-		{"dns", checkDNS},
-		{"tls", checkLocalTLS},
-		{"database", checkDatabase},
-		{"tcp counters", checkTCPCounters},
-		{"conntrack", checkConntrack},
 		{"wifi", checkWiFi},
+		{"conflicts", checkConflicts},
+		{"gateway", checkGateway},
 		{"routes", checkRoutes},
+		{"dns", checkDNS},
 		{"captive portal", checkPortal},
 		{"clock", checkClock},
+		{"tcp counters", checkTCPCounters},
+		{"conntrack", checkConntrack},
+		{"sockets", checkSockets},
+		{"tls", checkLocalTLS},
+		{"database", checkDatabase},
+		{"capabilities", checkCapabilities},
 	}
 
+	r.web = &sharedWeb{}
+	parts := make([]*Report, len(checks))
 	var wg sync.WaitGroup
-	for _, c := range checks {
+	for i, c := range checks {
+		part := &Report{Host: r.Host, Iface: r.Iface, Subnet: r.Subnet, Gateway: r.Gateway,
+			Resolvers: r.Resolvers, StartedAt: r.StartedAt, web: r.web}
+		parts[i] = part
 		wg.Add(1)
 		go func(c check) {
 			defer wg.Done()
@@ -202,16 +212,21 @@ func Run(ctx context.Context, opts Options) *Report {
 				// A check that panics reports itself rather than taking the
 				// process down mid-incident.
 				if p := recover(); p != nil {
-					r.add(NewFinding(Info, "narc",
+					part.add(NewFinding(Info, "narc",
 						fmt.Sprintf("the %s check failed internally", c.name),
 						"please report this: https://github.com/Andrea-Hasanllari/narc/issues",
 					).WithDetail("panic: %v", p))
 				}
 			}()
-			c.run(ctx, r, opts)
+			c.run(ctx, part, opts)
 		}(c)
 	}
 	wg.Wait()
+	for _, p := range parts {
+		r.Findings = append(r.Findings, p.Findings...)
+		r.OK = append(r.OK, p.OK...)
+		r.Skipped = append(r.Skipped, p.Skipped...)
+	}
 
 	r.Elapsed = time.Since(r.StartedAt)
 	sortFindings(r.Findings)
