@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"github.com/charmbracelet/x/ansi"
 
 	"fmt"
 	"github.com/Andrea-Hasanllari/narc/internal/conns"
@@ -463,13 +464,15 @@ func plural(n int) string {
 
 // wrapText breaks s at spaces into lines of at most w cells.
 func wrapText(s string, w int) []string {
-	if w < 10 || len(s) <= w {
+	// Display width, not bytes: "—", "·" and "µ" are several bytes each, and
+	// counting them as such wrapped lines well short of the edge.
+	if w < 10 || ansi.StringWidth(s) <= w {
 		return []string{s}
 	}
 	var lines []string
 	cur := ""
 	for _, word := range strings.Split(s, " ") {
-		if cur != "" && len(cur)+1+len(word) > w {
+		if cur != "" && ansi.StringWidth(cur)+1+ansi.StringWidth(word) > w {
 			lines = append(lines, cur)
 			cur = ""
 		}

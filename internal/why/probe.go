@@ -740,15 +740,15 @@ func tlsDetail(c hostdetail.Cert, days int, byAddr bool) string {
 		}
 		return fmt.Sprintf("trusted, %s, %s, issuer %q", covers, expiry, c.Issuer)
 	case hostdetail.TrustSelfSigned:
-		d = fmt.Sprintf("self-signed — no client trusts it without being told to · in date %s", expiry)
+		d = fmt.Sprintf("self-signed — no client trusts it without being told to · in date for %s", expiry)
 	case hostdetail.TrustNameMismatch:
 		// Only reachable for an address target; see probeTLS.
-		return fmt.Sprintf("in date %s, issuer %q · the server's default certificate "+
+		return fmt.Sprintf("in date for %s, issuer %q · the server's default certificate "+
 			"(no SNI is sent for an address), and it is not for this address", expiry, c.Issuer)
 	case hostdetail.TrustInvalid:
-		d = fmt.Sprintf("in date %s, issuer %q · failed verification: %s", expiry, c.Issuer, truncate(c.TrustErr, 60))
+		d = fmt.Sprintf("in date for %s, issuer %q · failed verification: %s", expiry, c.Issuer, truncate(c.TrustErr, 60))
 	default:
-		d = fmt.Sprintf("in date %s, issuer %q · not verified", expiry, c.Issuer)
+		d = fmt.Sprintf("in date for %s, issuer %q · not verified", expiry, c.Issuer)
 	}
 	if byAddr && !c.SNI {
 		d += " · the server's default certificate (no SNI is sent for an address)"

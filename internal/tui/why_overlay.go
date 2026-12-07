@@ -138,8 +138,16 @@ func (m *WhyModel) render() string {
 			if subject == "" {
 				subject = "—"
 			}
-			b.WriteString("  " + cHead.Render(pad(name, 5)) + cDim.Render(pad(subject, 26)) + "  " +
-				whyMark(l.Status) + " " + pad(whyText(l), detailW) + "\n")
+			// The detail is the explanation, so it wraps under itself rather
+			// than ending in "…" (TUI-09).
+			for i, line := range wrapText(whyText(l), detailW) {
+				if i == 0 {
+					b.WriteString("  " + cHead.Render(pad(name, 5)) + cDim.Render(pad(subject, 26)) + "  " +
+						whyMark(l.Status) + " " + pad(line, detailW) + "\n")
+					continue
+				}
+				b.WriteString(strings.Repeat(" ", 2+5+26+2+2) + pad(line, detailW) + "\n")
+			}
 			if l.Finding != nil && (l.Status == why.Broken || l.Status == why.Degraded) {
 				for _, line := range wrapText("→ "+l.Finding.Remedy, m.width-10) {
 					b.WriteString("        " + cCyan.Render(line) + "\n")
