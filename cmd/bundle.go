@@ -17,6 +17,7 @@ import (
 	"github.com/Andrea-Hasanllari/narc/internal/doctor"
 	"github.com/Andrea-Hasanllari/narc/internal/nic"
 	"github.com/Andrea-Hasanllari/narc/internal/platform"
+	"github.com/Andrea-Hasanllari/narc/internal/words"
 )
 
 // Bundle implements `narc bundle`: everything narc can find out about this
@@ -36,8 +37,8 @@ single compressed file — for the case narc was built for and can't finish alon
 a site with no analyst on hand and no way to reach one.
 
 The technician gets one shot at collection. Whatever isn't gathered now is gone
-until somebody drives back out, so the bundle records **what narc could not
-determine** as prominently as what it found — an empty result and an unattempted
+until somebody drives back out, so the bundle records what narc could not
+determine as prominently as what it found — an empty result and an unattempted
 one look identical otherwise, and that ambiguity is what wastes the second visit.
 
 Contents:
@@ -48,6 +49,7 @@ Contents:
   nic.json        physical layer: wire errors, duplex, link flap
   conns.json      sockets, owning process and unit, anomalies
   caps.json       what this narc build could and couldn't do on this host
+  drift.json      what changed since the baseline (when one is stored)
 
 Redaction is ON by default and removes what identifies the site while keeping
 what diagnoses it: private addresses and internal hostnames survive, public
@@ -55,6 +57,8 @@ addresses are masked, MACs keep their vendor half. Credentials are stripped
 whether or not you redact.
 
 exit status: 0 written · 1 written with gaps · 2 could not write
+(a gap is something narc tried to establish and couldn't; that the bundle never
+sweeps the network is listed in it, and is not a gap)
 
 examples:
   narc bundle
@@ -188,6 +192,12 @@ flags:
 			"narc ran unprivileged, so /proc/<pid>/fd was unreadable for other users",
 			"sudo narc bundle")
 	}
+	// Everything listed so far is something this run tried to establish and
+	// couldn't, which is what exit 1 means. The subnet inventory below is
+	// listed for the reader but missing by design, on every run: counting
+	// it made exit 0 unreachable, so a script could never tell "written"
+	// from "written with gaps".
+	gaps := len(b.Manifest.Unknowns)
 	b.Unknown("subnet inventory",
 		"narc bundle does not sweep the network — a sweep sends packets, which is not "+
 			"always acceptable on a production or OT segment without asking first",
@@ -227,12 +237,13 @@ flags:
 		}
 		fmt.Printf("%s %s%s\n", dGreen.Render("✓"), name, dDim.Render(size))
 		fmt.Printf("  %s\n", dDim.Render(fmt.Sprintf(
-			"%d collector(s), %d finding(s), %d thing(s) narc could not determine",
-			len(b.Manifest.Collectors), len(drep.Findings), len(b.Manifest.Unknowns))))
-		fmt.Printf("  %s\n", dDim.Render("open summary.md first: tar xzf "+name+" && $PAGER narc-bundle/summary.md"))
+			"%s, %s, %s narc could not determine",
+			words.Count(len(b.Manifest.Collectors), "collector"), words.Count(len(drep.Findings), "finding"),
+			words.Count(len(b.Manifest.Unknowns), "thing"))))
+		fmt.Printf("  %s\n", dDim.Render("open summary.md first: tar xzf "+name+" && ${PAGER:-less} narc-bundle/summary.md"))
 	}
 
-	if len(b.Manifest.Unknowns) > 0 {
+	if gaps > 0 {
 		return ExitError{Code: 1}
 	}
 	return nil

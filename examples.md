@@ -628,8 +628,8 @@ narc bundle
 
 ```
 ✓ narc-bundle-fedora-20260801-115801.tar.gz (4 KB)
-  5 collector(s), 1 finding(s), 3 thing(s) narc could not determine
-  open summary.md first: tar xzf narc-bundle-....tar.gz && $PAGER narc-bundle/summary.md
+  5 collectors, 1 finding, 3 things narc could not determine
+  open summary.md first: tar xzf narc-bundle-....tar.gz && ${PAGER:-less} narc-bundle/summary.md
 ```
 
 One emailable file: `summary.md` (read first), `manifest.json`, and full JSON from

@@ -920,8 +920,8 @@ narc bundle
 
 ```
 ✓ narc-bundle-fedora-20260801-115801.tar.gz (4 KB)
-  4 collector(s), 1 finding(s), 4 thing(s) narc could not determine
-  open summary.md first: tar xzf narc-bundle-....tar.gz && $PAGER narc-bundle/summary.md
+  4 collectors, 1 finding, 4 things narc could not determine
+  open summary.md first: tar xzf narc-bundle-....tar.gz && ${PAGER:-less} narc-bundle/summary.md
 ```
 
 The archive holds `summary.md` (read first), `manifest.json`, and the full JSON
@@ -972,6 +972,8 @@ than guess.
 | `--timeout` | 30s | whole-run budget |
 
 Exit status: **0** written clean · **1** written with gaps · **2** could not write.
+That the bundle never sweeps the network is listed in it but is not a gap, so a
+bundle from root on a host with a baseline exits 0.
 
 ---
 
