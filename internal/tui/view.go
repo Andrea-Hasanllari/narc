@@ -205,15 +205,23 @@ func (m *Model) table() string {
 	return b.String()
 }
 
+// roleLabel names the two hosts a reader orients by.
+func roleLabel(h scan.Host) string {
+	switch h.Role {
+	case scan.RoleSelf:
+		return "this host"
+	case scan.RoleGateway:
+		return "gateway"
+	}
+	return ""
+}
+
 // flagsString is the FLAGS cell: narc's own anomaly flags, then what changed
 // since the previous sweep.
 func (m *Model) flagsString(h scan.Host) string {
 	flags := []string{}
-	switch h.Role {
-	case scan.RoleSelf:
-		flags = append(flags, cCyan.Render("this host"))
-	case scan.RoleGateway:
-		flags = append(flags, cCyan.Render("gateway"))
+	if r := roleLabel(h); r != "" {
+		flags = append(flags, cCyan.Render(r))
 	}
 	for _, f := range h.Flags {
 		flags = append(flags, cRed.Render(f))
@@ -490,6 +498,14 @@ func (m *Model) watchRow(h scan.Host, heatW int) string {
 	if name == "" {
 		name = "—"
 	}
+	if r := roleLabel(h); r != "" {
+		// The watch view has no FLAGS column; the two rows a reader orients
+		// by keep their mark in front of the name.
+		name = cCyan.Render(r) + " " + name
+		if h.Hostname == "" {
+			name = cCyan.Render(r)
+		}
+	}
 
 	// A host the sweep found only by its ARP answer is known not to answer
 	// ping. Watching it by ping can only ever show it "down", and a red row at
@@ -498,6 +514,9 @@ func (m *Model) watchRow(h scan.Host, heatW int) string {
 	// it answers a ping (then it is an ordinary row).
 	if hasFlag(h, scan.FlagARPOnly) && !hist.everUp() {
 		note := "answers ARP only — ignores ping, so it can't be watched this way"
+		if ansi.StringWidth(note) > heatW {
+			note = "ARP only — ignores ping, can't be watched"
+		}
 		return strings.Join([]string{
 			cDim.Render("◌") + strings.Repeat(" ", wStat-1),
 			pad(h.IP, wIP),
