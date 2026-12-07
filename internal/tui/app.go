@@ -9,6 +9,7 @@ import (
 	"github.com/Andrea-Hasanllari/narc/internal/conns"
 	"github.com/Andrea-Hasanllari/narc/internal/doctor"
 	"github.com/Andrea-Hasanllari/narc/internal/scan"
+	"github.com/Andrea-Hasanllari/narc/internal/words"
 	tea "github.com/charmbracelet/bubbletea"
 )
 
@@ -31,6 +32,10 @@ type App struct {
 
 	scanOpts scan.Options
 	hostsErr error
+
+	// help is the console's own key list, for the tabs that have none
+	// (Doctor and Path); Hosts and Conns answer ? themselves.
+	help bool
 
 	width, height int
 }
@@ -143,8 +148,21 @@ func (a *App) key(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return a, nil
 	}
 
+	if a.help {
+		a.help = false
+		if key == "q" {
+			return a.quit()
+		}
+		return a, nil
+	}
+
 	if !a.capturing() {
 		switch key {
+		case "?":
+			if a.active == tabDoctor || a.active == tabPath {
+				a.help = true
+				return a, nil
+			}
 		case "q":
 			return a.quit()
 		case "1", "2", "3", "4":
@@ -269,6 +287,8 @@ func (a *App) View() string {
 	switch {
 	case a.why != nil:
 		b.WriteString(a.why.View())
+	case a.help:
+		b.WriteString(a.helpView())
 	case a.active == tabDoctor:
 		a.doctor.SetSockets(a.conns.report)
 		b.WriteString(a.doctor.View())
@@ -313,7 +333,7 @@ func (a *App) titleBar() string {
 		case crit > 0:
 			state = cRed.Render(fmt.Sprintf("✗ %d critical", crit))
 		case warn > 0:
-			state = cYellow.Render(fmt.Sprintf("⚠ %d warning", warn))
+			state = cYellow.Render("⚠ " + words.Count(warn, "warning"))
 		default:
 			state = cGreen.Render("✓ healthy")
 		}
@@ -332,12 +352,15 @@ func (a *App) tabStrip() string {
 			parts = append(parts, cDim.Render(label))
 		}
 	}
-	hint := "y why   h hops   tab switch   q quit"
+	hint := "y why   h hops   tab switch   ? keys   q quit"
 	if (a.active != tabHosts && a.active != tabConns) || (a.active == tabConns && a.conns.byApp) {
-		hint = "tab switch   q quit"
+		hint = "tab switch   ? keys   q quit"
 	}
 	if a.why != nil {
 		hint = "esc back"
+	}
+	if a.help {
+		hint = "any key back"
 	}
 	return spread(strings.Join(parts, " "), cDim.Render(hint), a.width)
 }
@@ -350,4 +373,38 @@ func spread(left, right string, w int) string {
 		return left
 	}
 	return left + strings.Repeat(" ", gap) + right
+}
+
+// helpView lists every key the console answers, the ones it owns on every tab
+// first. The Doctor and Path tabs had no ? of their own, so 1–4, y and h were
+// written down nowhere inside the program.
+func (a *App) helpView() string {
+	type row struct{ k, what string }
+	section := func(b *strings.Builder, title string, rows []row) {
+		b.WriteString(cDim.Render(title) + "\n")
+		for _, r := range rows {
+			b.WriteString("  " + cCyan.Render(pad(r.k, 16)) + r.what + "\n")
+		}
+		b.WriteString("\n")
+	}
+	var b strings.Builder
+	b.WriteString(cTitle.Render("narc") + cDim.Render(" · console · keys") + "\n\n")
+	section(&b, "everywhere", []row{
+		{"1 2 3 4", "Doctor, Hosts, Conns, Path"},
+		{"tab shift+tab", "next / previous tab"},
+		{"y", "why: walk every layer to the selected host or connection (Hosts, Conns)"},
+		{"h", "hops: open the selected host in the Path tab (Hosts, Conns)"},
+		{"?", "keys — Hosts and Conns have their own list"},
+		{"q ctrl+c", "quit"},
+	})
+	section(&b, "Doctor", []row{
+		{"r", "re-run the checks now (they re-run on their own every interval)"},
+	})
+	section(&b, "Path", []row{
+		{"e /", "change the destination"},
+		{"m", "measure the path MTU again"},
+	})
+	b.WriteString(cDim.Render("narc only reports: every fix is printed for you to run, never run for you") + "\n\n")
+	b.WriteString(cDim.Render("any key to go back"))
+	return b.String()
 }

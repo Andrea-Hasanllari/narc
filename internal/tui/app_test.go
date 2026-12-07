@@ -113,3 +113,26 @@ func TestHostsSweepsOnlyWhenOpened(t *testing.T) {
 		a.hosts.Close()
 	}
 }
+
+// F49: ? on the Doctor and Path tabs shows the console's keys, any key goes
+// back, and the tab strip says ? exists.
+func TestConsoleHelp(t *testing.T) {
+	a := testApp(120, 36)
+	if !strings.Contains(ansi.Strip(a.View()), "? keys") {
+		t.Error("the tab strip does not mention ?")
+	}
+	a.Update(keyMsg("?"))
+	v := ansi.Strip(a.View())
+	for _, want := range []string{"console · keys", "1 2 3 4", "re-run the checks", "measure the path MTU"} {
+		if !strings.Contains(v, want) {
+			t.Errorf("help is missing %q:\n%s", want, v)
+		}
+	}
+	a.Update(keyMsg("x"))
+	if a.help {
+		t.Error("any key did not close the help")
+	}
+	if a.active != tabDoctor {
+		t.Errorf("closing the help switched tabs to %d", a.active)
+	}
+}

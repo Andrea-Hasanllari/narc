@@ -212,6 +212,7 @@ leave it open on a screen to catch the fault that comes and goes.
 | `1` `2` `3` `4` / `tab` | **Doctor** · **Hosts** (sweeps the local subnet when first opened) · **Conns** (one row per app) · **Path** |
 | `y` | `why` — walk every layer to the host or connection under the cursor, in an overlay (`r` re-walks, `esc` closes) |
 | `h` | hops — open the live Path tab on it: every hop re-walked each second, per-hop loss and latency, and the MTU verdict |
+| `?` | every key the console answers (on Hosts and Conns, that tab's own list) |
 | `q` / `ctrl+c` | quit |
 
 Inside a tab its own keys still work: the Hosts keys are under
