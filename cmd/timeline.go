@@ -411,6 +411,64 @@ type Event struct {
 	Kind    string    `json:"kind"`    // sweep | baseline
 	Subject string    `json:"subject"` // CIDR or baseline name
 	Summary string    `json:"summary"`
+	Hosts   int       `json:"hosts,omitempty"` // a sweep's host count
+	// Changes is what a sweep found different from the sweep of the same
+	// network before it; nil for a baseline and for the oldest sweep stored.
+	Changes *SweepChanges `json:"changes,omitempty"`
+}
+
+// SweepChanges counts one sweep's differences from the one before it.
+type SweepChanges struct {
+	New     int `json:"new"`
+	Gone    int `json:"gone"`
+	Changed int `json:"changed"`
+}
+
+func (c *SweepChanges) none() bool { return c != nil && c.New+c.Gone+c.Changed == 0 }
+
+// sweepSummary is a sweep's line: its size, and what changed since the
+// sweep of the same network before it. "6 hosts" on every row said nothing:
+// phones sleeping and waking made the counts swing, and the timeline could
+// not show which sweep a device actually appeared in (SCAN-04).
+func sweepSummary(hosts int, c *SweepChanges) string {
+	s := words.Count(hosts, "host")
+	switch {
+	case c == nil:
+		return s + " · first sweep stored, nothing to compare against"
+	case c.none():
+		return s + " · no change"
+	}
+	var parts []string
+	if c.New > 0 {
+		parts = append(parts, fmt.Sprintf("+%d new", c.New))
+	}
+	if c.Gone > 0 {
+		parts = append(parts, fmt.Sprintf("-%d gone", c.Gone))
+	}
+	if c.Changed > 0 {
+		parts = append(parts, fmt.Sprintf("~%d changed", c.Changed))
+	}
+	return s + " · " + strings.Join(parts, " ")
+}
+
+// sweepChanges compares each stored sweep with the next-older one of the same
+// network. entries is snapshot.List's order, newest first.
+func sweepChanges(entries []snapshot.Entry) map[string]*SweepChanges {
+	out := map[string]*SweepChanges{}
+	newer := map[string]*snapshot.Snapshot{} // CIDR → the last (newer) sweep loaded
+	newerPath := map[string]string{}
+	for _, e := range entries {
+		cur, err := snapshot.Load(e.Path)
+		if err != nil {
+			continue
+		}
+		if n, ok := newer[e.CIDR]; ok {
+			a, g, c := snapshot.Counts(snapshot.Compare(cur, n))
+			out[newerPath[e.CIDR]] = &SweepChanges{New: a, Gone: g, Changed: c}
+		}
+		newer[e.CIDR], newerPath[e.CIDR] = cur, e.Path
+	}
+	return out
 }
 
 func collectEvents() ([]Event, error) {
@@ -420,10 +478,13 @@ func collectEvents() ([]Event, error) {
 	if err != nil && !os.IsNotExist(err) {
 		return nil, err
 	}
+	sort.SliceStable(entries, func(i, j int) bool { return entries[i].Time.After(entries[j].Time) })
+	changes := sweepChanges(entries)
 	for _, e := range entries {
+		c := changes[e.Path]
 		out = append(out, Event{
 			At: e.Time, Kind: "sweep", Subject: e.CIDR,
-			Summary: words.Count(e.Hosts, "host"),
+			Summary: sweepSummary(e.Hosts, c), Hosts: e.Hosts, Changes: c,
 		})
 	}
 
@@ -457,11 +518,31 @@ func printTimeline(events []Event) {
 
 	fmt.Println()
 	var lastDay string
-	for _, e := range events {
+	for i := 0; i < len(events); i++ {
+		e := events[i]
 		day := e.At.Format("2006-01-02")
 		if day != lastDay {
 			fmt.Printf("%s\n", dCyan.Render(day))
 			lastDay = day
+		}
+		// A run of sweeps of one network that found nothing new is one line,
+		// not a screen of identical rows. The newest of the run is shown in
+		// full; the rest collapse under it.
+		if e.Kind == "sweep" && e.Changes.none() {
+			j := i + 1
+			for j < len(events) && events[j].Kind == "sweep" && events[j].Subject == e.Subject &&
+				events[j].Changes.none() && events[j].At.Format("2006-01-02") == day {
+				j++
+			}
+			if j-i > 1 {
+				fmt.Printf("  %s %s %s %s\n",
+					dDim.Render(events[j-1].At.Format("15:04")+"–"+e.At.Format("15:04")), dDim.Render("·"),
+					padRight(e.Kind, 9), e.Subject)
+				fmt.Printf("      %s\n", dDim.Render(fmt.Sprintf("%d sweeps, no change · %s",
+					j-i, words.Count(e.Hosts, "host"))))
+				i = j - 1
+				continue
+			}
 		}
 		mark := dDim.Render("·")
 		if e.Kind == "baseline" {
