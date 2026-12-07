@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -113,12 +114,31 @@ func clampFrame(frame string, w, h int) string {
 // textWidth is the width of s in terminal cells, ignoring escape codes.
 func textWidth(s string) int { return ansi.StringWidth(s) }
 
-// rttString truncates a round trip to unit for display, and says "<100µs"
-// rather than "0s" when it is shorter than that. The local host answers in a
-// few microseconds, and "0s" read as a measurement of nothing (TUI-07).
-func rttString(d, unit time.Duration) string {
-	if d > 0 && d < unit {
-		return "<" + unit.String()
+// rttString shows a round trip to three significant figures — 40µs, 485µs,
+// 8.49ms, 76.1ms, 486ms — and says "<100µs" rather than "0s" below floor. The
+// local host answers in a few microseconds, and "0s" read as a measurement of
+// nothing (TUI-07). Truncating to a fixed unit instead put 485.62ms, 99ms and
+// 8.49ms in one column (F50).
+func rttString(d, floor time.Duration) string {
+	if d > 0 && d < floor {
+		return "<" + floor.String()
 	}
-	return d.Truncate(unit).String()
+	ms := float64(d) / float64(time.Millisecond)
+	switch {
+	case d <= 0:
+		return "0s"
+	case d < time.Millisecond:
+		return fmt.Sprintf("%dµs", d.Microseconds())
+	case ms < 10:
+		return fmt.Sprintf("%.2fms", ms)
+	case ms < 100:
+		return fmt.Sprintf("%.1fms", ms)
+	case ms < 1000:
+		return fmt.Sprintf("%.0fms", ms)
+	}
+	return fmt.Sprintf("%.2fs", d.Seconds())
 }
+
+// RTT is rttString for the plain tables outside the TUI, so `narc subnet`
+// into a pipe reads the same numbers as the panel.
+func RTT(d, floor time.Duration) string { return rttString(d, floor) }

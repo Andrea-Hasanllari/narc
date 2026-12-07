@@ -11,6 +11,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"github.com/Andrea-Hasanllari/narc/internal/doctor"
 	"github.com/Andrea-Hasanllari/narc/internal/hostdetail"
 	"github.com/Andrea-Hasanllari/narc/internal/scan"
 	"github.com/Andrea-Hasanllari/narc/internal/snapshot"
@@ -55,8 +56,9 @@ func (s sortMode) String() string {
 
 // Model is the subnet dashboard state.
 type Model struct {
-	cidr string
-	opts scan.Options
+	cidr    string
+	gateway string // this host's default gateway, to mark its row
+	opts    scan.Options
 
 	hosts []scan.Host
 	byIP  map[string]int
@@ -132,11 +134,12 @@ func NewModel(cidr string, opts scan.Options) (*Model, error) {
 	}
 	prev, _ := snapshot.LoadLatest(cidr)
 	m := &Model{
-		cidr: cidr,
-		opts: opts,
-		byIP: map[string]int{},
-		prev: prev,
-		diff: map[string]snapshot.Change{},
+		cidr:    cidr,
+		gateway: doctor.Locate().Gateway,
+		opts:    opts,
+		byIP:    map[string]int{},
+		prev:    prev,
+		diff:    map[string]snapshot.Change{},
 	}
 	m.startScan(sc)
 	return m, nil
@@ -269,6 +272,7 @@ func (m *Model) finishScan() {
 	}
 
 	scan.Finalize(m.hosts)
+	scan.MarkGateway(m.hosts, m.gateway)
 	m.diff = snapshot.Diff(m.prev, m.hosts)
 	// surface GONE hosts as rows so they're visible, not silently missing.
 	for ip, ch := range m.diff {
@@ -539,6 +543,14 @@ func ipLess(a, b string) bool {
 		return false
 	}
 	return a < b
+}
+
+// dashIfEmpty turns portsString's "-" into the table's one placeholder, "—".
+func dashIfEmpty(s string) string {
+	if s == "-" {
+		return "—"
+	}
+	return s
 }
 
 func portsString(ports []int) string {

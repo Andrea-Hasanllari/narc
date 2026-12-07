@@ -1039,15 +1039,15 @@ Live grid, populated in seconds:
 narc · subnet 192.168.1.0/24   done 9 hosts in 4.4s  ·  +1 new  -1 gone  ~1 changed
 
   IP              HOSTNAME               SRC   MAC               VENDOR           RTT      PORTS                  FLAGS
-● 192.168.1.1     gw.lan                 dns   a4:2b:8c:00:53:01 Netgear          0.8ms    53,80,443              multi-ip
-● 192.168.1.10    DC01                   nb    00:15:5d:00:53:10 Microsoft        0.4ms    445,3389,53            NEW
-● 192.168.1.20    db-prod.corp.lan       dns   00:15:5d:00:53:20 Microsoft        0.6ms    1433,3389
-● 192.168.1.21    macbook.local          mdns  5a:1e:94:00:53:21 randomized       0.7ms    5432,22
-● 192.168.1.50    esxi-01.corp.lan       dns   00:50:56:00:53:50 VMware           1.1ms    443,22
-● 192.168.1.77    Host-014.lan           ptr?  b8:27:eb:00:53:77 Raspberry Pi     2.3ms    22,80                  CHANGED
-● 192.168.1.99    —                      —     —                 —                -        8080                   no-icmp
-✗ 192.168.1.30    old-nas.corp.lan       dns   —                 —                -        -                      GONE
-● 192.168.1.200   BRW00005E005314        nb    3c:2a:f4:00:53:14 Brother          0.9ms    80,443,515
+● 192.168.1.1     gw.lan                 dns   a4:2b:8c:00:53:01 Netgear          812µs    53,80,443              gateway multi-ip
+● 192.168.1.10    DC01                   nb    00:15:5d:00:53:10 Microsoft        431µs    445,3389,53            NEW
+● 192.168.1.20    db-prod.corp.lan       dns   00:15:5d:00:53:20 Microsoft        604µs    1433,3389
+● 192.168.1.21    macbook.local          mdns  5a:1e:94:00:53:21 randomized       41µs     5432,22                this host
+● 192.168.1.50    esxi-01.corp.lan       dns   00:50:56:00:53:50 VMware           1.12ms   443,22
+● 192.168.1.77    Host-014.lan           ptr?  b8:27:eb:00:53:77 Raspberry Pi     2.31ms   22,80                  CHANGED
+● 192.168.1.99    —                      —     —                 —                —        8080                   no-icmp
+✗ 192.168.1.30    old-nas.corp.lan       dns   —                 —                —        —                      GONE
+● 192.168.1.200   BRW00005E005314        nb    3c:2a:f4:00:53:14 Brother          917µs    80,443,515
 ```
 
 Reading it:
@@ -1061,6 +1061,7 @@ Reading it:
 | **`SRC` = `mdns`** | name from **mDNS** (`*.local`, Macs/Linux/IoT) — trustworthy |
 | **`SRC` = `dns`** | PTR that **forward-confirmed** back to this IP — real |
 | **`SRC` = `ptr?`** | PTR that did **not** confirm (name dimmed) — often a router-fabricated `Host-NNN`; don't trust it |
+| `this host` / `gateway` | the machine narc runs on, and its default gateway (`"role"` in `--json`: `self`, `gateway`) |
 | `no-icmp` | responds on a port but not to ping → host firewall / filtered |
 | `multi-ip` | one MAC answering for several IPs → gateway / proxy-ARP (or a duplicate) |
 | `NEW` / `GONE` / `CHANGED` | diff vs. the previous sweep of this exact CIDR |

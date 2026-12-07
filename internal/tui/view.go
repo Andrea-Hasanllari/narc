@@ -209,6 +209,12 @@ func (m *Model) table() string {
 // since the previous sweep.
 func (m *Model) flagsString(h scan.Host) string {
 	flags := []string{}
+	switch h.Role {
+	case scan.RoleSelf:
+		flags = append(flags, cCyan.Render("this host"))
+	case scan.RoleGateway:
+		flags = append(flags, cCyan.Render("gateway"))
+	}
 	for _, f := range h.Flags {
 		flags = append(flags, cRed.Render(f))
 	}
@@ -237,7 +243,7 @@ func (m *Model) rowString(i int, cols []col) string {
 		dot = cYellow.Render("●") // alive on TCP only
 	}
 
-	rtt := "-"
+	rtt := "—"
 	if h.ICMP {
 		rtt = rttString(h.RTT, 10*time.Microsecond)
 	}
@@ -282,7 +288,7 @@ func (m *Model) rowString(i int, cols []col) string {
 		cMAC:    pad(mac, cols[cMAC].w),
 		cVendor: vendor,
 		cRTT:    pad(rtt, cols[cRTT].w),
-		cPorts:  pad(portsString(h.OpenPorts), cols[cPorts].w),
+		cPorts:  pad(dashIfEmpty(portsString(h.OpenPorts)), cols[cPorts].w),
 		cFlags:  m.flagsString(h),
 	})
 }
@@ -471,7 +477,7 @@ func (m *Model) watchRow(h scan.Host, heatW int) string {
 			pad(name, m.watchHostWidth()),
 			cDim.Render(pad(note, heatW)),
 			cDim.Render(pad("   —", wLoss)),
-			pad("-", wWatchRTT),
+			pad("—", wWatchRTT),
 		}, " ")
 	}
 
@@ -498,7 +504,7 @@ func (m *Model) watchRow(h scan.Host, heatW int) string {
 		lossStr = cRed.Render(pad(lossStr, wLoss))
 	}
 
-	rtt := "-"
+	rtt := "—"
 	if hasLast && last.Up {
 		rtt = rttString(last.RTT, 100*time.Microsecond)
 	}

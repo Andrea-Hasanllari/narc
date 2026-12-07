@@ -145,7 +145,9 @@ func TestRTTStringNeverZero(t *testing.T) {
 	}{
 		{4 * time.Microsecond, 100 * time.Microsecond, "<100µs"},
 		{40 * time.Microsecond, 10 * time.Microsecond, "40µs"},
-		{1234 * time.Microsecond, 100 * time.Microsecond, "1.2ms"},
+		{1234 * time.Microsecond, 100 * time.Microsecond, "1.23ms"},
+		{485620 * time.Microsecond, 10 * time.Microsecond, "486ms"}, // F50: three figures, not 485.62ms
+		{76123 * time.Microsecond, 10 * time.Microsecond, "76.1ms"},
 		{0, 100 * time.Microsecond, "0s"}, // no reply is not "<100µs"
 	} {
 		if got := rttString(c.d, c.unit); got != c.want {

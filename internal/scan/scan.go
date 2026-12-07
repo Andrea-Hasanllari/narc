@@ -86,6 +86,52 @@ type Host struct {
 	Loss      float64       `json:"loss"`
 	OpenPorts []int         `json:"open_ports"`
 	Flags     []string      `json:"flags"` // anomalies, e.g. "no-icmp", "multi-ip"
+	// Role is what this address is to the machine narc ran on: RoleSelf,
+	// RoleGateway, or empty. Not an anomaly, so not a flag.
+	Role string `json:"role,omitempty"`
+}
+
+// The roles a swept address can have. In a list of forty devices these are
+// the two a reader orients by, and the table never said which they were.
+const (
+	RoleSelf    = "self"
+	RoleGateway = "gateway"
+)
+
+// MarkGateway gives the gateway's row its role. The gateway comes from the
+// routing table, which this package does not read.
+func MarkGateway(hosts []Host, gateway string) {
+	for i := range hosts {
+		if gateway != "" && hosts[i].IP == gateway && hosts[i].Role == "" {
+			hosts[i].Role = RoleGateway
+		}
+	}
+}
+
+// localMACs maps each address this machine holds to the MAC of the interface
+// it is on. The neighbour table never lists the machine's own addresses, so
+// its own row had no MAC and no vendor (SCAN-02).
+func localMACs() map[string]string {
+	out := map[string]string{}
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return out
+	}
+	for _, ifi := range ifaces {
+		if ifi.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		addrs, err := ifi.Addrs()
+		if err != nil {
+			continue
+		}
+		for _, a := range addrs {
+			if n, ok := a.(*net.IPNet); ok {
+				out[n.IP.String()] = ifi.HardwareAddr.String()
+			}
+		}
+	}
+	return out
 }
 
 // Options tunes a sweep.
@@ -425,11 +471,18 @@ func AddARPOnly(hosts []Host, swept []net.IP, started time.Time) []Host {
 // report NeighborSupport to the user rather than letting that read as a finding.
 func Finalize(hosts []Host) {
 	arp := neighborTable()
+	local := localMACs()
 	macToIPs := map[string][]string{}
 	for i := range hosts {
 		if mac, ok := arp[hosts[i].IP]; ok {
 			hosts[i].MAC = mac
 			macToIPs[mac] = append(macToIPs[mac], hosts[i].IP)
+		}
+		if mac, ok := local[hosts[i].IP]; ok {
+			hosts[i].Role = RoleSelf
+			if hosts[i].MAC == "" {
+				hosts[i].MAC = mac // not counted for multi-ip: that is about other devices
+			}
 		}
 		hosts[i].Vendor = oui.Vendor(hosts[i].MAC)
 	}

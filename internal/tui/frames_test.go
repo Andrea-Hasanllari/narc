@@ -247,7 +247,7 @@ func TestDetailFramesFit(t *testing.T) {
 			}
 		}
 		// The reading at the end of the latency line is the point of the line.
-		if !strings.Contains(ansi.Strip(frame), "now 1.2345s") {
+		if !strings.Contains(ansi.Strip(frame), "now 1.23s") {
 			t.Errorf("%dx%d: latency reading cut off:\n%s", sz.w, sz.h, ansi.Strip(m.detailLatencySection()))
 		}
 	}

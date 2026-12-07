@@ -217,6 +217,7 @@ func runBatch(cidr string, opts scan.Options, deadline time.Duration, record, as
 
 	hosts = scan.AddARPOnly(hosts, sc.IPs, started)
 	scan.Finalize(hosts)
+	scan.MarkGateway(hosts, doctor.Locate().Gateway)
 	prev, _ := snapshot.LoadLatest(cidr)
 
 	// Recording is opt-in here, and the default stays "leaves no trace": --json
@@ -280,7 +281,11 @@ func printSweep(cidr string, hosts []scan.Host, prev *snapshot.Snapshot) {
 		for i, p := range h.OpenPorts {
 			ports[i] = strconv.Itoa(p)
 		}
-		flags := append([]string(nil), h.Flags...)
+		var flags []string
+		if h.Role != "" {
+			flags = append(flags, h.Role)
+		}
+		flags = append(flags, h.Flags...)
 		switch diff[h.IP] {
 		case snapshot.New:
 			flags = append(flags, "NEW")
@@ -361,8 +366,5 @@ func parsePorts(csv string) ([]int, error) {
 
 // rttLabel is the RTT cell: never "0s" for a reply faster than the unit shown.
 func rttLabel(d time.Duration) string {
-	if d > 0 && d < 10*time.Microsecond {
-		return "<10µs"
-	}
-	return d.Truncate(10 * time.Microsecond).String()
+	return tui.RTT(d, 10*time.Microsecond)
 }
