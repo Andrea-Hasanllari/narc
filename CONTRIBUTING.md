@@ -33,7 +33,7 @@ message rather than implying it was verified.
 ```bash
 ./build.sh --dev     # ./narc for this machine, stamped with git describe
 ./build.sh           # static release builds → dist/
-go build -o narc .   # also fine; the version then reads "dev"
+go build -o narc .   # also fine; the version then reads "dev-<commit>"
 ```
 
 Go 1.26 or newer (see `go.mod`). **No Go installed?** `build.sh` re-runs itself

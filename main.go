@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"regexp"
+	"runtime/debug"
 
 	"github.com/Andrea-Hasanllari/narc/cmd"
 )
@@ -56,6 +58,7 @@ func main() {
 
 	// The build stamp lives in this package so `-X main.version` keeps working;
 	// commands that record it into an artefact read cmd.Version.
+	version = buildVersion(version)
 	cmd.Version = version
 
 	name, args := os.Args[1], os.Args[2:]
@@ -110,6 +113,43 @@ func main() {
 		os.Exit(1)
 	}
 }
+
+// buildVersion fills in the version when the build did not stamp one. `go
+// build` and `go install` never pass -X main.version, so every source build
+// used to call itself "dev" — and wrote "dev" into its baselines and bundles,
+// which is no provenance at all. Go records what it knows: a released module
+// version for `go install …@v1.2.3`, and the commit for a build from a clone.
+func buildVersion(stamped string) string {
+	if stamped != "dev" {
+		return stamped
+	}
+	bi, ok := debug.ReadBuildInfo()
+	if !ok {
+		return stamped
+	}
+	if v := bi.Main.Version; v != "" && v != "(devel)" && !pseudoVersion.MatchString(v) {
+		return v
+	}
+	var rev, dirty string
+	for _, s := range bi.Settings {
+		switch s.Key {
+		case "vcs.revision":
+			rev = s.Value
+		case "vcs.modified":
+			if s.Value == "true" {
+				dirty = "+dirty"
+			}
+		}
+	}
+	if len(rev) >= 7 {
+		return "dev-" + rev[:7] + dirty
+	}
+	return stamped
+}
+
+// pseudoVersion matches the version Go invents for an untagged commit
+// (v0.0.0-20261127195410-6f51e3d43429); the commit says the same, shorter.
+var pseudoVersion = regexp.MustCompile(`-(0\.)?\d{14}-[0-9a-f]{12}`)
 
 func commandNames() []string {
 	names := make([]string, 0, len(commands))
