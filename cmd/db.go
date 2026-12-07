@@ -99,7 +99,7 @@ func DB(args []string) error {
 
 	c, err := db.Open(ctx, engine, conn, opts)
 	if err != nil {
-		return err
+		return connectError(err, conn)
 	}
 	defer c.Close()
 
@@ -157,7 +157,7 @@ func runDBLive(engine db.Engine, conn string, opts db.Options, interval, timeout
 	c, err := db.Open(ctx, engine, conn, opts)
 	cancel() // the connect timeout shouldn't outlive Open; collects carry their own.
 	if err != nil {
-		return err
+		return connectError(err, conn)
 	}
 	defer c.Close()
 
@@ -278,4 +278,16 @@ func bytesH(b int64) string {
 		exp++
 	}
 	return fmt.Sprintf("%.1f%cB", float64(b)/float64(div), "KMGTPE"[exp])
+}
+
+// connectError says which layer refused the connection and what to do (F56),
+// or passes the driver's error through when narc doesn't recognise it.
+func connectError(err error, conn string) error {
+	f, ok := db.ExplainConnect(err, conn)
+	if !ok {
+		return err
+	}
+	// main prints "narc: "; the remedy and the driver's words line up under it.
+	return fmt.Errorf("can't connect: %s\n      → %s\n      %s",
+		f.What, f.Fix, dDim.Render("("+f.Detail+")"))
 }

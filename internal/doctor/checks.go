@@ -453,10 +453,16 @@ func checkDatabase(ctx context.Context, r *Report, opts Options) {
 	}
 	c, err := db.Open(ctx, engine, opts.DSN, db.DefaultOptions())
 	if err != nil {
-		r.add(NewFinding(Critical, "database",
+		f := NewFinding(Critical, "database",
 			fmt.Sprintf("cannot connect to the %s in $NARC_DSN", engine),
 			"check the server is up and the credentials are current: narc db "+string(engine),
-		).WithDetail("%v", err)) // already redacted by internal/db
+		).WithDetail("%v", err) // already redacted by internal/db
+		if x, ok := db.ExplainConnect(err, opts.DSN); ok {
+			f = NewFinding(Critical, "database",
+				fmt.Sprintf("cannot connect to the %s in $NARC_DSN: %s", engine, x.What), x.Fix).
+				WithDetail("%s", x.Detail)
+		}
+		r.add(f)
 		return
 	}
 	defer c.Close()
