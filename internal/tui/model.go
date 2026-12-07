@@ -545,17 +545,9 @@ func ipLess(a, b string) bool {
 	return a < b
 }
 
-// dashIfEmpty turns portsString's "-" into the table's one placeholder, "—".
-func dashIfEmpty(s string) string {
-	if s == "-" {
-		return "—"
-	}
-	return s
-}
-
 func portsString(ports []int) string {
 	if len(ports) == 0 {
-		return "-"
+		return "—"
 	}
 	s := make([]string, len(ports))
 	for i, p := range ports {

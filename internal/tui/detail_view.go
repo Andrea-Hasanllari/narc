@@ -101,7 +101,7 @@ func (m *Model) detailLatencySection() string {
 	line := sparkline(m.detailHist.samples, w)
 	loss := m.detailHist.lossPct(w)
 	last, _ := m.detailHist.last()
-	rtt := "-"
+	rtt := "—"
 	if last.Up {
 		rtt = rttString(last.RTT, 100*time.Microsecond)
 	}
@@ -309,7 +309,7 @@ func (m *Model) detailDiffSection(h scan.Host) string {
 
 func orDash(s string) string {
 	if s == "" {
-		return "-"
+		return "—"
 	}
 	return s
 }

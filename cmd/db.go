@@ -241,7 +241,7 @@ func printReport(r *db.Report, all bool) {
 
 func dur(d time.Duration) string {
 	if d <= 0 {
-		return "-"
+		return "—"
 	}
 	if d < time.Minute {
 		return d.Round(time.Millisecond).String()
@@ -251,7 +251,7 @@ func dur(d time.Duration) string {
 
 func dash(s string) string {
 	if s == "" {
-		return "-"
+		return "—"
 	}
 	return s
 }

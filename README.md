@@ -1357,7 +1357,7 @@ fedora  47 sockets  22:44:05
 PROCESS                     PIDS       SOCKETS  STATES                        TOP PEER          FLAGGED
 python3 [narcleak.service]  224382     12       CLOSE_WAIT 12                 127.0.0.1 (12)    12
 …                                                                                               (the other apps on the host)
-(no owner)                  -          18       FIN_WAIT2 12 · TIME_WAIT 6    127.0.0.1 (12)
+(no owner)                  —          18       FIN_WAIT2 12 · TIME_WAIT 6    127.0.0.1 (12)
 
 12 flagged sockets:
 

@@ -288,7 +288,7 @@ func (m *Model) rowString(i int, cols []col) string {
 		cMAC:    pad(mac, cols[cMAC].w),
 		cVendor: vendor,
 		cRTT:    pad(rtt, cols[cRTT].w),
-		cPorts:  pad(dashIfEmpty(portsString(h.OpenPorts)), cols[cPorts].w),
+		cPorts:  pad(portsString(h.OpenPorts), cols[cPorts].w),
 		cFlags:  m.flagsString(h),
 	})
 }

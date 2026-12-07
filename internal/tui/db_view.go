@@ -279,7 +279,7 @@ func (m *DBModel) pageRows() int {
 
 func fmtDur(d time.Duration) string {
 	if d <= 0 {
-		return "-"
+		return "—"
 	}
 	if d < time.Minute {
 		return d.Round(time.Millisecond).String()

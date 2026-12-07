@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"fmt"
+	"github.com/charmbracelet/x/ansi"
 	"net"
 	"strings"
 	"time"
@@ -286,10 +287,7 @@ func (m *PathModel) render() string {
 		if ph == nil {
 			continue
 		}
-		host := ph.ip
-		if ph.name != "" {
-			host = ph.name + " (" + ph.ip + ")"
-		}
+		host := hopCell(ph.name, ph.ip, hostW)
 		if host == "" {
 			host = cDim.Render("* no answer")
 		}
@@ -310,7 +308,7 @@ func (m *PathModel) render() string {
 		default:
 			lossStr = cRed.Render(pad(lossStr, 5))
 		}
-		last, avg, worst := "-", "-", "-"
+		last, avg, worst := "—", "—", "—"
 		if s, ok := ph.hist.last(); ok && s.Up {
 			last = fmtRTT(s.RTT)
 		}
@@ -387,4 +385,19 @@ func fmtRTT(d time.Duration) string {
 		return fmt.Sprintf("%.1fms", float64(d)/float64(time.Millisecond))
 	}
 	return fmt.Sprintf("%.0fms", float64(d)/float64(time.Millisecond))
+}
+
+// hopCell is a hop's HOST cell: "name (address)" when it fits, else the
+// name alone — a router's name says whose network it is, which a cut-off
+// "mu-in-f100.1e100.net (2a00:1450:4…" no longer did (TUI-10) — and the
+// address alone when there is no name. The address is in `narc path`'s
+// output either way.
+func hopCell(name, ip string, w int) string {
+	switch {
+	case name == "":
+		return ip
+	case ansi.StringWidth(name)+3+ansi.StringWidth(ip) <= w:
+		return name + " (" + ip + ")"
+	}
+	return name
 }

@@ -193,7 +193,7 @@ func printConnsSummary(r *conns.Report) {
 // renderer processes must not widen the table.
 func pidList(pids []int, n int) string {
 	if len(pids) == 0 {
-		return "-"
+		return "—"
 	}
 	parts := make([]string, 0, n+1)
 	for i, p := range pids {
@@ -239,7 +239,7 @@ func topCount(m map[string]int) string {
 		}
 	}
 	if best == "" {
-		return "-"
+		return "—"
 	}
 	if len(m) == 1 {
 		return fmt.Sprintf("%s (%d)", best, n)
@@ -296,7 +296,7 @@ func printSocketTable(all []conns.Socket, flaggedOnly bool) {
 
 func hostPort(ip string, port int) string {
 	if ip == "" && port == 0 {
-		return "-"
+		return "—"
 	}
 	if port == 0 {
 		return ip
@@ -306,7 +306,7 @@ func hostPort(ip string, port int) string {
 
 func pidStr(pid int) string {
 	if pid == 0 {
-		return "-"
+		return "—"
 	}
 	return strconv.Itoa(pid)
 }

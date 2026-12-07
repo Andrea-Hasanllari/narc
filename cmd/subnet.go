@@ -273,7 +273,7 @@ func printSweep(cidr string, hosts []scan.Host, prev *snapshot.Snapshot) {
 	tw := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "IP\tHOSTNAME\tMAC\tVENDOR\tRTT\tPORTS\tFLAGS")
 	for _, h := range hosts {
-		rtt := "-"
+		rtt := "—"
 		if h.ICMP {
 			rtt = rttLabel(h.RTT)
 		}

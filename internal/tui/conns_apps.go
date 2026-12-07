@@ -134,7 +134,7 @@ func (m *ConnsModel) appsTable() string {
 
 func pidsShort(pids []int, w int) string {
 	if len(pids) == 0 {
-		return "-"
+		return "—"
 	}
 	out := ""
 	for i, p := range pids {

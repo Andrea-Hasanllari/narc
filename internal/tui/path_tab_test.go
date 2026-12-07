@@ -81,3 +81,16 @@ func TestPathTargetTakesAPaste(t *testing.T) {
 		t.Errorf("input = %q, want example.com", m.input)
 	}
 }
+
+// TUI-10: a long IPv6 hop shows its name, not a name with half an address.
+func TestHopCell(t *testing.T) {
+	for _, tc := range []struct{ name, ip, want string }{
+		{"router.lan", "192.168.1.254", "router.lan (192.168.1.254)"},
+		{"mu-in-f100.1e100.net", "2a00:1450:4002:416::2004", "mu-in-f100.1e100.net"},
+		{"", "2a00:1450:4002:416::2004", "2a00:1450:4002:416::2004"},
+	} {
+		if got := hopCell(tc.name, tc.ip, 34); got != tc.want {
+			t.Errorf("hopCell(%q, %q) = %q, want %q", tc.name, tc.ip, got, tc.want)
+		}
+	}
+}
