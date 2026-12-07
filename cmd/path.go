@@ -34,7 +34,7 @@ Walks the path to a target and reports three things the other commands can't see
 
   hops        where packets actually go, and where they stop
   path MTU    the largest packet the path carries — and whether anything above
-              it is being dropped *silently*, which hangs connections while
+              it is being dropped silently, which hangs connections while
               every other layer reports perfect health
   resolvers   whether the configured nameservers agree about where the target is
 

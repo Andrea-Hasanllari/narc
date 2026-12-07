@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -285,9 +286,18 @@ func baselineList(args []string) error {
 }
 
 func baselineShow(args []string) error {
+	fs := flag.NewFlagSet("baseline show", flag.ContinueOnError)
+	fs.Usage = func() { baselineUsage(); subFlags(fs) }
+	names, err := parseInterleaved(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(names) > 1 {
+		return usagef("one name at a time — got %s", strings.Join(names, ", "))
+	}
 	name := baseline.DefaultName
-	if len(args) > 0 {
-		name = args[0]
+	if len(names) == 1 {
+		name = names[0]
 	}
 	b, err := baseline.Load(name)
 	if err != nil {
@@ -297,13 +307,19 @@ func baselineShow(args []string) error {
 }
 
 func baselineRemove(args []string) error {
-	if len(args) == 0 {
-		return usagef("need a baseline name: narc baseline rm <name>")
-	}
-	if err := baseline.Remove(args[0]); err != nil {
+	fs := flag.NewFlagSet("baseline rm", flag.ContinueOnError)
+	fs.Usage = func() { baselineUsage(); subFlags(fs) }
+	names, err := parseInterleaved(fs, args)
+	if err != nil {
 		return err
 	}
-	fmt.Printf("%s removed baseline %s\n", dGreen.Render("✓"), args[0])
+	if len(names) != 1 {
+		return usagef("need one baseline name: narc baseline rm <name>")
+	}
+	if err := baseline.Remove(names[0]); err != nil {
+		return err
+	}
+	fmt.Printf("%s removed baseline %s\n", dGreen.Render("✓"), names[0])
 	return nil
 }
 
@@ -461,7 +477,7 @@ func Compare(args []string) error {
 
 Diffs two machines' recorded postures — the working one against the broken one.
 
-This is a *peer* comparison, not a drift comparison, and it suppresses what two
+This is a peer comparison, not a drift comparison, and it suppresses what two
 machines are supposed to disagree about: MAC addresses and error counters. Two
 boxes legitimately have different MACs and different lifetime error totals, and
 reporting those would bury the differences that matter — a service running on
@@ -479,23 +495,27 @@ examples:
   narc compare line3-hmi-good line3-hmi-broken
   narc compare pre-upgrade post-upgrade --json
 
+flags:
 `)
 		printFlags(fs)
 	}
-	if err := parseFlags(fs, args); err != nil {
+	// Flags either side of the names: `narc compare a b --json`, the form
+	// this command's own help shows, used to drop --json and print the table.
+	names, err := parseInterleaved(fs, args)
+	if err != nil {
 		return err
 	}
-	if fs.NArg() < 2 {
+	if len(names) != 2 {
 		fs.Usage()
-		return usagef("need two baseline names")
+		return usagef("need two baseline names (got %d)", len(names))
 	}
 
-	a, err := baseline.Load(fs.Arg(0))
+	a, err := baseline.Load(names[0])
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "narc compare: %v\n", err)
 		return ExitError{Code: 2}
 	}
-	b, err := baseline.Load(fs.Arg(1))
+	b, err := baseline.Load(names[1])
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "narc compare: %v\n", err)
 		return ExitError{Code: 2}

@@ -41,7 +41,7 @@ physical faults they imply:
                    buffer or CPU problem, not a cabling one. Different fix.
   link flap        the link went down and up while narc watched.
 
-narc samples twice and judges the *change*, because a lifetime counter that
+narc samples twice and judges the change, because a lifetime counter that
 stopped moving a year ago looks identical to one moving right now. Totals are
 reported as context, never as the finding.
 
