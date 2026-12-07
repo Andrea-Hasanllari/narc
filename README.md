@@ -655,7 +655,7 @@ narc conflicts
 ```
 
 ```
-narc · conflicts · 14 neighbour(s)   4 sample(s) over 3s
+narc · conflicts · 14 neighbours   4 samples over 3s
 
  1  ✗ CRITICAL  10.9.9.50 is claimed by 2 different devices
       two machines are answering for the same address, so traffic goes to whichever
@@ -672,6 +672,11 @@ narc · conflicts · 14 neighbour(s)   4 sample(s) over 3s
 | **stolen address** | something else answering for an address *this host* owns |
 | **netmask disagreement** | a device on this wire using an address from another network: someone's mask is wrong, or two networks share a segment |
 | **shared MAC** | one device answering for several addresses — usually a router doing proxy ARP, so it's only ever a note |
+
+It reads the ARP cache, which holds only the devices this host has exchanged
+traffic with — on a quiet laptop, just the router. A clean result says how many
+neighbours it covered; sweep first (`narc subnet <CIDR>`) to check the whole
+segment.
 
 It reads the kernel ARP cache, which narc's own sweep populates. **No packets are
 sent.** If the cache is empty there's nothing to check, and narc says so rather

@@ -11,6 +11,7 @@ import (
 
 	"github.com/Andrea-Hasanllari/narc/internal/conflict"
 	"github.com/Andrea-Hasanllari/narc/internal/doctor"
+	"github.com/Andrea-Hasanllari/narc/internal/words"
 )
 
 // Conflicts implements `narc conflicts`: the self-inflicted wounds.
@@ -102,12 +103,19 @@ flags:
 func printConflicts(r *conflict.Report) {
 	fmt.Printf("%s %s %s   %s\n",
 		dTitle.Render("narc"), dDim.Render("· conflicts ·"),
-		dCyan.Render(fmt.Sprintf("%d neighbour(s)", r.Neighbors)),
-		dDim.Render(fmt.Sprintf("%d sample(s) over %s",
-			r.Samples, r.Interval.Round(100*time.Millisecond))))
+		dCyan.Render(words.Count(r.Neighbors, "neighbour")),
+		dDim.Render(fmt.Sprintf("%s over %s",
+			words.Count(r.Samples, "sample"), r.Interval.Round(100*time.Millisecond))))
 
 	if len(r.Findings) == 0 {
-		fmt.Printf("\n%s %s\n", dGreen.Render("✓"), "no address conflicts on this segment")
+		// The check is as wide as the ARP cache, and the cache holds only
+		// the devices this host has exchanged traffic with — one, the
+		// router, on a quiet laptop. "No conflicts on this segment" from
+		// one entry was a clean bill for devices narc never saw.
+		fmt.Printf("\n%s no address conflicts among the %s this host has talked to\n",
+			dGreen.Render("✓"), words.Count(r.Neighbors, "neighbour"))
+		printWrapped("  ", 2, "the ARP cache only holds devices this host has exchanged traffic with; "+
+			"to check the whole segment, fill it with `narc subnet <CIDR>` (sends packets), then run this again", dDim)
 	} else {
 		fmt.Println()
 		for i, f := range r.Findings {

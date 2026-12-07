@@ -18,6 +18,7 @@ import (
 	"github.com/Andrea-Hasanllari/narc/internal/nic"
 	"github.com/Andrea-Hasanllari/narc/internal/platform"
 	"github.com/Andrea-Hasanllari/narc/internal/scan"
+	"github.com/Andrea-Hasanllari/narc/internal/words"
 )
 
 func hostname() string {
@@ -590,7 +591,7 @@ func checkConflicts(ctx context.Context, r *Report, _ Options) {
 			WithDetail("%s (evidence: %s)", f.Detail, f.Evidence))
 	}
 	if found == 0 && rep.Neighbors > 0 {
-		r.ok("%d neighbour(s), no address conflicts", rep.Neighbors)
+		r.ok("no address conflicts among %s in the ARP cache", words.Count(rep.Neighbors, "neighbour"))
 	}
 	for _, s := range rep.Skipped {
 		r.skip("conflict check: %s", s)
