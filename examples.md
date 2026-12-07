@@ -474,10 +474,10 @@ Staged with [`docs/demo/mtuhole.sh`](docs/demo/) (a router whose far side
 receives only 1280 and drops "fragmentation needed"):
 
 ```
-narc · path · 10.99.1.2   5.8s
+narc · path · 10.99.1.2   6.6s
 
-  1   10.99.0.2  50µs
-  2 ✓ 10.99.1.2  20µs
+  1       57µs  10.99.0.2
+  2 ✓     24µs  10.99.1.2
 
 ✗ MTU   packets above 1284 bytes vanish and nothing reports why (interface MTU is 1500) — an ICMP 'fragmentation needed' is being filtered
       → clamp MSS to the path: iptables -t mangle -A FORWARD -p tcp --syn -j TCPMSS --set-mss 1244   (or find the hop filtering ICMP type 3 code 4)

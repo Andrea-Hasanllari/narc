@@ -201,7 +201,8 @@ func printPath(r *path.Report) {
 			fmt.Println(line)
 		}
 		if silent > 0 && r.Reached() {
-			fmt.Printf("\n%s\n", dDim.Render("* a router that doesn't answer probes — common, and harmless when the hops after it do"))
+			fmt.Println()
+			printWrapped(dDim.Render("* "), 2, "a router that doesn't answer probes — common, and harmless when the hops after it do", dDim)
 		}
 		if !r.Reached() {
 			if last, ok := r.LastHop(); ok {

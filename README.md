@@ -511,14 +511,17 @@ route for it), the same path `narc why` walks; `-4` / `-6` pick the other.
 
 ```console
 $ narc path 8.8.8.8
-narc · path · 8.8.8.8   900ms
+narc · path · 8.8.8.8   884ms
 
-  1   _gateway (192.168.1.254)  1.11ms
-  2   198.51.100.32  4.24ms
-  3 *
-  4   172.253.72.111  7.79ms
-  5   108.170.233.57  6.2ms
-  6 ✓ dns.google (8.8.8.8)  5.45ms
+  1     1.81ms  _gateway (192.168.1.254)
+  2     6.07ms  198.51.100.32
+  3          —  * no answer
+  4     6.33ms  172.253.72.111
+  5     6.24ms  108.170.233.57
+  6 ✓   5.48ms  dns.google (8.8.8.8)
+
+* a router that doesn't answer probes — common, and harmless when the hops after
+  it do
 
 ✓ MTU   carries the full 1500-byte interface MTU
 ```
@@ -532,15 +535,15 @@ every other layer — ping, port, TLS, the application — reports perfect healt
 
 ```console
 $ narc path 10.99.1.2
-narc · path · 10.99.1.2   5.8s
+narc · path · 10.99.1.2   6.7s
 
-  1   10.99.0.2  50µs
-  2 ✓ 10.99.1.2  20µs
+  1       60µs  10.99.0.2
+  2 ✓     26µs  10.99.1.2
 
 ✗ MTU   packets above 1284 bytes vanish and nothing reports why (interface MTU
         is 1500) — an ICMP 'fragmentation needed' is being filtered
-      → clamp MSS to the path: iptables -t mangle -A FORWARD -p tcp --syn
-        -j TCPMSS --set-mss 1244   (or find the hop filtering ICMP type 3 code 4)
+      → clamp MSS to the path: iptables -t mangle -A FORWARD -p tcp --syn -j
+        TCPMSS --set-mss 1244 (or find the hop filtering ICMP type 3 code 4)
 ```
 
 Over IPv6 the missing message is "packet too big" (ICMPv6 type 2), and since IPv6
