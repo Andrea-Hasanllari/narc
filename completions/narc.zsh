@@ -37,15 +37,15 @@ _narc() {
     doctor)
       _arguments '--json[print JSON instead of the report]' '--quiet[print only findings — no passed-check summary]' '--timeout[whole-run budget (default 15s)]' '*:arg:_default' ;;
     why)
-      _arguments '--deep[also run nmap -sV for a product/version string (adds seconds; needs nmap)]' '--dsn-file[read the database connection string from this file ("-" for stdin)]' '--every[walk again on this interval, printing only when the answer changes (Ctrl-C stops)]' '--exec[with --every  run this through /bin/sh on each change (the report is on stdin, NARC_WHY_* in the environment)]' '--json[print JSON instead of the walk]' '--no-path[skip the path-MTU probe and the hop walk]' '--no-self[skip the local socket correlation]' '--timeout[whole-walk budget (default 10s)]' '--until-change[with --every  exit at the first change, with the new walk’s status]' '*:arg:_default' ;;
+      _arguments '--deep[also run nmap -sV for a product/version string (adds seconds; needs nmap)]' '--dsn-file[read the database connection string from this file ("-" for stdin)]' '--every[walk again on this interval, printing only when the answer changes (Ctrl-C stops)]' '--exec[with --every\: run this through /bin/sh on each change (the report is on stdin, NARC_WHY_* in the environment)]' '--json[print JSON instead of the walk]' '--no-path[skip the path-MTU probe and the hop walk]' '--no-self[skip the local socket correlation]' '--timeout[whole-walk budget (default 10s)]' '--until-change[with --every\: exit at the first change, with the new walk'\''s status]' '*:arg:_default' ;;
     path)
-      _arguments '-4[walk the name’s IPv4 address]' '-6[walk the name’s IPv6 address]' '--json[print JSON instead of the walk]' '--max-hops[stop after this many hops (default 30)]' '--no-hops[skip the hop walk, probe MTU only]' '--no-mtu[skip the path-MTU probe]' '--no-resolve[don’t reverse-DNS the hops]' '--probe-timeout[per-hop wait (default 800ms)]' '*:arg:_default' ;;
+      _arguments '-4[walk the name'\''s IPv4 address]' '-6[walk the name'\''s IPv6 address]' '--json[print JSON instead of the walk]' '--max-hops[stop after this many hops (default 30)]' '--no-hops[skip the hop walk, probe MTU only]' '--no-mtu[skip the path-MTU probe]' '--no-resolve[don'\''t reverse-DNS the hops]' '--probe-timeout[per-hop wait (default 800ms)]' '*:arg:_default' ;;
     nic)
       _arguments '--all[include loopback and virtual interfaces]' '--interval[time between the two samples; 0 = lifetime totals only (default 2s)]' '--json[print JSON instead of the table]' '*:arg:_default' ;;
     conflicts)
       _arguments '--interval[observation window (default 3s)]' '--json[machine-readable]' '--samples[ARP cache reads across the window (default 4)]' '*:arg:_default' ;;
     subnet)
-      _arguments '-c[max concurrent hosts (default 50)]' '--deadline[with --json  give up after this long and print what was found (exit 124)]' '--json[print JSON to stdout instead of the TUI]' '--max-hosts[refuse a prefix covering more than this many addresses (default 65536)]' '--no-ping[skip ICMP (TCP-only liveness)]' '--no-resolve[skip hostname resolution (NetBIOS/mDNS/DNS)]' '--no-snapshot[don’t record this sweep to disk (see narc snapshots)]' '--ports[TCP ports to probe  numbers and/or set names (default, ot, all)]:set:(default ot all)' '--resolver[DNS server for PTR lookups, e.g. 8.8.8.8 (bypass local/router DNS)]' '--snapshot[with --json  record this sweep, so a scheduled run builds history for narc log and narc diff]' '--timeout[per-probe timeout (default 700ms)]' '*:arg:_default' ;;
+      _arguments '-c[max concurrent hosts (default 50)]' '--deadline[with --json\: give up after this long and print what was found (exit 124)]' '--json[print JSON to stdout instead of the TUI]' '--max-hosts[refuse a prefix covering more than this many addresses (default 65536)]' '--no-ping[skip ICMP (TCP-only liveness)]' '--no-resolve[skip hostname resolution (NetBIOS/mDNS/DNS)]' '--no-snapshot[don'\''t record this sweep to disk (see narc snapshots)]' '--ports[TCP ports to probe\: numbers and/or set names (default, ot, all)]:set:(default ot all)' '--resolver[DNS server for PTR lookups, e.g. 8.8.8.8 (bypass local/router DNS)]' '--snapshot[with --json\: record this sweep, so a scheduled run builds history for narc log and narc diff]' '--timeout[per-probe timeout (default 700ms)]' '*:arg:_default' ;;
     conns)
       _arguments '--all[list every socket instead of the per-process summary]' '--close-wait[flag a process with at least this many CLOSE_WAIT sockets (socket leak) (default 10)]' '--flagged[show only sockets narc flagged as anomalous]' '--interval[refresh interval in --watch mode (default 2s)]' '--json[print JSON to stdout instead of a table]' '--listen[include LISTEN sockets]' '--socket-hog[flag a process holding at least this many sockets (fd/pool leak) (default 200)]' '--syn-recv[flag at least this many total SYN_RECV sockets (accept backlog stall or SYN flood) (default 100)]' '--syn-sent[flag a process with at least this many SYN_SENT sockets (path to the peer broken) (default 20)]' '--time-wait[flag at least this many total TIME_WAIT sockets (ephemeral-port pressure) (default 2000)]' '--timeout[collect timeout (default 5s)]' '--udp[include UDP sockets]' '-w[alias for --watch]' '--watch[live auto-refreshing TUI panel instead of a one-shot]' '*:arg:_default' ;;
     db)
@@ -57,7 +57,7 @@ _narc() {
       if [[ ${words[3]} == list ]]; then _arguments '--json[machine-readable]' '*:arg:_default'; return; fi
       _arguments '*:arg:_default' ;;
     drift)
-      _arguments '--baseline[which baseline to compare against (default default)]' '--json[machine-readable]' '--no-sweep[skip the sweep even if the baseline has one]' '--sweep[re-inventory this CIDR to compare hosts (defaults to the baseline’s own CIDR)]' '*:arg:_default' ;;
+      _arguments '--baseline[which baseline to compare against (default default)]' '--json[machine-readable]' '--no-sweep[skip the sweep even if the baseline has one]' '--sweep[re-inventory this CIDR to compare hosts (defaults to the baseline'\''s own CIDR)]' '*:arg:_default' ;;
     compare)
       _arguments '--json[machine-readable]' '*:arg:_default' ;;
     timeline)
@@ -69,14 +69,14 @@ _narc() {
     bundle)
       _arguments '--no-redact[include addresses and MACs verbatim (credentials are stripped either way)]' '-o[output file (default narc-bundle-<host>-<timestamp>.tar.gz; "-" for stdout)]' '--timeout[whole-run budget (default 30s)]' '*:arg:_default' ;;
     ot)
-      _arguments '--json[machine-readable]' '--pace[minimum gap between devices (default 200ms)]' '--ports[ports to speak to (default  every industrial protocol narc knows)]:set:(default ot all)' '--timeout[per-device budget (default 2s)]' '--yes[confirm you have authorisation to probe this equipment]' '*:arg:_default' ;;
+      _arguments '--json[machine-readable]' '--pace[minimum gap between devices (default 200ms)]' '--ports[ports to speak to (default\: every industrial protocol narc knows)]:set:(default ot all)' '--timeout[per-device budget (default 2s)]' '--yes[confirm you have authorisation to probe this equipment]' '*:arg:_default' ;;
     caps)
       _arguments '--json[print JSON instead of a table]' '*:arg:_default' ;;
     snapshots)
       if (( CURRENT == 3 )); then _values 'subcommand' ls prune purge path; return; fi
       if [[ ${words[3]} == ls ]]; then _arguments '--json[print JSON instead of the table]' '*:arg:_default'; return; fi
-      if [[ ${words[3]} == prune ]]; then _arguments '--cidr[limit to one CIDR, exactly as it was swept (default  all)]' '--dry-run[print what would be deleted and delete nothing]' '--keep[keep this many of the newest snapshots per CIDR (default 20)]' '--older-than[also delete anything older than this, e.g. 720h (0 = off)]' '*:arg:_default'; return; fi
-      if [[ ${words[3]} == purge ]]; then _arguments '--cidr[limit to one CIDR, exactly as it was swept (default  all)]' '--yes[required  confirm the deletion]' '*:arg:_default'; return; fi
+      if [[ ${words[3]} == prune ]]; then _arguments '--cidr[limit to one CIDR, exactly as it was swept (default\: all)]' '--dry-run[print what would be deleted and delete nothing]' '--keep[keep this many of the newest snapshots per CIDR (default 20)]' '--older-than[also delete anything older than this, e.g. 720h (0 = off)]' '*:arg:_default'; return; fi
+      if [[ ${words[3]} == purge ]]; then _arguments '--cidr[limit to one CIDR, exactly as it was swept (default\: all)]' '--yes[required\: confirm the deletion]' '*:arg:_default'; return; fi
       _arguments '--json[print JSON instead of the table]' '*:arg:_default' ;;
   esac
 }

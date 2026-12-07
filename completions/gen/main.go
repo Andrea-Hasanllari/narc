@@ -192,7 +192,11 @@ func zsh(flags map[string][]flagInfo) string {
 func zargs(fs []flagInfo) string {
 	var a []string
 	for _, f := range fs {
-		desc := strings.NewReplacer("[", "(", "]", ")", "'", "’", ":", " ").Replace(f.usage)
+		// Inside [...] only the brackets are special to _arguments; a colon is
+		// escaped to be safe, and zq quotes the apostrophe. Both used to be
+		// replaced ("with --every  run", "don’t"), which loaded in zsh as
+		// text the --help never said.
+		desc := strings.NewReplacer("[", "(", "]", ")", ":", `\:`).Replace(f.usage)
 		spec := dash(f.name) + "[" + desc + "]"
 		if v, ok := flagValues[f.name]; ok {
 			spec += ":set:(" + v + ")"
