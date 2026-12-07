@@ -34,7 +34,7 @@ func OTProbe(args []string) error {
 		yes     = fs.Bool("yes", false, "confirm you have authorisation to probe this equipment")
 	)
 	fs.Usage = func() {
-		fmt.Fprint(os.Stderr, `usage: narc ot <host[,host...]> --yes
+		fmt.Fprint(helpOut, `usage: narc ot <host[,host...]> --yes
 
 Asks industrial devices to identify themselves, and reports what they said.
 
@@ -74,7 +74,7 @@ flags:
 	var positional []string
 	rest := args
 	for {
-		if err := fs.Parse(rest); err != nil {
+		if err := parseFlags(fs, rest); err != nil {
 			return err
 		}
 		if fs.NArg() == 0 {
@@ -85,11 +85,11 @@ flags:
 	}
 	if len(positional) < 1 {
 		fs.Usage()
-		return fmt.Errorf("need at least one host")
+		return usagef("need at least one host")
 	}
 	if !*yes {
 		fs.Usage()
-		return fmt.Errorf("refusing to send anything to industrial equipment without --yes")
+		return usagef("refusing to send anything to industrial equipment without --yes")
 	}
 
 	ports, err := otPorts(*portCsv)
@@ -112,7 +112,7 @@ flags:
 		hosts = append(hosts, t.Host)
 	}
 	if len(hosts) == 0 {
-		return fmt.Errorf("no hosts given")
+		return usagef("no hosts given")
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -182,10 +182,10 @@ func otPorts(csv string) ([]int, error) {
 		}
 		n, err := strconv.Atoi(tok)
 		if err != nil {
-			return nil, fmt.Errorf("invalid port %q", tok)
+			return nil, usagef("invalid port %q", tok)
 		}
 		if _, ok := otprobe.Supported(n); !ok {
-			return nil, fmt.Errorf("narc has no read-only probe for port %d — it speaks %v", n, otprobe.SupportedPorts())
+			return nil, usagef("narc has no read-only probe for port %d — it speaks %v", n, otprobe.SupportedPorts())
 		}
 		out = append(out, n)
 	}

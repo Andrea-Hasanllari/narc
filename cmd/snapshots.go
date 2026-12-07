@@ -35,12 +35,12 @@ func Snapshots(args []string) error {
 		return nil
 	default:
 		snapshotsUsage()
-		return fmt.Errorf("unknown subcommand %q", sub)
+		return usagef("unknown subcommand %q", sub)
 	}
 }
 
 func snapshotsUsage() {
-	fmt.Fprintf(os.Stderr, `usage: narc snapshots [ls|prune|purge|path] [flags]
+	fmt.Fprintf(helpOut, `usage: narc snapshots [ls|prune|purge|path] [flags]
 
 narc stores one sweep per file under the directory `+"`narc snapshots path`"+` prints,
 so it can tell you what changed since you were last on a network. Those files
@@ -59,7 +59,7 @@ contain hostnames and MAC addresses of the network that was swept.
 func snapshotsList(args []string) error {
 	fs := flag.NewFlagSet("snapshots ls", flag.ContinueOnError)
 	fs.Usage = func() { snapshotsUsage(); subFlags(fs) }
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
 
@@ -96,11 +96,11 @@ func snapshotsPrune(args []string) error {
 		dryRun    = fs.Bool("dry-run", false, "print what would be deleted and delete nothing")
 	)
 	fs.Usage = func() { snapshotsUsage(); subFlags(fs) }
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
 	if *keep < 0 {
-		return fmt.Errorf("--keep cannot be negative (use `narc snapshots purge` to delete everything)")
+		return usagef("--keep cannot be negative (use `narc snapshots purge` to delete everything)")
 	}
 
 	if *dryRun {
@@ -141,7 +141,7 @@ func snapshotsPurge(args []string) error {
 		yes  = fs.Bool("yes", false, "required: confirm the deletion")
 	)
 	fs.Usage = func() { snapshotsUsage(); subFlags(fs) }
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
 	// Purge is unrecoverable and takes the "latest" pointers with it, so the
@@ -152,7 +152,7 @@ func snapshotsPurge(args []string) error {
 		if *cidr != "" {
 			scope = *cidr
 		}
-		return fmt.Errorf("purge deletes all stored snapshots for %s and cannot be undone; re-run with --yes", scope)
+		return usagef("purge deletes all stored snapshots for %s and cannot be undone; re-run with --yes", scope)
 	}
 
 	removed, freed, err := snapshot.Purge(*cidr)

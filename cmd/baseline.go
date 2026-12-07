@@ -20,7 +20,12 @@ import (
 func Baseline(args []string) error {
 	if len(args) == 0 {
 		baselineUsage()
-		return fmt.Errorf("need a subcommand")
+		return usagef("need a subcommand: save, list, show or rm")
+	}
+	if isHelpArg(args[0]) {
+		HelpRequested()
+		baselineUsage()
+		return flag.ErrHelp
 	}
 	switch args[0] {
 	case "save":
@@ -33,12 +38,12 @@ func Baseline(args []string) error {
 		return baselineShow(args[1:])
 	default:
 		baselineUsage()
-		return fmt.Errorf("unknown subcommand %q", args[0])
+		return usagef("unknown subcommand %q", args[0])
 	}
 }
 
 func baselineUsage() {
-	fmt.Fprint(os.Stderr, `usage: narc baseline <save|list|show|rm>
+	fmt.Fprint(helpOut, `usage: narc baseline <save|list|show|rm>
 
 Records what this machine's network posture looks like while it is known good,
 so `+"`narc drift`"+` can later say what changed.
@@ -89,7 +94,7 @@ func baselineSave(args []string) error {
 	// *this* machine's network and then be silently attached to the remote
 	// host's baseline, which is a wrong answer rather than a missing one.
 	if *host != "" && *sweep != "" {
-		return fmt.Errorf("--sweep cannot be combined with --host: the sweep would run from this "+
+		return usagef("--sweep cannot be combined with --host: the sweep would run from this "+
 			"machine, not from %s. Run `narc baseline save --sweep %s` on that host instead",
 			*host, *sweep)
 	}
@@ -241,7 +246,7 @@ func baselineList(args []string) error {
 	fs := flag.NewFlagSet("baseline list", flag.ContinueOnError)
 	jsonOut := fs.Bool("json", false, "machine-readable")
 	fs.Usage = func() { baselineUsage(); subFlags(fs) }
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
 	entries, err := baseline.List()
@@ -287,7 +292,7 @@ func baselineShow(args []string) error {
 
 func baselineRemove(args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("need a baseline name: narc baseline rm <name>")
+		return usagef("need a baseline name: narc baseline rm <name>")
 	}
 	if err := baseline.Remove(args[0]); err != nil {
 		return err
@@ -306,7 +311,7 @@ func Drift(args []string) error {
 		jsonOut = fs.Bool("json", false, "machine-readable")
 	)
 	fs.Usage = func() {
-		fmt.Fprint(os.Stderr, `usage: narc drift [name]
+		fmt.Fprint(helpOut, `usage: narc drift [name]
 
 Compares this machine against a baseline taken while it was known good, and
 reports what appeared, what vanished, and what changed identity.
@@ -446,7 +451,7 @@ func Compare(args []string) error {
 	fs := flag.NewFlagSet("compare", flag.ContinueOnError)
 	jsonOut := fs.Bool("json", false, "machine-readable")
 	fs.Usage = func() {
-		fmt.Fprint(os.Stderr, `usage: narc compare <baseline-a> <baseline-b>
+		fmt.Fprint(helpOut, `usage: narc compare <baseline-a> <baseline-b>
 
 Diffs two machines' recorded postures — the working one against the broken one.
 
@@ -469,12 +474,12 @@ examples:
 `)
 		printFlags(fs)
 	}
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
 	if fs.NArg() < 2 {
 		fs.Usage()
-		return fmt.Errorf("need two baseline names")
+		return usagef("need two baseline names")
 	}
 
 	a, err := baseline.Load(fs.Arg(0))

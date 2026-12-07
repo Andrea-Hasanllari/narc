@@ -22,7 +22,7 @@ func Conflicts(args []string) error {
 		samples  = fs.Int("samples", 4, "ARP cache reads across the window")
 	)
 	fs.Usage = func() {
-		fmt.Fprint(os.Stderr, `usage: narc conflicts
+		fmt.Fprint(helpOut, `usage: narc conflicts
 
 Finds the failures that present as "it's intermittent" and never point at their
 own cause:
@@ -58,7 +58,7 @@ flags:
 `)
 		printFlags(fs)
 	}
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
 

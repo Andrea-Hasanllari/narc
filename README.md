@@ -216,8 +216,8 @@ leave it open on a screen to catch the fault that comes and goes.
 
 Inside a tab its own keys still work: the Hosts keys are under
 [Keys](#keys-tui), the Conns keys under [`--watch` panels](#keys---watch-panels).
-Piped or redirected, bare `narc` prints the usage instead and exits 2, so a
-script never starts a full-screen program by accident.
+Piped or redirected, bare `narc` prints the usage instead and exits 64 (a usage
+error), so a script never starts a full-screen program by accident.
 
 ---
 

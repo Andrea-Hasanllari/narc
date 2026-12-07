@@ -91,6 +91,15 @@ may still change; anything that would break a script is called out explicitly.
 
 ### Notes on behaviour that surprises people
 
+- **A wrong command line exits 64**, never 1 or 2: an unknown flag, command or
+  subcommand, a missing argument, contradicting flags. 1 and 2 are verdicts
+  (`doctor`'s warnings and critical, `why`'s degraded and broken), and a cron job
+  with a typo'd flag must not report a degraded network. The mistake is one line
+  on stderr with a pointer to `--help`.
+- **Help goes to stdout when you ask for it** (`-h`, `--help`, `narc help <cmd>`),
+  so it pipes into `less` and `grep`. Usage printed because of a mistake stays on
+  stderr.
+
 - **`CHANGED` means identity or exposure** — ports, MAC, hostname. Never
   reachability: a host that stops answering is `GONE`, a different fact.
 - **`--json` records nothing by default.** Pass `--snapshot` when a scheduled run

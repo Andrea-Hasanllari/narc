@@ -4,10 +4,74 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"sort"
 	"strings"
 )
+
+// ExitUsage is the exit status for a mistake in how narc was called (sysexits'
+// EX_USAGE). It is deliberately none of the verdict codes: doctor's 1 means
+// "warnings" and why's 2 means "broken", and a cron job with a typo'd flag used
+// to report a degraded network every night.
+const ExitUsage = 64
+
+// UsageError is a mistake in how narc was called: an unknown flag, a missing or
+// extra argument, flags that contradict each other. main prints it on one line,
+// points at the command's --help, and exits ExitUsage.
+type UsageError struct{ Err error }
+
+func (e UsageError) Error() string { return e.Err.Error() }
+func (e UsageError) Unwrap() error { return e.Err }
+
+// usagef builds a UsageError.
+func usagef(format string, a ...any) error {
+	return UsageError{fmt.Errorf(format, a...)}
+}
+
+// helpOut is where usage text goes. Help that was asked for (-h, --help,
+// `narc help <cmd>`) is the command's output, so it goes to stdout and
+// `narc why --help | less` works; usage printed alongside a mistake stays on
+// stderr with the mistake.
+var helpOut io.Writer = os.Stderr
+
+// HelpRequested sends usage text to stdout. main calls it for `narc help` and
+// `narc --help`; parseFlags calls it when a command's flags ask for help.
+func HelpRequested() { helpOut = os.Stdout }
+
+// isHelpArg reports whether a is one of the spellings of "help" the flag
+// package accepts.
+func isHelpArg(a string) bool {
+	switch a {
+	case "-h", "-help", "--help", "--h":
+		return true
+	}
+	return false
+}
+
+// parseFlags is fs.Parse with narc's two rules for usage text. Asked for, it
+// goes to stdout. On a mistake it is not printed at all: the flag package
+// would print the error, then the whole usage, and main would print the error
+// again underneath — forty lines to say "no such flag". main prints the one
+// line and the --help pointer instead.
+func parseFlags(fs *flag.FlagSet, args []string) error {
+	usage := fs.Usage
+	fs.Usage = func() {}
+	fs.SetOutput(io.Discard)
+	err := fs.Parse(args)
+	fs.Usage = usage
+	switch {
+	case errors.Is(err, flag.ErrHelp):
+		HelpRequested()
+		if usage != nil {
+			usage()
+		}
+		return err
+	case err != nil:
+		return UsageError{err}
+	}
+	return nil
+}
 
 // printFlags lists a command's flags the way narc's own documentation writes
 // them: two dashes, one aligned column, defaults in parentheses.
@@ -38,7 +102,7 @@ func printFlags(fs *flag.FlagSet) {
 		}
 	})
 	for _, r := range rows {
-		fmt.Fprintf(os.Stderr, "  %-*s  %s\n", width, r.left, r.usage)
+		fmt.Fprintf(helpOut, "  %-*s  %s\n", width, r.left, r.usage)
 	}
 }
 
@@ -100,7 +164,7 @@ func parseInterleaved(fs *flag.FlagSet, args []string) ([]string, error) {
 	var positional []string
 	rest := args
 	for {
-		if err := fs.Parse(rest); err != nil {
+		if err := parseFlags(fs, rest); err != nil {
 			return nil, err
 		}
 		if fs.NArg() == 0 {
@@ -123,9 +187,9 @@ func nameArg(positional []string, fs *flag.FlagSet, flagName string) (string, er
 	case len(positional) == 0:
 		return v, nil
 	case len(positional) > 1:
-		return "", fmt.Errorf("one name at a time — got %s", strings.Join(positional, ", "))
+		return "", usagef("one name at a time — got %s", strings.Join(positional, ", "))
 	case set && positional[0] != v:
-		return "", fmt.Errorf("two names given: %q and --%s %q — pick one", positional[0], flagName, v)
+		return "", usagef("two names given: %q and --%s %q — pick one", positional[0], flagName, v)
 	}
 	return positional[0], nil
 }
@@ -156,7 +220,7 @@ func rejectIgnoredFlags(fs *flag.FlagSet, mode string, ignored map[string]string
 		return nil
 	}
 	// main prints "narc: %v"; the continuation lines indent under that prefix.
-	return errors.New(strings.Join(msgs, "\n      "))
+	return UsageError{errors.New(strings.Join(msgs, "\n      "))}
 }
 
 // atLeastOne rejects a threshold of zero or less. Every conns threshold is a
@@ -165,7 +229,7 @@ func rejectIgnoredFlags(fs *flag.FlagSet, mode string, ignored map[string]string
 // same as no report at all.
 func atLeastOne(name string, v int) error {
 	if v < 1 {
-		return fmt.Errorf("--%s must be at least 1 (got %d): it is a count to flag at or above, so anything lower flags every process", name, v)
+		return usagef("--%s must be at least 1 (got %d): it is a count to flag at or above, so anything lower flags every process", name, v)
 	}
 	return nil
 }
@@ -179,6 +243,6 @@ func subFlags(fs *flag.FlagSet) {
 	if !has {
 		return
 	}
-	fmt.Fprintf(os.Stderr, "flags for %s:\n", fs.Name())
+	fmt.Fprintf(helpOut, "flags for %s:\n", fs.Name())
 	printFlags(fs)
 }

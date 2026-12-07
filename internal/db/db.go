@@ -34,9 +34,11 @@ func ParseEngine(s string) (Engine, error) {
 	case "mssql", "sqlserver", "sql-server":
 		return MSSQL, nil
 	case "oracle", "ora", "oracledb":
-		return Oracle, nil
+		// Refused here rather than after the connection-string warning: the
+		// collector is a stub, and saying so first saves pasting a DSN for it.
+		return "", fmt.Errorf("narc has no Oracle collector yet — it speaks pg, mysql and mssql")
 	default:
-		return "", fmt.Errorf("unknown engine %q (want pg|mysql|mssql|oracle)", s)
+		return "", fmt.Errorf("unknown engine %q (want pg|mysql|mssql)", s)
 	}
 }
 

@@ -5,7 +5,6 @@ import (
 	"flag"
 	"fmt"
 	"net"
-	"os"
 	"strings"
 	"time"
 
@@ -28,7 +27,7 @@ func Path(args []string) error {
 		only6     = fs.Bool("6", false, "walk the name's IPv6 address")
 	)
 	fs.Usage = func() {
-		fmt.Fprintf(os.Stderr, `usage: narc path <host[:port]>
+		fmt.Fprintf(helpOut, `usage: narc path <host[:port]>
 
 Walks the path to a target and reports three things the other commands can't see:
 
@@ -60,7 +59,7 @@ flags:
 	var positional []string
 	rest := args
 	for {
-		if err := fs.Parse(rest); err != nil {
+		if err := parseFlags(fs, rest); err != nil {
 			return err
 		}
 		if fs.NArg() == 0 {
@@ -71,7 +70,7 @@ flags:
 	}
 	if len(positional) < 1 {
 		fs.Usage()
-		return fmt.Errorf("need a target, e.g. `narc path db-prod.corp.lan`")
+		return usagef("need a target, e.g. `narc path db-prod.corp.lan`")
 	}
 
 	// Accept the same target grammar as `narc why` so the two are interchangeable
@@ -81,7 +80,7 @@ flags:
 		return err
 	}
 	if *only4 && *only6 {
-		return fmt.Errorf("-4 and -6 together: pick one family")
+		return usagef("-4 and -6 together: pick one family")
 	}
 	ip := target.Host
 	if !target.IsAddr {

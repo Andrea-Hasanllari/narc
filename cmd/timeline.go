@@ -27,7 +27,7 @@ func Log(args []string) error {
 		full    = fs.Bool("full", false, "list every changed host, not just the counts")
 	)
 	fs.Usage = func() {
-		fmt.Fprintf(os.Stderr, `usage: narc log <CIDR> [flags]
+		fmt.Fprintf(helpOut, `usage: narc log <CIDR> [flags]
 
 The stored sweeps for one network, newest first, each showing what changed since
 the sweep before it. Use `+"`narc diff`"+` to see any two in detail.
@@ -133,7 +133,7 @@ func Diff(args []string) error {
 	fs := flag.NewFlagSet("diff", flag.ContinueOnError)
 	jsonOut := fs.Bool("json", false, "print JSON instead of the diff")
 	fs.Usage = func() {
-		fmt.Fprintf(os.Stderr, `usage: narc diff <CIDR> [<from> [<to>]]
+		fmt.Fprintf(helpOut, `usage: narc diff <CIDR> [<from> [<to>]]
 
 The difference between two stored sweeps of one network. Defaults to the two
 most recent, which is the common case.
@@ -161,7 +161,7 @@ flags:
 	var positional []string
 	rest := args
 	for {
-		if err := fs.Parse(rest); err != nil {
+		if err := parseFlags(fs, rest); err != nil {
 			return err
 		}
 		if fs.NArg() == 0 {
@@ -172,10 +172,10 @@ flags:
 	}
 	if len(positional) < 1 {
 		fs.Usage()
-		return fmt.Errorf("need a CIDR, e.g. `narc diff 192.168.1.0/24`")
+		return usagef("need a CIDR, e.g. `narc diff 192.168.1.0/24`")
 	}
 	if len(positional) > 3 {
-		return fmt.Errorf("at most a CIDR and two sweeps (got %s)", strings.Join(positional, " "))
+		return usagef("at most a CIDR and two sweeps (got %s)", strings.Join(positional, " "))
 	}
 	cidr := positional[0]
 	fromSel, toSel := "prev", "latest"
@@ -315,7 +315,7 @@ func oneArg(fs *flag.FlagSet, args []string, want string) (string, error) {
 	var positional []string
 	rest := args
 	for {
-		if err := fs.Parse(rest); err != nil {
+		if err := parseFlags(fs, rest); err != nil {
 			return "", err
 		}
 		if fs.NArg() == 0 {
@@ -326,7 +326,7 @@ func oneArg(fs *flag.FlagSet, args []string, want string) (string, error) {
 	}
 	if len(positional) != 1 {
 		fs.Usage()
-		return "", fmt.Errorf("need %s", want)
+		return "", usagef("need %s", want)
 	}
 	return positional[0], nil
 }
@@ -353,7 +353,7 @@ func Timeline(args []string) error {
 		limit   = fs.Int("limit", 30, "show at most this many events")
 	)
 	fs.Usage = func() {
-		fmt.Fprint(os.Stderr, `usage: narc timeline [flags]
+		fmt.Fprint(helpOut, `usage: narc timeline [flags]
 
 Every dated thing narc has recorded, newest first, on one axis: sweeps of every
 network and every baseline taken.
@@ -372,7 +372,7 @@ flags:
 `)
 		printFlags(fs)
 	}
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
 

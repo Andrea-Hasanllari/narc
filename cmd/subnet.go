@@ -39,7 +39,7 @@ func Subnet(args []string) error {
 		deadline    = fs.Duration("deadline", 0, "with --json: give up after this long and print what was found (exit 124)")
 	)
 	fs.Usage = func() {
-		fmt.Fprint(os.Stderr, `usage: narc subnet [flags] <CIDR|IP>
+		fmt.Fprint(helpOut, `usage: narc subnet [flags] <CIDR|IP>
 
 Live L2/L3 sweep: who is on this network, what is answering, and what changed
 since the last sweep of it.
@@ -71,7 +71,7 @@ flags:
 	var positional []string
 	rest := args
 	for {
-		if err := fs.Parse(rest); err != nil {
+		if err := parseFlags(fs, rest); err != nil {
 			return err
 		}
 		if fs.NArg() == 0 {
@@ -82,7 +82,7 @@ flags:
 	}
 	if len(positional) < 1 {
 		fs.Usage()
-		return fmt.Errorf("missing CIDR/IP argument")
+		return usagef("missing CIDR/IP argument")
 	}
 	cidr := positional[0]
 
@@ -114,14 +114,14 @@ flags:
 	// leaking out as narc's answer to a perfectly reasonable command.
 	if !*jsonOut && !stdoutIsTTY() {
 		if *snapshot && *noSnapshot {
-			return fmt.Errorf("--snapshot and --no-snapshot contradict each other")
+			return usagef("--snapshot and --no-snapshot contradict each other")
 		}
 		return runBatch(cidr, opts, *deadline, *snapshot, false)
 	}
 
 	if *jsonOut {
 		if *snapshot && *noSnapshot {
-			return fmt.Errorf("--snapshot and --no-snapshot contradict each other")
+			return usagef("--snapshot and --no-snapshot contradict each other")
 		}
 		if err := rejectIgnoredFlags(fs, "--json", map[string]string{
 			"no-snapshot": "--json doesn't write one unless you pass --snapshot; by default it prints the sweep and touches no state",
@@ -132,7 +132,7 @@ flags:
 	}
 
 	if *snapshot {
-		return fmt.Errorf("--snapshot is only meaningful for a batch run (--json, or output to a pipe); the panel records every sweep already " +
+		return usagef("--snapshot is only meaningful for a batch run (--json, or output to a pipe); the panel records every sweep already " +
 			"(use --no-snapshot to suppress that)")
 	}
 
@@ -346,7 +346,7 @@ func parsePorts(csv string) ([]int, error) {
 		}
 		n, err := strconv.Atoi(p)
 		if err != nil || n < 1 || n > 65535 {
-			return nil, fmt.Errorf("invalid port %q (want a number 1-65535, or a set name: default, ot, all)", p)
+			return nil, usagef("invalid port %q (want a number 1-65535, or a set name: default, ot, all)", p)
 		}
 		add(n)
 	}

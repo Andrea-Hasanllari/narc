@@ -44,12 +44,12 @@ func Conns(args []string) error {
 		interval   = fs.Duration("interval", 2*time.Second, "refresh interval in --watch mode")
 	)
 	fs.Usage = func() {
-		fmt.Fprintf(os.Stderr, "usage: narc conns [flags]   (--watch for a live panel)\n\n"+
+		fmt.Fprintf(helpOut, "usage: narc conns [flags]   (--watch for a live panel)\n\n"+
 			"Read-only. narc reports and prints remediation commands; it never kills\n"+
 			"a socket or restarts a service.\n\nflags:\n")
 		printFlags(fs)
 	}
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
 

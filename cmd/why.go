@@ -35,7 +35,7 @@ func Why(args []string) error {
 		hook    = fs.String("exec", "", "with --every: run this through /bin/sh on each change (the report is on stdin, NARC_WHY_* in the environment)")
 	)
 	fs.Usage = func() {
-		fmt.Fprintf(os.Stderr, `usage: narc why <host[:port]>
+		fmt.Fprintf(helpOut, `usage: narc why <host[:port]>
 
 Walks one destination layer by layer — name, route, port, TLS, application,
 dependency — and ends in a single sentence naming the layer that broke. Also
@@ -78,15 +78,15 @@ flags:
 	}
 	if len(positional) < 1 {
 		fs.Usage()
-		return fmt.Errorf("need a target, e.g. `narc why db-prod:5432`")
+		return usagef("need a target, e.g. `narc why db-prod:5432`")
 	}
 	if len(positional) > 1 {
-		return fmt.Errorf("one target at a time (got %d: %s)", len(positional), strings.Join(positional, " "))
+		return usagef("one target at a time (got %d: %s)", len(positional), strings.Join(positional, " "))
 	}
 
 	target, err := why.ParseTarget(positional[0])
 	if err != nil {
-		return err
+		return UsageError{err}
 	}
 
 	opts := why.DefaultOptions()

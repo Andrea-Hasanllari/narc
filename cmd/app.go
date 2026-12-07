@@ -20,7 +20,7 @@ func App(args []string) error {
 	fs := flag.NewFlagSet("ui", flag.ContinueOnError)
 	every := fs.Duration("every", 30*time.Second, "how often the Doctor tab re-checks")
 	fs.Usage = func() {
-		fmt.Fprint(os.Stderr, `usage: narc [ui] [--every 30s]
+		fmt.Fprint(helpOut, `usage: narc [ui] [--every 30s]
 
 The live console. Opens on Doctor, which re-runs every --every and logs
 each finding the moment it appears or clears — leave it open to catch an
@@ -35,14 +35,14 @@ flags:
 `)
 		printFlags(fs)
 	}
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
 	if !stdoutIsTTY() {
 		return needTTY("narc ui", "run `narc doctor` for a one-shot report, or `narc help` for the commands")
 	}
 	if *every < 5*time.Second {
-		return fmt.Errorf("--every %s is too often: doctor takes about a second and sends probes; 5s is the floor", *every)
+		return usagef("--every %s is too often: doctor takes about a second and sends probes; 5s is the floor", *every)
 	}
 
 	c, err := conns.Local(conns.DefaultOptions())

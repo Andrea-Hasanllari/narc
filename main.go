@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 
 	"github.com/Andrea-Hasanllari/narc/cmd"
@@ -44,12 +45,12 @@ var commands = map[string]func([]string) error{
 func main() {
 	if len(os.Args) < 2 {
 		// On a terminal, bare `narc` is the live console. Anywhere else —
-		// a script, a pipe — it is still the usage, and still exit 2.
+		// a script, a pipe — it is the usage on stderr, and a usage error.
 		if fi, err := os.Stdout.Stat(); err == nil && fi.Mode()&os.ModeCharDevice != 0 {
 			os.Args = append(os.Args, "ui")
 		} else {
-			usage()
-			os.Exit(2)
+			usage(os.Stderr)
+			os.Exit(cmd.ExitUsage)
 		}
 	}
 
@@ -63,9 +64,11 @@ func main() {
 		fmt.Printf("narc %s\n", version)
 		return
 	case "help", "-h", "--help":
+		// Help that was asked for is output: stdout, so it pipes into less.
 		// `narc help why` is the same question as `narc why --help`.
+		cmd.HelpRequested()
 		if len(args) == 0 {
-			usage()
+			usage(os.Stdout)
 			return
 		}
 		name, args = args[0], []string{"--help"}
@@ -78,7 +81,7 @@ func main() {
 			fmt.Fprintf(os.Stderr, " — did you mean %q?", guess)
 		}
 		fmt.Fprint(os.Stderr, "\n      run `narc help` for the list\n")
-		os.Exit(2)
+		os.Exit(cmd.ExitUsage)
 	}
 	err := run(args)
 
@@ -95,6 +98,13 @@ func main() {
 	if errors.As(err, &exit) {
 		os.Exit(exit.Code)
 	}
+	// A mistake in the command line: one line, where to look, and an exit
+	// status no verdict uses, so cron can't read a typo as "warnings".
+	var bad cmd.UsageError
+	if errors.As(err, &bad) {
+		fmt.Fprintf(os.Stderr, "narc %s: %v\n      see `narc %s --help`\n", name, err, name)
+		os.Exit(cmd.ExitUsage)
+	}
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "narc: %v\n", err)
 		os.Exit(1)
@@ -109,8 +119,8 @@ func commandNames() []string {
 	return names
 }
 
-func usage() {
-	fmt.Fprint(os.Stderr, `narc — Network Analysis & Reconnaissance Console
+func usage(w io.Writer) {
+	fmt.Fprint(w, `narc — Network Analysis & Reconnaissance Console
 
 usage: narc <command> [args]
 

@@ -26,7 +26,7 @@ func Nic(args []string) error {
 		all      = fs.Bool("all", false, "include loopback and virtual interfaces")
 	)
 	fs.Usage = func() {
-		fmt.Fprintf(os.Stderr, `usage: narc nic
+		fmt.Fprintf(helpOut, `usage: narc nic
 
 Reads the interface counters underneath every other narc command and names the
 physical faults they imply:
@@ -58,7 +58,7 @@ flags:
 `)
 		printFlags(fs)
 	}
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
 

@@ -33,7 +33,7 @@ func DB(args []string) error {
 		dsnFile    = fs.String("dsn-file", "", "read the connection string from this file (\"-\" for stdin)")
 	)
 	fs.Usage = func() {
-		fmt.Fprintf(os.Stderr, "usage: narc db <pg|mysql|mssql|oracle> [conn] [flags]\n\n"+
+		fmt.Fprintf(helpOut, "usage: narc db <pg|mysql|mssql> [conn] [flags]\n\n"+
 			"The connection string is read from, in order of preference:\n"+
 			"  --dsn-file <path>   a file, or \"-\" for stdin\n"+
 			"  $NARC_DSN           an environment variable\n"+
@@ -50,7 +50,7 @@ func DB(args []string) error {
 	var positional []string
 	rest := args
 	for {
-		if err := fs.Parse(rest); err != nil {
+		if err := parseFlags(fs, rest); err != nil {
 			return err
 		}
 		if fs.NArg() == 0 {
@@ -61,12 +61,12 @@ func DB(args []string) error {
 	}
 	if len(positional) < 1 {
 		fs.Usage()
-		return fmt.Errorf("need an engine (pg|mysql|mssql)")
+		return usagef("need an engine (pg|mysql|mssql)")
 	}
 
 	engine, err := db.ParseEngine(positional[0])
 	if err != nil {
-		return err
+		return UsageError{err}
 	}
 	// Before resolving a DSN or opening anything: a command line that can't be
 	// honoured should fail on the command line, not after it has read a

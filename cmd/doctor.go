@@ -47,14 +47,14 @@ func Doctor(args []string) error {
 		quiet   = fs.Bool("quiet", false, "print only findings — no passed-check summary")
 	)
 	fs.Usage = func() {
-		fmt.Fprintf(os.Stderr, "usage: narc doctor [flags]\n\n"+
+		fmt.Fprintf(helpOut, "usage: narc doctor [flags]\n\n"+
 			"Triage this host and its network, ranked worst-first, with a fix for\n"+
 			"each finding. Read-only: narc never changes anything.\n\n"+
 			"Set $NARC_DSN to fold database health into the same verdict.\n\n"+
 			"exit status: 0 clean · 1 warnings · 2 critical\n\nflags:\n")
 		printFlags(fs)
 	}
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
 

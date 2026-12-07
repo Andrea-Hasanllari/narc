@@ -29,7 +29,7 @@ func Bundle(args []string) error {
 		timeout  = fs.Duration("timeout", 30*time.Second, "whole-run budget")
 	)
 	fs.Usage = func() {
-		fmt.Fprintf(os.Stderr, `usage: narc bundle [-o file]
+		fmt.Fprintf(helpOut, `usage: narc bundle [-o file]
 
 Collects everything narc can determine about this machine and writes it to a
 single compressed file — for the case narc was built for and can't finish alone:
@@ -65,7 +65,7 @@ flags:
 `)
 		printFlags(fs)
 	}
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
 

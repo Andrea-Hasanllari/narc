@@ -37,12 +37,12 @@ const minEvery = time.Second
 func (w watchSpec) validate() error {
 	if w.every == 0 {
 		if w.untilChange || w.exec != "" {
-			return fmt.Errorf("--until-change and --exec need --every, e.g. --every 30s")
+			return usagef("--until-change and --exec need --every, e.g. --every 30s")
 		}
 		return nil
 	}
 	if w.every < minEvery {
-		return fmt.Errorf("--every %s is too often; %s at least", w.every, minEvery)
+		return usagef("--every %s is too often; %s at least", w.every, minEvery)
 	}
 	return nil
 }

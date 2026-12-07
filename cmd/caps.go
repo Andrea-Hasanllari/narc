@@ -16,12 +16,12 @@ func Caps(args []string) error {
 	fs := flag.NewFlagSet("caps", flag.ContinueOnError)
 	jsonOut := fs.Bool("json", false, "print JSON instead of a table")
 	fs.Usage = func() {
-		fmt.Fprintf(os.Stderr, "usage: narc caps [--json]\n\n"+
+		fmt.Fprintf(helpOut, "usage: narc caps [--json]\n\n"+
 			"Reports every OS- or dependency-gated facility narc uses and whether\n"+
 			"this host provides it. Linux is the supported target.\n\nflags:\n")
 		printFlags(fs)
 	}
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
 

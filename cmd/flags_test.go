@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"errors"
 	"flag"
 	"io"
 	"os"
@@ -285,5 +286,43 @@ func TestFlagUsageHasNoBackquotes(t *testing.T) {
 				t.Errorf("%s:%d: a backquote in a flag's usage becomes its argument name in --help", f, i+1)
 			}
 		}
+	}
+}
+
+// F35/F36: a typo'd flag is a UsageError (main exits 64, never a verdict code)
+// and prints no usage; asked-for help goes to stdout.
+func TestParseFlagsUsageContract(t *testing.T) {
+	defer func() { helpOut = os.Stderr }()
+
+	newFS := func(printed *int) *flag.FlagSet {
+		fs := flag.NewFlagSet("t", flag.ContinueOnError)
+		fs.Bool("json", false, "")
+		fs.Usage = func() { *printed++ }
+		return fs
+	}
+
+	var printed int
+	err := parseFlags(newFS(&printed), []string{"--jsn"})
+	var ue UsageError
+	if !errors.As(err, &ue) {
+		t.Fatalf("unknown flag: got %v, want a UsageError", err)
+	}
+	if printed != 0 {
+		t.Errorf("unknown flag printed the usage %d time(s); main prints one line instead", printed)
+	}
+	if helpOut != os.Stderr {
+		t.Errorf("a mistake moved usage output to stdout")
+	}
+
+	printed = 0
+	err = parseFlags(newFS(&printed), []string{"--help"})
+	if !errors.Is(err, flag.ErrHelp) {
+		t.Fatalf("--help: got %v, want flag.ErrHelp", err)
+	}
+	if printed != 1 {
+		t.Errorf("--help printed the usage %d time(s), want 1", printed)
+	}
+	if helpOut != os.Stdout {
+		t.Errorf("asked-for help is not on stdout")
 	}
 }
