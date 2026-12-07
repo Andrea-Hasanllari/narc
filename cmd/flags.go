@@ -219,7 +219,7 @@ func rejectIgnoredFlags(fs *flag.FlagSet, mode string, ignored map[string]string
 	if len(msgs) == 0 {
 		return nil
 	}
-	// main prints "narc: %v"; the continuation lines indent under that prefix.
+	// main prints "narc <cmd>: %v"; the continuation lines are indented six spaces.
 	return UsageError{errors.New(strings.Join(msgs, "\n      "))}
 }
 

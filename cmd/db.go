@@ -287,7 +287,7 @@ func connectError(err error, conn string) error {
 	if !ok {
 		return err
 	}
-	// main prints "narc: "; the remedy and the driver's words line up under it.
+	// main prints "narc db: "; the remedy and the driver's words go on indented lines.
 	return fmt.Errorf("can't connect: %s\n      → %s\n      %s",
 		f.What, f.Fix, dDim.Render("("+f.Detail+")"))
 }

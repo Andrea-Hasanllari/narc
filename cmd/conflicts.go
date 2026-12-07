@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -65,7 +66,7 @@ flags:
 
 	ok, detail := conflict.Support()
 	if !ok {
-		return fmt.Errorf("narc conflicts: %s", detail)
+		return errors.New(detail)
 	}
 
 	loc := doctor.Locate()

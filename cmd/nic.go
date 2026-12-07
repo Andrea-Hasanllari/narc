@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -64,7 +65,7 @@ flags:
 
 	ok, detail := nic.Support()
 	if !ok {
-		return fmt.Errorf("narc nic: %s", detail)
+		return errors.New(detail)
 	}
 
 	opts := nic.DefaultOptions()
