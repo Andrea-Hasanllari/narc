@@ -17,6 +17,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"github.com/Andrea-Hasanllari/narc/internal/doctor"
 	"github.com/Andrea-Hasanllari/narc/internal/scan"
 	"github.com/Andrea-Hasanllari/narc/internal/snapshot"
 	"github.com/Andrea-Hasanllari/narc/internal/tui"
@@ -81,6 +82,11 @@ flags:
 		rest = fs.Args()[1:]
 	}
 	if len(positional) < 1 {
+		// A sweep sends packets, so narc never picks the network for you —
+		// but it can name the one this host is on, as a command to copy.
+		if here := doctor.Locate().Subnet; here != "" {
+			return usagef("say which network to sweep — this host is on %s:\n      narc subnet %s", here, here)
+		}
 		fs.Usage()
 		return usagef("missing CIDR/IP argument")
 	}

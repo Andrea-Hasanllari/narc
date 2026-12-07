@@ -3,6 +3,7 @@ package cmd
 import (
 	"flag"
 	"fmt"
+	"net"
 	"os"
 	"sort"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Andrea-Hasanllari/narc/internal/baseline"
+	"github.com/Andrea-Hasanllari/narc/internal/doctor"
 	"github.com/Andrea-Hasanllari/narc/internal/snapshot"
 )
 
@@ -27,12 +29,14 @@ func Log(args []string) error {
 		full    = fs.Bool("full", false, "list every changed host, not just the counts")
 	)
 	fs.Usage = func() {
-		fmt.Fprintf(helpOut, `usage: narc log <CIDR> [flags]
+		fmt.Fprintf(helpOut, `usage: narc log [CIDR] [flags]
 
 The stored sweeps for one network, newest first, each showing what changed since
-the sweep before it. Use `+"`narc diff`"+` to see any two in detail.
+the sweep before it. Use `+"`narc diff`"+` to see any two in detail. Without a
+CIDR, the network this host is on.
 
 examples:
+  narc log
   narc log 192.168.1.0/24
   narc log 192.168.1.0/24 --full
   narc log 192.168.1.0/24 --json | jq '.[0].changed'
@@ -41,10 +45,19 @@ flags:
 `)
 		printFlags(fs)
 	}
-	cidr, err := oneArg(fs, args, "a CIDR, e.g. `narc log 192.168.1.0/24`")
+	positional, err := parseInterleaved(fs, args)
 	if err != nil {
 		return err
 	}
+	if len(positional) > 1 {
+		return usagef("one network at a time (got %s)", strings.Join(positional, " "))
+	}
+	if len(positional) == 0 {
+		if positional, err = withLocalCIDR(positional); err != nil {
+			return err
+		}
+	}
+	cidr := positional[0]
 
 	hist, err := snapshot.History(cidr)
 	if err != nil {
@@ -133,10 +146,10 @@ func Diff(args []string) error {
 	fs := flag.NewFlagSet("diff", flag.ContinueOnError)
 	jsonOut := fs.Bool("json", false, "print JSON instead of the diff")
 	fs.Usage = func() {
-		fmt.Fprintf(helpOut, `usage: narc diff <CIDR> [<from> [<to>]]
+		fmt.Fprintf(helpOut, `usage: narc diff [CIDR] [<from> [<to>]]
 
 The difference between two stored sweeps of one network. Defaults to the two
-most recent, which is the common case.
+most recent, which is the common case, of the network this host is on.
 
 A sweep is named by any of:
   latest | now         the most recent sweep
@@ -148,7 +161,8 @@ A sweep is named by any of:
 Run `+"`narc log <CIDR>`"+` to see what is stored.
 
 examples:
-  narc diff 192.168.1.0/24
+  narc diff
+  narc diff 24h latest
   narc diff 192.168.1.0/24 24h latest
   narc diff 192.168.1.0/24 2026-07-29 2026-07-30
   narc diff 192.168.1.0/24 --json | jq '.deltas[] | select(.change=="NEW")'
@@ -170,9 +184,11 @@ flags:
 		positional = append(positional, fs.Arg(0))
 		rest = fs.Args()[1:]
 	}
-	if len(positional) < 1 {
-		fs.Usage()
-		return usagef("need a CIDR, e.g. `narc diff 192.168.1.0/24`")
+	if len(positional) == 0 || !looksLikeNetwork(positional[0]) {
+		var err error
+		if positional, err = withLocalCIDR(positional); err != nil {
+			return err
+		}
 	}
 	if len(positional) > 3 {
 		return usagef("at most a CIDR and two sweeps (got %s)", strings.Join(positional, " "))
@@ -310,25 +326,21 @@ func changeBadge(added, gone, changed int) string {
 	return strings.Join(parts, dDim.Render("  ·  "))
 }
 
-// oneArg parses flags that may appear either side of a single positional.
-func oneArg(fs *flag.FlagSet, args []string, want string) (string, error) {
-	var positional []string
-	rest := args
-	for {
-		if err := parseFlags(fs, rest); err != nil {
-			return "", err
-		}
-		if fs.NArg() == 0 {
-			break
-		}
-		positional = append(positional, fs.Arg(0))
-		rest = fs.Args()[1:]
+// looksLikeNetwork tells a CIDR or an address from a sweep selector (latest,
+// prev, 3, 24h, 2026-07-30): none of those has a slash or parses as an IP.
+func looksLikeNetwork(s string) bool {
+	return strings.Contains(s, "/") || net.ParseIP(s) != nil
+}
+
+// withLocalCIDR puts the network this host is on in front of positional.
+// `log` and `diff` only read what is stored, so defaulting costs nothing and
+// sends nothing; "need a CIDR" when narc knows the answer was a dead end.
+func withLocalCIDR(positional []string) ([]string, error) {
+	cidr := doctor.Locate().Subnet
+	if cidr == "" {
+		return nil, usagef("need a CIDR: narc could not tell which network this host is on")
 	}
-	if len(positional) != 1 {
-		fs.Usage()
-		return "", usagef("need %s", want)
-	}
-	return positional[0], nil
+	return append([]string{cidr}, positional...), nil
 }
 
 // Timeline implements `narc timeline`: every dated thing narc has recorded,

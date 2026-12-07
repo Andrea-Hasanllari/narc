@@ -115,10 +115,13 @@ does not.
 .B timeline
 Every sweep and baseline narc has recorded, newest first, on one axis.
 .TP
-.BI log " CIDR"
+.B log
+.RI [ CIDR ]
 .TQ
-.BI diff " CIDR"
+.B diff
+.RI [ CIDR "] [" from " [" to ]]
 The stored sweeps for one network, and the full difference between two of them.
+Without a CIDR, the network this host is on.
 .SS Industrial
 .TP
 .BI ot " host" " --yes"

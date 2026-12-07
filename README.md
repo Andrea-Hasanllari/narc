@@ -1015,7 +1015,8 @@ A sweep is named by any of:
 | `<duration>` | the newest sweep at least this old — `24h`, `168h` for a week |
 | `<timestamp prefix>` | `2026-07-29`, `2026-07-30T10`, `20260730T101500` |
 
-`narc diff <CIDR>` with no selectors compares the two most recent. Selectors are
+Both default to the network this host is on when no CIDR is given (they only
+read what is stored). `narc diff` with no selectors compares the two most recent. Selectors are
 ordered oldest → newest before diffing, so `NEW` and `GONE` always mean what they
 say, and naming the same sweep twice is an error rather than a silent "no
 changes". Both commands take `--json`; `narc log --full` lists every changed host

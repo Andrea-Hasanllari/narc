@@ -195,8 +195,9 @@ commands:
   bundle             everything narc can determine, in one emailable file —
                      including what it could NOT determine
   caps               what this build can do on this host, and what it can't
-  log <CIDR>         the stored sweeps for a network, and what changed at each
-  diff <CIDR> [a b]  the full difference between two stored sweeps
+  log [CIDR]         the stored sweeps for a network (default: this one), and
+                     what changed at each
+  diff [CIDR] [a b]  the full difference between two stored sweeps
   snapshots          list, prune or purge the sweep history narc stores on disk
                      (it holds hostnames and MACs — see 'narc snapshots')
   version            print version
