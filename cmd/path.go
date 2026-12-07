@@ -5,10 +5,12 @@ import (
 	"flag"
 	"fmt"
 	"net"
+	"sort"
 	"strings"
 	"time"
 
 	"github.com/Andrea-Hasanllari/narc/internal/path"
+	"github.com/Andrea-Hasanllari/narc/internal/tui"
 	"github.com/Andrea-Hasanllari/narc/internal/why"
 	"github.com/Andrea-Hasanllari/narc/internal/words"
 )
@@ -167,33 +169,39 @@ func printPath(r *path.Report) {
 	}
 	fmt.Printf("%s %s %s   %s\n",
 		dTitle.Render("narc"), dDim.Render("· path ·"), dCyan.Render(head),
-		dDim.Render(r.Elapsed.Round(100*time.Millisecond).String()))
+		dDim.Render(elapsedLabel(r.Elapsed)))
 
 	if len(r.Hops) > 0 {
 		fmt.Println()
+		// The RTT goes before the host: addresses are of every width, and a
+		// column of times after them never lined up.
+		silent := 0
 		for _, h := range r.Hops {
-			switch {
-			case h.Silent:
-				fmt.Printf("%s %s\n", dDim.Render(fmt.Sprintf("%3d", h.TTL)), dDim.Render("*"))
-			default:
-				who := h.IP
-				if h.Name != "" {
-					who = h.Name + dDim.Render(" ("+h.IP+")")
-				}
-				mark := " "
-				switch {
-				case h.Unreach != "":
-					mark = dRed.Render("✗")
-				case h.Dest:
-					mark = dGreen.Render("✓")
-				}
-				line := fmt.Sprintf("%s %s %s",
-					dDim.Render(fmt.Sprintf("%3d", h.TTL)), mark, who)
-				if h.Unreach != "" {
-					line += "  " + dRed.Render(h.Unreach)
-				}
-				fmt.Printf("%s  %s\n", line, dDim.Render(h.RTT.Round(10*time.Microsecond).String()))
+			ttl := dDim.Render(fmt.Sprintf("%3d", h.TTL))
+			if h.Silent {
+				fmt.Printf("%s   %s  %s\n", ttl, dDim.Render(padLeft("—", 8)), dDim.Render("* no answer"))
+				silent++
+				continue
 			}
+			who := h.IP
+			if h.Name != "" {
+				who = h.Name + dDim.Render(" ("+h.IP+")")
+			}
+			mark := " "
+			switch {
+			case h.Unreach != "":
+				mark = dRed.Render("✗")
+			case h.Dest:
+				mark = dGreen.Render("✓")
+			}
+			line := fmt.Sprintf("%s %s %s  %s", ttl, mark, padLeft(tui.RTT(h.RTT, 10*time.Microsecond), 8), who)
+			if h.Unreach != "" {
+				line += "  " + dRed.Render(h.Unreach)
+			}
+			fmt.Println(line)
+		}
+		if silent > 0 && r.Reached() {
+			fmt.Printf("\n%s\n", dDim.Render("* a router that doesn't answer probes — common, and harmless when the hops after it do"))
 		}
 		if !r.Reached() {
 			if last, ok := r.LastHop(); ok {
@@ -232,13 +240,23 @@ func printPath(r *path.Report) {
 		} else {
 			fmt.Printf("%s\n", dDim.Render(fmt.Sprintf("%s agree", words.Count(answering(r.Resolvers), "resolver"))))
 		}
-		for _, a := range r.Resolvers {
-			what := strings.Join(a.Addrs, ", ")
-			style := dDim
-			if a.Err != "" {
-				what, style = "no answer", dYellow
+		if same, ok := sameAnswer(r.Resolvers); ok && !r.Disagree {
+			// Agreement is one fact. The full list, once per resolver, was
+			// twenty addresses for google.com saying nothing more.
+			servers := make([]string, len(r.Resolvers))
+			for i, a := range r.Resolvers {
+				servers[i] = a.Server
 			}
-			fmt.Printf("      %s %s\n", dDim.Render(a.Server+" →"), style.Render(what))
+			fmt.Printf("      %s %s\n", dDim.Render(strings.Join(servers, ", ")+" →"), dDim.Render(addrSummary(same)))
+		} else {
+			for _, a := range r.Resolvers {
+				what := strings.Join(a.Addrs, ", ")
+				style := dDim
+				if a.Err != "" {
+					what, style = "no answer", dYellow
+				}
+				fmt.Printf("      %s %s\n", dDim.Render(a.Server+" →"), style.Render(what))
+			}
 		}
 		if r.Disagree {
 			fmt.Printf("      %s %s\n", dRemedy.Render("→"), dRemedy.Render(
@@ -265,3 +283,56 @@ func answering(as []path.ResolverAnswer) int {
 
 // mtuRemedy is the fix line for a blackhole; see path.MTU.Remedy.
 func mtuRemedy(m path.MTU) string { return m.Remedy() }
+
+// sameAnswer returns the one address set every resolver gave, when they all
+// answered and gave the same set.
+func sameAnswer(as []path.ResolverAnswer) ([]string, bool) {
+	if len(as) == 0 {
+		return nil, false
+	}
+	key := func(a path.ResolverAnswer) string {
+		v := append([]string(nil), a.Addrs...)
+		sort.Strings(v)
+		return strings.Join(v, ",")
+	}
+	first := key(as[0])
+	for _, a := range as {
+		if a.Err != "" || len(a.Addrs) == 0 || key(a) != first {
+			return nil, false
+		}
+	}
+	return as[0].Addrs, true
+}
+
+// addrSummary lists a few addresses in full and counts a long answer by
+// family; --json has every one.
+func addrSummary(addrs []string) string {
+	if len(addrs) <= 3 {
+		return strings.Join(addrs, ", ")
+	}
+	v4, v6 := 0, 0
+	for _, a := range addrs {
+		if ip := net.ParseIP(a); ip != nil && ip.To4() == nil {
+			v6++
+		} else {
+			v4++
+		}
+	}
+	var parts []string
+	if v4 > 0 {
+		parts = append(parts, words.Count(v4, "IPv4 address", "IPv4 addresses"))
+	}
+	if v6 > 0 {
+		parts = append(parts, words.Count(v6, "IPv6 address", "IPv6 addresses"))
+	}
+	return strings.Join(parts, " · ") + " (all of them: --json)"
+}
+
+// elapsedLabel rounds a run time to what a person reads, without turning a
+// 40 ms run into "0s".
+func elapsedLabel(d time.Duration) string {
+	if d < time.Second {
+		return d.Round(time.Millisecond).String()
+	}
+	return d.Round(100 * time.Millisecond).String()
+}

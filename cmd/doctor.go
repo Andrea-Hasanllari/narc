@@ -92,7 +92,7 @@ func printDoctor(r *doctor.Report, quiet bool) {
 	}
 	fmt.Printf("%s %s %s   %s\n",
 		dTitle.Render("narc"), dDim.Render("· doctor ·"), strings.Join(loc, dDim.Render(" · ")),
-		dDim.Render(r.Elapsed.Round(100*time.Millisecond).String()))
+		dDim.Render(elapsedLabel(r.Elapsed)))
 
 	crit, warn, info := countBySeverity(r)
 	fmt.Println()

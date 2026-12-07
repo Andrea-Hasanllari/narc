@@ -144,7 +144,7 @@ func whyDSN(dsnFile string) (string, error) {
 func printWhy(r *why.Report) {
 	fmt.Printf("%s %s %s   %s\n",
 		dTitle.Render("narc"), dDim.Render("· why ·"), dCyan.Render(r.Target),
-		dDim.Render(r.Elapsed.Round(100*time.Millisecond).String()))
+		dDim.Render(elapsedLabel(r.Elapsed)))
 	if r.IP != "" && r.IP != r.Host {
 		fmt.Printf("%s\n", dDim.Render("  "+r.Host+" → "+r.IP))
 	}
