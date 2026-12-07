@@ -38,6 +38,8 @@ import (
 	"io/fs"
 	"sort"
 	"time"
+
+	"github.com/Andrea-Hasanllari/narc/internal/words"
 )
 
 // Severity mirrors doctor's three levels without importing it. The mapping is
@@ -380,8 +382,8 @@ func (r *Report) judgeDuplex(l Link, d Delta) {
 	case late > 0:
 		r.add(Finding{
 			Severity: Critical, Iface: l.Name, Kind: "duplex-mismatch",
-			Title: fmt.Sprintf("%s has a duplex mismatch — %d late collision(s) in %s",
-				l.Name, late, d.Over.Round(100*time.Millisecond)),
+			Title: fmt.Sprintf("%s has a duplex mismatch — %s in %s",
+				l.Name, words.Count(int(late), "late collision"), d.Over.Round(100*time.Millisecond)),
 			Detail: "a late collision is a collision detected after the slot time, which cannot happen " +
 				"on a correctly negotiated link. One end is running full-duplex and the other half. " +
 				"The classic symptom is a link that works while idle and collapses under load.",
@@ -434,8 +436,8 @@ func (r *Report) judgeFlap(l Link, d Delta) {
 	}
 	r.add(Finding{
 		Severity: Critical, Iface: l.Name, Kind: "link-flap",
-		Title: fmt.Sprintf("%s link flapped %d time(s) during a %s observation",
-			l.Name, d.CarrierChanges, d.Over.Round(100*time.Millisecond)),
+		Title: fmt.Sprintf("%s link flapped %s during a %s observation",
+			l.Name, words.Count(int(d.CarrierChanges), "time"), d.Over.Round(100*time.Millisecond)),
 		Detail: "the link went down and up while narc watched, which means it is doing so continuously. " +
 			"Every flap resets the switch's MAC table entry and drops every session through it.",
 		Evidence: fmt.Sprintf("carrier_changes +%d in %s (%d since boot), carrier now %v",

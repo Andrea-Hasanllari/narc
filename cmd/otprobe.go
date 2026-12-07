@@ -15,6 +15,7 @@ import (
 
 	"github.com/Andrea-Hasanllari/narc/internal/otprobe"
 	"github.com/Andrea-Hasanllari/narc/internal/why"
+	"github.com/Andrea-Hasanllari/narc/internal/words"
 )
 
 // OTProbe implements `narc ot <host>`: ask industrial devices to identify
@@ -193,8 +194,8 @@ func otPorts(csv string) ([]int, error) {
 }
 
 func printOT(results []*otprobe.Result) {
-	fmt.Printf("%s %s   %s\n", dTitle.Render("narc"), dDim.Render("· ot ·"),
-		dDim.Render(fmt.Sprintf("%d exchange(s), read-only", len(results))))
+	fmt.Printf("%s %s   %s\n", dTitle.Render("narc"), dDim.Render("· ot"),
+		dDim.Render(words.Count(len(results), "exchange")+", read-only"))
 	fmt.Println()
 
 	for _, r := range results {

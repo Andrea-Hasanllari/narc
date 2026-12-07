@@ -10,6 +10,7 @@ import (
 
 	"github.com/Andrea-Hasanllari/narc/internal/path"
 	"github.com/Andrea-Hasanllari/narc/internal/why"
+	"github.com/Andrea-Hasanllari/narc/internal/words"
 )
 
 // Path implements `narc path <target>`: what's between here and there, and
@@ -229,7 +230,7 @@ func printPath(r *path.Report) {
 		if r.Disagree {
 			fmt.Printf("%s\n", dRed.Render("resolvers disagree about where "+r.Target+" is"))
 		} else {
-			fmt.Printf("%s\n", dDim.Render(fmt.Sprintf("%d resolver(s) agree", answering(r.Resolvers))))
+			fmt.Printf("%s\n", dDim.Render(fmt.Sprintf("%s agree", words.Count(answering(r.Resolvers), "resolver"))))
 		}
 		for _, a := range r.Resolvers {
 			what := strings.Join(a.Addrs, ", ")

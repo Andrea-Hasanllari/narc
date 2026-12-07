@@ -165,7 +165,7 @@ func checkSockets(ctx context.Context, r *Report, _ Options) {
 			sev = Critical
 		}
 		r.add(NewFinding(sev, "sockets",
-			fmt.Sprintf("%d connection(s) to %s are half-open — ESTABLISHED here, no answer there", n, peer),
+			fmt.Sprintf("%s to %s %s half-open — ESTABLISHED here, no answer there", words.Count(n, "connection"), peer, words.Noun(n, "is", "are")),
 			fmt.Sprintf("the peer stopped answering with data in flight. Restart the client holding them, "+
 				"or shorten detection: SO_KEEPALIVE on the socket, or net.ipv4.tcp_keepalive_time")).
 			WithDetail("they look healthy to the application and to ss, and hold a connection-pool slot " +
@@ -326,7 +326,7 @@ func checkDNS(ctx context.Context, r *Report, _ Options) {
 	}
 	switch {
 	case len(dead) == 0:
-		r.ok("%d DNS resolver(s) answering", len(r.Resolvers))
+		r.ok("%s answering", words.Count(len(r.Resolvers), "DNS resolver"))
 	case len(dead) == len(r.Resolvers):
 		r.add(NewFinding(Critical, "dns",
 			fmt.Sprintf("no configured DNS resolver is answering (%s)", strings.Join(dead, ", ")),
@@ -389,7 +389,7 @@ func checkLocalTLS(ctx context.Context, r *Report, _ Options) {
 	}
 	certs := hostdetail.ScanCerts(ctx, "127.0.0.1", ports, time.Second)
 	if len(certs) == 0 {
-		r.ok("%d local listener(s), no TLS certificates to expire", len(ports))
+		r.ok("%s, no TLS certificates to expire", words.Count(len(ports), "local listener"))
 		return
 	}
 	healthy := 0
@@ -417,7 +417,7 @@ func checkLocalTLS(ctx context.Context, r *Report, _ Options) {
 		}
 	}
 	if healthy > 0 {
-		r.ok("%d local TLS certificate(s) valid for 30+ days", healthy)
+		r.ok("%s valid for 30+ days", words.Count(healthy, "local TLS certificate"))
 	}
 }
 
@@ -537,7 +537,7 @@ func checkLink(ctx context.Context, r *Report, _ Options) {
 	}
 
 	if faults == 0 {
-		r.ok("%d link(s) with no physical-layer errors", len(rep.Links))
+		r.ok("%s with no physical-layer errors", words.Count(len(rep.Links), "link"))
 	}
 }
 

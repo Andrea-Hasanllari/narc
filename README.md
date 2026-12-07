@@ -587,7 +587,7 @@ IFACE        STATE      SPEED       DUPLEX     MTU   RX ERR   TX ERR
 veth0        up         10000 Mb/s  full      1500        0        0
 veth1        up         10000 Mb/s  full      1500        0        0
 
- 1  ✗ CRITICAL  veth0 link flapped 2 time(s) during a 3s observation
+ 1  ✗ CRITICAL  veth0 link flapped 2 times during a 3s observation
       the link went down and up while narc watched, which means it is doing so continuously.
       Every flap resets the switch's MAC table entry and drops every session through it.
       evidence: carrier_changes +2 in 3s (4 since boot), carrier now true
@@ -731,7 +731,7 @@ Then, whenever something is wrong:
 
 ```console
 $ narc drift
-narc · drift · default   taken 34 day(s) ago
+narc · drift · default   taken 34 days ago
   line 3 HMI, commissioned
 
  1  + listener  tcp 0.0.0.0:48222 (mystery.service)
@@ -743,7 +743,7 @@ narc · drift · default   taken 34 day(s) ago
       the link negotiated slower than at baseline — 1000BASE-T falls back to
       100 Mb/s when a cable pair breaks, so suspect the cable before the config
  3  ↑ link      eth0
-      4210 damaged frames since the baseline (34 day(s) ago)
+      4210 damaged frames since the baseline (34 days ago)
       frames have been arriving corrupted since commissioning — a cable,
       connector or transceiver has been degrading, not failing suddenly
 ```
@@ -837,9 +837,9 @@ the question you have *before* you know where to look:
 $ narc timeline
 2026-08-01
   19:13 · sweep     10.4.0.0/24
-      37 host(s)
+      37 hosts
   19:11 ★ baseline  commissioned
-      3 interface(s), 15 listener(s) — line 3 HMI, signed off
+      3 interfaces, 15 listeners — line 3 HMI, signed off
 ```
 
 Every sweep of every network and every baseline, newest first, on one axis.
@@ -859,7 +859,7 @@ A link flap only appears here if a sweep or baseline straddled it. Use
 
 ```console
 $ narc ot 10.4.0.10 --yes
-narc · ot ·   3 exchange(s), read-only
+narc · ot   3 exchanges, read-only
 
 ⚠ 10.4.0.10:502          modbus
     exception 0x0B — gateway target device failed to respond — the gateway is

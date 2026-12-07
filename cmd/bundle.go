@@ -261,9 +261,9 @@ func verdictLine(r *doctor.Report) string {
 	}
 	switch {
 	case crit > 0:
-		return fmt.Sprintf("**%d critical** and %d warning(s). Something is broken now; the critical items below carry the fix.", crit, warn)
+		return fmt.Sprintf("**%d critical** and %s. Something is broken now; the critical items below carry the fix.", crit, words.Count(warn, "warning"))
 	case warn > 0:
-		return fmt.Sprintf("**%d warning(s)**, nothing critical. Degraded, or will break soon — act today rather than this second.", warn)
+		return fmt.Sprintf("**%s**, nothing critical. Degraded, or will break soon — act today rather than this second.", words.Count(warn, "warning"))
 	default:
 		return "**No faults found** in anything narc was able to check. Read the unknowns below before concluding the machine is healthy."
 	}
@@ -271,8 +271,8 @@ func verdictLine(r *doctor.Report) string {
 
 func doctorSection(r *doctor.Report) bundle.Section {
 	s := bundle.Section{Title: "Triage (doctor)"}
-	s.Lead = fmt.Sprintf("Host %s, interface %s, subnet %s, gateway %s. %d check(s) passed.",
-		nz(r.Host), nz(r.Iface), nz(r.Subnet), nz(r.Gateway), len(r.OK))
+	s.Lead = fmt.Sprintf("Host %s, interface %s, subnet %s, gateway %s. %s passed.",
+		nz(r.Host), nz(r.Iface), nz(r.Subnet), nz(r.Gateway), words.Count(len(r.OK), "check"))
 	for _, f := range r.Findings {
 		s.Items = append(s.Items, bundle.Item{
 			Severity: strings.ToLower(f.Severity.String()),
@@ -284,8 +284,8 @@ func doctorSection(r *doctor.Report) bundle.Section {
 
 func nicSection(r *nic.Report) bundle.Section {
 	s := bundle.Section{Title: "Physical layer (nic)"}
-	s.Lead = fmt.Sprintf("%d interface(s), sampled over %s. Counters are judged as *change during the window*, not as lifetime totals.",
-		len(r.Links), r.Interval.Round(time.Millisecond))
+	s.Lead = fmt.Sprintf("%s, sampled over %s. Counters are judged as *change during the window*, not as lifetime totals.",
+		words.Count(len(r.Links), "interface"), r.Interval.Round(time.Millisecond))
 	for _, f := range r.Findings {
 		s.Items = append(s.Items, bundle.Item{
 			Severity: strings.ToLower(f.Severity.String()),
@@ -297,8 +297,8 @@ func nicSection(r *nic.Report) bundle.Section {
 
 func driftSection(r *baseline.Report, b *baseline.Baseline) bundle.Section {
 	s := bundle.Section{Title: "Drift since the baseline"}
-	s.Lead = fmt.Sprintf("Compared against baseline %q, taken %s%s. %d difference(s).",
-		r.Baseline, r.Age, noteSuffix(b), len(r.Changes))
+	s.Lead = fmt.Sprintf("Compared against baseline %q, taken %s%s. %s.",
+		r.Baseline, r.Age, noteSuffix(b), words.Count(len(r.Changes), "difference"))
 	if len(r.Changes) == 0 {
 		s.Lead += " Nothing about this machine's posture has changed since it was known good."
 	}
@@ -325,7 +325,7 @@ func noteSuffix(b *baseline.Baseline) string {
 
 func connsSection(r *conns.Report) bundle.Section {
 	s := bundle.Section{Title: "Sockets (conns)"}
-	s.Lead = fmt.Sprintf("%d socket(s), %d process(es) under pressure.", len(r.Sockets), len(r.Pressure))
+	s.Lead = fmt.Sprintf("%s, %s under pressure.", words.Count(len(r.Sockets), "socket"), words.Count(len(r.Pressure), "process", "processes"))
 	for _, p := range r.Pressure {
 		s.Items = append(s.Items, bundle.Item{
 			Severity: "warning",

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Andrea-Hasanllari/narc/internal/conns"
+	"github.com/Andrea-Hasanllari/narc/internal/words"
 )
 
 // The kernel keeps running totals of the TCP faults that hurt most and show
@@ -141,7 +142,7 @@ func judgeListenQueue(ctx context.Context, r *Report, before, after tcpCounters)
 		return
 	}
 	who, remedy := fullListeners(ctx)
-	title := fmt.Sprintf("%d connection(s) dropped at a full listen queue in %s", lost, sampleWindow)
+	title := fmt.Sprintf("%s dropped at a full listen queue in %s", words.Count(int(lost), "connection"), sampleWindow)
 	if who != "" {
 		title = fmt.Sprintf("%s is dropping connections: %d at a full listen queue in %s", who, lost, sampleWindow)
 	}

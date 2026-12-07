@@ -63,16 +63,16 @@ narc · doctor · fedora · 192.168.1.0/24 · via wlp3s0   1s
  1  CRITICAL  python3(226348) is leaking sockets — 15 in CLOSE_WAIT
       → app is not close()ing sockets — restart it: systemctl --user restart narcleak.service   (or: kill 226348)
 
-✓ conntrack 0% full (0 of 262144) · traffic to the internet leaves by wlp3s0, MTU 1500
-  narc has every capability it needs · 2 DNS resolver(s) answering
-  clock is in sync (within 1s of the internet)
-  no captive portal: plain HTTP reaches the internet unmodified
-  gateway 192.168.1.254 reachable, 2.3ms · internet reachable over IPv4 (8.8.8.8 in 5.4ms)
-  IPv6 works (2001:4860:4860::8888 in 5.3ms) · 9 neighbour(s), no address conflicts
+✓ 3 links with no physical-layer errors
   Wi-Fi wlp3s0: -69 dBm (fair) · 390 Mbit/s up · 5 GHz · 11% retried since joining
+  no address conflicts among 9 neighbours in the ARP cache
+  gateway 192.168.1.254 reachable, 2.3ms · internet reachable over IPv4 (8.8.8.8 in 5.4ms)
+  IPv6 works (2001:4860:4860::8888 in 5.3ms) · traffic to the internet leaves by wlp3s0, MTU 1500
+  2 DNS resolvers answering · no captive portal: plain HTTP reaches the internet unmodified
+  clock is in sync (within 1s of the internet)
   no listen-queue overflows in a 1s sample (1139 since boot)
-  TCP retransmits 0.0% (0 of 55 segments in 1s) · 3 link(s) with no physical-layer errors
-  4 local listener(s), no TLS certificates to expire
+  TCP retransmits 0.0% (0 of 55 segments in 1s) · conntrack 0% full (0 of 262144)
+  4 local listeners, no TLS certificates to expire · narc has every capability it needs
 ```
 
 It works out where this machine sits, then checks sockets, the physical layer,
@@ -167,7 +167,7 @@ narc nic
 ```
 
 ```
- 1  ✗ CRITICAL  veth0 link flapped 2 time(s) during a 3s observation
+ 1  ✗ CRITICAL  veth0 link flapped 2 times during a 3s observation
       the link went down and up while narc watched, which means it is doing so
       continuously. Every flap resets the switch's MAC table entry and drops
       every session through it.
@@ -276,7 +276,7 @@ narc drift
 ```
 
 ```
-narc · drift · default   taken 34 day(s) ago
+narc · drift · default   taken 34 days ago
   line 3 HMI, commissioned
 
  1  + listener  tcp 0.0.0.0:48222 (mystery.service)
@@ -284,7 +284,7 @@ narc · drift · default   taken 34 day(s) ago
       something is accepting connections that wasn't when this machine was
       signed off — new software, a re-imaged device, or something nobody approved
  2  ↑ link      eth0
-      4210 damaged frames since the baseline (34 day(s) ago)
+      4210 damaged frames since the baseline (34 days ago)
       a cable, connector or transceiver has been degrading, not failing suddenly
 ```
 
@@ -352,7 +352,7 @@ in the baseline itself so it travels with the data:
 
 ```
 ✓ baseline line3-hmi-broken  (from ops@line3-hmi-b)
-  3 interface(s), 15 listener(s)
+  3 interfaces, 15 listeners
   not captured: listeners have no owning process or systemd unit: pid attribution
   needs /proc/<pid>/fd and unit attribution needs netlink, neither of which
   survives an SSH file read
@@ -404,7 +404,7 @@ application shows it healthy. It holds a connection-pool slot until the kernel
 gives up, which can be fifteen minutes or never.
 
 ```
-✗ CRITICAL  3 connection(s) to 10.0.0.9 are half-open — ESTABLISHED here, no answer there
+✗ CRITICAL  3 connections to 10.0.0.9 are half-open — ESTABLISHED here, no answer there
       they look healthy to the application and to ss, and hold a connection-pool
       slot until the kernel gives up — which can be 15 minutes or never
       → the peer stopped answering with data in flight. Restart the client

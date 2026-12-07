@@ -37,6 +37,7 @@ import (
 	"github.com/Andrea-Hasanllari/narc/internal/scan"
 
 	"github.com/Andrea-Hasanllari/narc/internal/oui"
+	"github.com/Andrea-Hasanllari/narc/internal/words"
 )
 
 // Severity mirrors doctor's levels without importing it.
@@ -321,8 +322,9 @@ func analyzeSubnet(last Sample, o Options, r *Report) {
 	sort.Strings(strangers)
 	r.Findings = append(r.Findings, Finding{
 		Severity: Warning, Kind: "foreign-subnet", Subject: o.Iface,
-		Title: fmt.Sprintf("%d address(es) outside %s are answering on %s",
-			len(strangers), o.Subnet, nz(o.Iface, "this interface")),
+		Title: fmt.Sprintf("%s outside %s %s answering on %s",
+			words.Count(len(strangers), "address", "addresses"), o.Subnet,
+			words.Noun(len(strangers), "is", "are"), nz(o.Iface, "this interface")),
 		Detail: "a device on this physical segment is using an address from a different network. " +
 			"Either its netmask disagrees with this host's, or two networks share one wire. Hosts on the " +
 			"wrong side of the disagreement can reach some of their neighbours and not others, which is " +

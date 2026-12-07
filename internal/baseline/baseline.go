@@ -42,6 +42,7 @@ import (
 	"github.com/Andrea-Hasanllari/narc/internal/nic"
 	"github.com/Andrea-Hasanllari/narc/internal/scan"
 	"github.com/Andrea-Hasanllari/narc/internal/snapshot"
+	"github.com/Andrea-Hasanllari/narc/internal/words"
 )
 
 // Schema identifies the on-disk format.
@@ -356,7 +357,7 @@ func (b *Baseline) compareLinks(now *Baseline, r *Report, mode Mode) {
 		if g := cur.CarrierChanges - old.CarrierChanges; mode == Temporal && cur.CarrierChanges > old.CarrierChanges {
 			r.Changes = append(r.Changes, Change{
 				Kind: Grown, Area: "link", Subject: name,
-				Detail: fmt.Sprintf("link went down and up %d time(s) since the baseline", g),
+				Detail: fmt.Sprintf("link went down and up %s since the baseline", words.Count(int(g), "time")),
 				Why:    "every transition drops the sessions through this port; if it correlates with machinery, suspect vibration or EMI",
 			})
 		}
@@ -437,8 +438,8 @@ func (b *Baseline) compareSweep(now *Baseline, r *Report) {
 		return
 	case now.Sweep == nil:
 		r.Unchecked = append(r.Unchecked,
-			"no sweep was run now, so the baseline's "+fmt.Sprint(len(b.Sweep.Hosts))+
-				" recorded host(s) were not compared — re-run with --sweep "+b.Sweep.CIDR)
+			"no sweep was run now, so the baseline's "+words.Count(len(b.Sweep.Hosts), "recorded host")+
+				" went uncompared — re-run with --sweep "+b.Sweep.CIDR)
 		return
 	}
 
@@ -529,10 +530,10 @@ func humanAge(d time.Duration) string {
 	case d < time.Minute:
 		return "just now"
 	case d < time.Hour:
-		return fmt.Sprintf("%d minute(s) ago", int(d.Minutes()))
+		return words.Count(int(d.Minutes()), "minute") + " ago"
 	case d < 48*time.Hour:
-		return fmt.Sprintf("%d hour(s) ago", int(d.Hours()))
+		return words.Count(int(d.Hours()), "hour") + " ago"
 	default:
-		return fmt.Sprintf("%d day(s) ago", int(d.Hours()/24))
+		return words.Count(int(d.Hours()/24), "day") + " ago"
 	}
 }

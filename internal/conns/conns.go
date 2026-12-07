@@ -16,6 +16,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/Andrea-Hasanllari/narc/internal/words"
 )
 
 // TCP connection states, spelled the way ss/netstat report them. The map keys
@@ -324,11 +326,11 @@ func judgeTCPInfo(s *Socket, o Options) peerVerdict {
 	switch {
 	case i.Retransmits >= o.DeadPeerRetransmits && silence >= o.DeadPeerSilence:
 		s.Flags = append(s.Flags, "dead-peer")
-		s.Remedy = fmt.Sprintf("half-open: %s:%d stopped answering %s ago with %d segment(s) still in flight, "+
+		s.Remedy = fmt.Sprintf("half-open: %s:%d stopped answering %s ago with %s still in flight, "+
 			"retried %d times. The peer is gone (powered off, firewall state dropped, NAT entry expired) but this "+
 			"side still reads ESTABLISHED. Restart the client or shorten its keepalive: "+
 			"net.ipv4.tcp_keepalive_time / SO_KEEPALIVE on the socket",
-			s.RemoteAddr, s.RemotePort, silence.Round(time.Second), i.Unacked, i.Retransmits)
+			s.RemoteAddr, s.RemotePort, silence.Round(time.Second), words.Count(int(i.Unacked), "segment"), i.Retransmits)
 		return peerDead
 	case i.Retransmits > 0 && silence >= 2*time.Second:
 		s.Flags = append(s.Flags, "peer-slow")
@@ -453,8 +455,8 @@ func (r *Report) analyze(o Options) {
 	}
 	if deadPeers > 0 {
 		r.Flags = append(r.Flags, fmt.Sprintf(
-			"half-open: %d connection(s) ESTABLISHED to a peer that has stopped answering — "+
-				"they look healthy to the application and to ss, and will hold a pool slot until the kernel gives up", deadPeers))
+			"half-open: %s ESTABLISHED to a peer that has stopped answering — "+
+				"they look healthy to the application and to ss, and will hold a pool slot until the kernel gives up", words.Count(deadPeers, "connection")))
 	}
 	if synRecv >= o.SynRecv {
 		r.Flags = append(r.Flags, fmt.Sprintf("syn-recv: %d half-open inbound — accept() backlog stall or SYN flood; check the listener + net.ipv4.tcp_max_syn_backlog", synRecv))

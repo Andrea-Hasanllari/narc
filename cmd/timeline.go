@@ -13,6 +13,7 @@ import (
 	"github.com/Andrea-Hasanllari/narc/internal/baseline"
 	"github.com/Andrea-Hasanllari/narc/internal/doctor"
 	"github.com/Andrea-Hasanllari/narc/internal/snapshot"
+	"github.com/Andrea-Hasanllari/narc/internal/words"
 )
 
 // Log implements `narc log <CIDR>`: the stored sweeps for one network, newest
@@ -422,7 +423,7 @@ func collectEvents() ([]Event, error) {
 	for _, e := range entries {
 		out = append(out, Event{
 			At: e.Time, Kind: "sweep", Subject: e.CIDR,
-			Summary: fmt.Sprintf("%d host(s)", e.Hosts),
+			Summary: words.Count(e.Hosts, "host"),
 		})
 	}
 
@@ -431,7 +432,7 @@ func collectEvents() ([]Event, error) {
 		return nil, err
 	}
 	for _, b := range bs {
-		s := fmt.Sprintf("%d interface(s), %d listener(s)", b.Links, b.Ports)
+		s := words.Count(b.Links, "interface") + ", " + words.Count(b.Ports, "listener")
 		if b.Sweep != "" {
 			s += ", inventory of " + b.Sweep
 		}
@@ -444,8 +445,8 @@ func collectEvents() ([]Event, error) {
 }
 
 func printTimeline(events []Event) {
-	fmt.Printf("%s %s   %s\n", dTitle.Render("narc"), dDim.Render("· timeline ·"),
-		dDim.Render(fmt.Sprintf("%d event(s)", len(events))))
+	fmt.Printf("%s %s   %s\n", dTitle.Render("narc"), dDim.Render("· timeline"),
+		dDim.Render(words.Count(len(events), "event")))
 
 	if len(events) == 0 {
 		fmt.Printf("\n%s\n", "nothing recorded yet")

@@ -14,6 +14,7 @@ import (
 	"github.com/Andrea-Hasanllari/narc/internal/nic"
 	"github.com/Andrea-Hasanllari/narc/internal/remote"
 	"github.com/Andrea-Hasanllari/narc/internal/scan"
+	"github.com/Andrea-Hasanllari/narc/internal/words"
 )
 
 // Baseline implements `narc baseline <save|list|rm|show>`.
@@ -162,7 +163,7 @@ func baselineSave(args []string) error {
 	fmt.Printf("%s baseline %s%s\n", dGreen.Render("✓"), dCyan.Render(*name),
 		remoteSuffix(*host))
 	fmt.Printf("  %s\n", dDim.Render(fmt.Sprintf(
-		"%d interface(s), %d listener(s)%s", len(b.Links), len(b.Listeners), sweptSuffix(b))))
+		"%s, %s%s", words.Count(len(b.Links), "interface"), words.Count(len(b.Listeners), "listener"), sweptSuffix(b))))
 	fmt.Printf("  %s\n", dDim.Render(p))
 	if *sweep == "" && *host == "" {
 		fmt.Printf("  %s\n", dDim.Render(
@@ -199,7 +200,7 @@ func sweptSuffix(b *baseline.Baseline) string {
 	if b.Sweep == nil {
 		return ""
 	}
-	return fmt.Sprintf(", %d host(s) on %s", len(b.Sweep.Hosts), b.Sweep.CIDR)
+	return fmt.Sprintf(", %s on %s", words.Count(len(b.Sweep.Hosts), "host"), b.Sweep.CIDR)
 }
 
 // capturePosture reads the two local collectors a baseline is built from.

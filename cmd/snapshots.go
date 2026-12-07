@@ -67,7 +67,7 @@ func snapshotsList(args []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("%s\n", snapshot.Dir())
+	fmt.Printf("%s %s   %s\n", dTitle.Render("narc"), dDim.Render("· snapshots"), dDim.Render(snapshot.Dir()))
 	if len(entries) == 0 {
 		fmt.Println("\nno snapshots stored")
 		return nil

@@ -38,6 +38,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/Andrea-Hasanllari/narc/internal/jsonout"
+	"github.com/Andrea-Hasanllari/narc/internal/words"
 	"io"
 	"net"
 	"regexp"
@@ -181,8 +182,9 @@ func (b *Builder) Ran(name, fileName string, took time.Duration, err error) {
 func (b *Builder) Write(w io.Writer) error {
 	b.Manifest.Elapsed = time.Since(b.Manifest.CollectedAt)
 	if b.redact {
-		b.Manifest.Redaction += fmt.Sprintf(" [masked %d address(es), %d MAC(s), %d credential(s)]",
-			b.counts.addrs, b.counts.macs, b.counts.creds)
+		b.Manifest.Redaction += fmt.Sprintf(" [masked %s, %s, %s]",
+			words.Count(b.counts.addrs, "address", "addresses"), words.Count(b.counts.macs, "MAC"),
+			words.Count(b.counts.creds, "credential"))
 	}
 
 	mraw, err := json.MarshalIndent(b.Manifest, "", "  ")
