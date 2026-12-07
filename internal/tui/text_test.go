@@ -155,3 +155,21 @@ func TestRTTStringNeverZero(t *testing.T) {
 		}
 	}
 }
+
+// TUI-06: at 80 columns the conns footer used to lose "? help" and "q quit",
+// which came last. They are dropped last now, and the line still fits.
+func TestFitHintsKeepsHelpAndQuit(t *testing.T) {
+	keys := []string{"enter inspect", "v by app", "a flagged-only", "/ filter", "s sort:process", "t time-wait", "p pause", "? help", "q quit"}
+	for _, w := range []int{79, 60, 40, 20, 12} {
+		got := fitHints(keys, w)
+		if ansi.StringWidth(got) > w {
+			t.Errorf("w=%d: %q is %d cells", w, got, ansi.StringWidth(got))
+		}
+		if w >= 20 && (!strings.Contains(got, "? help") || !strings.Contains(got, "q quit")) {
+			t.Errorf("w=%d: %q lost ? help or q quit", w, got)
+		}
+	}
+	if got := fitHints(keys, 0); !strings.HasSuffix(got, "? help   q quit") {
+		t.Errorf("unbounded: %q", got)
+	}
+}

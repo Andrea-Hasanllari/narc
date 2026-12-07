@@ -244,7 +244,7 @@ func topCount(m map[string]int) string {
 	if len(m) == 1 {
 		return fmt.Sprintf("%s (%d)", best, n)
 	}
-	return fmt.Sprintf("%s (%d) +%d other", best, n, len(m)-1)
+	return fmt.Sprintf("%s (%d) +%d more", best, n, len(m)-1)
 }
 
 func printPressure(r *conns.Report) {

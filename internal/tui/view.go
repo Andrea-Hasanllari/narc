@@ -312,20 +312,47 @@ func (m *Model) filterNote() string {
 // fitHints joins as many key hints as fit in w cells, dropping from the right:
 // they are listed most-useful first, and a hint line that wraps pushes the
 // table's last row off the screen.
+//
+// "? help" and "q quit" are kept whatever else is dropped, and dropped last.
+// They were at the end of every list, so they went first: at 80 columns the
+// conns footer lost both, the two keys a newcomer needs to find the rest and
+// to leave (TUI-06).
 func fitHints(keys []string, w int) string {
 	const sep = "   "
+	var body, tail []string
+	for _, k := range keys {
+		if strings.HasPrefix(k, "? ") || strings.HasPrefix(k, "q ") {
+			tail = append(tail, k)
+		} else {
+			body = append(body, k)
+		}
+	}
+	tailStr := strings.Join(tail, sep)
+	room := w
+	if w > 0 && tailStr != "" {
+		room = w - ansi.StringWidth(tailStr) - len(sep)
+	}
 	out := ""
-	for i, k := range keys {
+	for i, k := range body {
 		next := k
 		if i > 0 {
 			next = sep + k
 		}
-		if w > 0 && ansi.StringWidth(out+next) > w {
+		if w > 0 && ansi.StringWidth(out+next) > room {
 			break
 		}
 		out += next
 	}
-	return out
+	switch {
+	case tailStr == "":
+		return out
+	case out == "":
+		if w > 0 && ansi.StringWidth(tailStr) > w {
+			return ansi.Truncate(tailStr, w, "")
+		}
+		return tailStr
+	}
+	return out + sep + tailStr
 }
 
 // helpView lists every key. It replaces the screen rather than overlaying it:
