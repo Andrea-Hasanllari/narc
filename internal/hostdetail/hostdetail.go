@@ -74,9 +74,12 @@ type OSMatch struct {
 
 // Report is everything gathered about one host in a single Probe call.
 type Report struct {
-	IP            string
-	Services      []Service
-	Certs         []Cert
+	IP       string
+	Services []Service
+	Certs    []Cert
+	// TLSTimedOut lists the ports whose TLS handshake ran out of time: no
+	// certificate from them means "could not tell", never "not TLS".
+	TLSTimedOut   []int
 	NmapAvailable bool // nmap is installed here
 	DeepScanned   bool // and it was actually run for this report
 	ProbedAt      time.Time
@@ -115,7 +118,7 @@ func Probe(ctx context.Context, ip string, ports []int, opts Options) *Report {
 	}
 
 	// TLS first, because whether a port speaks TLS decides how to identify it.
-	r.Certs = ScanCertsFor(ctx, ip, opts.ServerName, ports, opts.timeout())
+	r.Certs, r.TLSTimedOut = scanCerts(ctx, ip, opts.ServerName, ports, opts.timeout())
 	sort.Slice(r.Certs, func(i, j int) bool { return r.Certs[i].Port < r.Certs[j].Port })
 	certFor := map[int]*Cert{}
 	for i := range r.Certs {

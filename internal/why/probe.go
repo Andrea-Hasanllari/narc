@@ -183,12 +183,21 @@ func (w *walk) run(ctx context.Context) {
 	// judged on the same path L3 and L4 just measured.
 	w.start(LayerTLS)
 	det := hostdetail.Probe(ctx, ip, []int{w.target.Port}, hostdetail.Options{
-		Timeout:    2 * time.Second,
+		Timeout:    serviceBudget(ev.tcpElapsed),
 		ServerName: w.target.Host,
 		Deep:       w.opts.Deep,
 	})
 	tlsLayer := w.probeTLS(det)
 	w.add(tlsLayer)
+	if tlsUnread(det, w.target.Port) && conventionalTLSPort(w.target.Port) {
+		// The service could not be asked anything: a plain-text probe of a
+		// TLS port gets nginx's "plain HTTP request was sent to HTTPS port",
+		// a 400 that used to read as a healthy APP row.
+		w.add(Layer{Name: LayerApp, Status: Skipped, Subject: "—",
+			Detail: "not asked — the TLS handshake did not finish"})
+		w.add(Layer{Name: LayerDep, Status: Unreached})
+		return
+	}
 	w.start(LayerApp)
 	appLayer := w.probeApp(det)
 	// One real request, timed, when the port speaks HTTP and TLS has not
@@ -206,6 +215,38 @@ func (w *walk) run(ctx context.Context) {
 	}
 	w.start(LayerDep)
 	w.add(w.probeDep(ctx, ip, det))
+}
+
+// tlsUnread is true when the TLS handshake ran out of time and nothing else
+// says the port is plain text: it is a conventional TLS port, or narc's own
+// probe could not name the service either. A recognised plain-text service
+// whose server simply waits for the client to speak (Modbus does) is "not
+// TLS", as before.
+func tlsUnread(det *hostdetail.Report, port int) bool {
+	if len(det.Certs) > 0 || len(det.TLSTimedOut) == 0 {
+		return false
+	}
+	if conventionalTLSPort(port) || len(det.Services) == 0 {
+		return true
+	}
+	n := det.Services[0].Name
+	return n == "" || n == "unknown"
+}
+
+// serviceBudget is the time the TLS and service probes get, per connection.
+// A fixed 2 s was less than one TCP handshake to a slow server, so the TLS
+// probe timed out before it had said hello. Four handshakes' worth covers
+// TCP, the TLS exchange and the server's own think time, with 2 s as the
+// floor and 8 s as the ceiling (the walk as a whole still has --timeout).
+func serviceBudget(tcpHandshake time.Duration) time.Duration {
+	b := 4 * tcpHandshake
+	switch {
+	case b < 2*time.Second:
+		return 2 * time.Second
+	case b > 8*time.Second:
+		return 8 * time.Second
+	}
+	return b
 }
 
 // addLastHop names the final router that answered, so an unreachable target
@@ -589,6 +630,14 @@ func intsCSV(v []int) string {
 // certificate no real client is ever shown.
 func (w *walk) probeTLS(det *hostdetail.Report) Layer {
 	l := Layer{Name: LayerTLS, Subject: portSubject(w.target.Port)}
+	if tlsUnread(det, w.target.Port) {
+		// Out of time is not "not TLS". This was a false all-clear: a slow
+		// server's expired certificate, reported as a plain-text port and a
+		// healthy walk.
+		l.Status, l.Subject = Skipped, "—"
+		l.Detail = "the TLS handshake did not finish in time — the certificate was not read; the server is slow to answer, so try again or raise --timeout"
+		return l
+	}
 	if len(det.Certs) == 0 {
 		if w.target.IsAddr && conventionalTLSPort(w.target.Port) {
 			// Reached by address, narc sends no SNI, and a server hosting many

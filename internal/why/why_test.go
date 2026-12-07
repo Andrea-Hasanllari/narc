@@ -659,3 +659,38 @@ func TestAnswerIgnoresMeasurements(t *testing.T) {
 		t.Errorf("summaries %q %q", a.Summary(), c.Summary())
 	}
 }
+
+// F57: a TLS handshake that ran out of time is "not checked", not "not TLS" —
+// that was a healthy verdict for a slow server's expired certificate. A
+// plain-text service narc recognises keeps its "not TLS".
+func TestTLSUnread(t *testing.T) {
+	timedOut := func(port int, svc string) *hostdetail.Report {
+		return &hostdetail.Report{TLSTimedOut: []int{port},
+			Services: []hostdetail.Service{{Port: port, Name: svc, State: "open"}}}
+	}
+	for _, tc := range []struct {
+		name string
+		det  *hostdetail.Report
+		port int
+		want bool
+	}{
+		{"443, slow", timedOut(443, "http"), 443, true},
+		{"unknown service, slow", timedOut(18443, "unknown"), 18443, true},
+		{"modbus waits for the client", timedOut(502, "modbus"), 502, false},
+		{"answered with a cert", &hostdetail.Report{TLSTimedOut: []int{443}, Certs: []hostdetail.Cert{{Port: 443}}}, 443, false},
+		{"refused TLS outright", &hostdetail.Report{}, 443, false},
+	} {
+		if got := tlsUnread(tc.det, tc.port); got != tc.want {
+			t.Errorf("%s: tlsUnread = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+	for d, want := range map[time.Duration]time.Duration{
+		100 * time.Millisecond:  2 * time.Second,
+		1200 * time.Millisecond: 4800 * time.Millisecond,
+		5 * time.Second:         8 * time.Second,
+	} {
+		if got := serviceBudget(d); got != want {
+			t.Errorf("serviceBudget(%v) = %v, want %v", d, got, want)
+		}
+	}
+}

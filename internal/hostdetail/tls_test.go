@@ -122,7 +122,7 @@ func TestProbeCertSendsSNIAndGetsTheRealCertificate(t *testing.T) {
 	placeholder := (*testCA)(nil).leaf(t, "invalid.invalid", time.Now().Add(time.Hour))
 	port := sniServer(t, "site.test", site, placeholder)
 
-	c, ok := probeCert(context.Background(), "127.0.0.1", "site.test", port, time.Second)
+	c, ok, _ := probeCert(context.Background(), "127.0.0.1", "site.test", port, time.Second)
 	if !ok {
 		t.Fatal("no certificate from a TLS port")
 	}
@@ -150,7 +150,7 @@ func TestProbeCertByAddressSendsNoSNI(t *testing.T) {
 	placeholder := (*testCA)(nil).leaf(t, "invalid.invalid", time.Now().Add(time.Hour))
 	port := sniServer(t, "site.test", site, placeholder)
 
-	c, ok := probeCert(context.Background(), "127.0.0.1", "127.0.0.1", port, time.Second)
+	c, ok, _ := probeCert(context.Background(), "127.0.0.1", "127.0.0.1", port, time.Second)
 	if !ok {
 		t.Fatal("no certificate")
 	}
@@ -211,5 +211,36 @@ func TestVerifyChain(t *testing.T) {
 				t.Error("a failed verification must say why")
 			}
 		})
+	}
+}
+
+// F57: a server that accepts and then says nothing is a handshake that ran out
+// of time — reported as such, not as a port without TLS.
+func TestProbeCertTimeoutIsLate(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			defer c.Close() // hold it open, silent
+		}
+	}()
+	port := ln.Addr().(*net.TCPAddr).Port
+	_, ok, late := probeCert(context.Background(), "127.0.0.1", "", port, 300*time.Millisecond)
+	if ok || !late {
+		t.Errorf("silent server: ok=%v late=%v, want false, true", ok, late)
+	}
+
+	closed, _ := net.Listen("tcp", "127.0.0.1:0")
+	cport := closed.Addr().(*net.TCPAddr).Port
+	closed.Close()
+	if _, ok, late := probeCert(context.Background(), "127.0.0.1", "", cport, 300*time.Millisecond); ok || late {
+		t.Errorf("refused port: ok=%v late=%v, want false, false", ok, late)
 	}
 }

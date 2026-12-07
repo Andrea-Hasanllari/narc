@@ -6,6 +6,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"net"
+	"sort"
 	"strconv"
 	"sync"
 	"time"
@@ -57,29 +58,45 @@ func ScanCerts(ctx context.Context, ip string, ports []int, timeout time.Duratio
 // ever served. And it is what the certificate is verified against. The dial
 // still goes to ip: that is the address the rest of the walk measured.
 func ScanCertsFor(ctx context.Context, ip, serverName string, ports []int, timeout time.Duration) []Cert {
+	certs, _ := scanCerts(ctx, ip, serverName, ports, timeout)
+	return certs
+}
+
+// scanCerts is ScanCertsFor that also returns the ports whose handshake ran
+// out of time. No certificate from those ports means "narc could not tell",
+// not "not TLS": a slow server (expired.badssl.com takes 1–2 s just to accept
+// the TCP connection) used to be reported as plain text, and its expired
+// certificate as healthy.
+func scanCerts(ctx context.Context, ip, serverName string, ports []int, timeout time.Duration) ([]Cert, []int) {
 	var (
-		mu    sync.Mutex
-		certs []Cert
-		wg    sync.WaitGroup
+		mu       sync.Mutex
+		certs    []Cert
+		timedOut []int
+		wg       sync.WaitGroup
 	)
 	for _, port := range ports {
 		wg.Add(1)
 		go func(port int) {
 			defer wg.Done()
-			c, ok := probeCert(ctx, ip, serverName, port, timeout)
-			if !ok {
-				return
-			}
+			c, ok, late := probeCert(ctx, ip, serverName, port, timeout)
 			mu.Lock()
-			certs = append(certs, c)
-			mu.Unlock()
+			defer mu.Unlock()
+			switch {
+			case ok:
+				certs = append(certs, c)
+			case late:
+				timedOut = append(timedOut, port)
+			}
 		}(port)
 	}
 	wg.Wait()
-	return certs
+	sort.Ints(timedOut)
+	return certs, timedOut
 }
 
-func probeCert(ctx context.Context, ip, serverName string, port int, timeout time.Duration) (Cert, bool) {
+// probeCert reads one port's certificate. late is true when the handshake
+// was cut off by the deadline rather than refused or answered in plain text.
+func probeCert(ctx context.Context, ip, serverName string, port int, timeout time.Duration) (c Cert, ok, late bool) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
@@ -100,7 +117,11 @@ func probeCert(ctx context.Context, ip, serverName string, port int, timeout tim
 	d := tls.Dialer{NetDialer: &net.Dialer{}, Config: cfg}
 	raw, err := d.DialContext(ctx, "tcp", net.JoinHostPort(ip, strconv.Itoa(port)))
 	if err != nil {
-		return Cert{}, false
+		// Ask the context, not the error: a dialer timeout is a context
+		// deadline, and the error text differs by where it struck (R3).
+		var ne net.Error
+		late = ctx.Err() != nil || (errors.As(err, &ne) && ne.Timeout())
+		return Cert{}, false, late
 	}
 	conn := raw.(*tls.Conn)
 	defer conn.Close()
@@ -108,10 +129,10 @@ func probeCert(ctx context.Context, ip, serverName string, port int, timeout tim
 	state := conn.ConnectionState()
 	chain := state.PeerCertificates
 	if len(chain) == 0 {
-		return Cert{}, false
+		return Cert{}, false, false
 	}
 	leaf := chain[0]
-	c := Cert{
+	c = Cert{
 		Port:       port,
 		Subject:    leaf.Subject.CommonName,
 		Issuer:     leaf.Issuer.CommonName,
@@ -133,7 +154,7 @@ func probeCert(ctx context.Context, ip, serverName string, port int, timeout tim
 	if serverName != "" {
 		c.Trust, c.TrustErr = verifyChain(chain, serverName, time.Now(), nil)
 	}
-	return c, true
+	return c, true, false
 }
 
 // verifyChain does what the handshake would have done had narc let it, and
