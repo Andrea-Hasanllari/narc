@@ -15,7 +15,7 @@ import (
 )
 
 var (
-	wLayer   = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("250"))
+	wLayer   = lipgloss.NewStyle().Bold(true).Foreground(adapt("238", "250"))
 	wVerdict = lipgloss.NewStyle().Bold(true)
 )
 

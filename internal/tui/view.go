@@ -17,13 +17,16 @@ import (
 // 256-colour indices chosen on a dark terminal: column titles in near-white and
 // a near-black selection bar, which on a light background is an invisible
 // header over a dark slab. lipgloss asks the terminal which it is.
+//
+// Dim is 243 on light, not 245: 245 (#8a8a8a) on white is 3.5:1, below the
+// 4.5:1 body text needs, and on a healthy host the whole ✓ list is dim (CHK-03).
 func ac(light, dark string) lipgloss.AdaptiveColor {
 	return lipgloss.AdaptiveColor{Light: light, Dark: dark}
 }
 
 var (
 	cTitle  = lipgloss.NewStyle().Bold(true).Foreground(ac("56", "63"))
-	cDim    = lipgloss.NewStyle().Foreground(ac("245", "240"))
+	cDim    = lipgloss.NewStyle().Foreground(ac("243", "240"))
 	cHead   = lipgloss.NewStyle().Bold(true).Foreground(ac("238", "250"))
 	cGreen  = lipgloss.NewStyle().Foreground(ac("28", "42"))
 	cYellow = lipgloss.NewStyle().Foreground(ac("130", "214"))

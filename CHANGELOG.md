@@ -101,6 +101,10 @@ may still change; anything that would break a script is called out explicitly.
   checked; the header says `no port named — TLS and APP speak for :443`, and
   `--json` carries `walked_port`. An expired certificate on 443 now makes
   `narc why host` exit 2. Name a port to walk anything else.
+- **Colours follow the terminal's background.** On a light theme every command
+  uses darker variants (the console already did); on a dark one nothing changed.
+  narc asks the terminal, and falls back to `$COLORFGBG`; with neither it
+  assumes dark.
 - **Help goes to stdout when you ask for it** (`-h`, `--help`, `narc help <cmd>`),
   so it pipes into `less` and `grep`. Usage printed because of a mistake stays on
   stderr.

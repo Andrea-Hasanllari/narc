@@ -24,17 +24,26 @@ var Version = "dev"
 
 func (e ExitError) Error() string { return fmt.Sprintf("exit status %d", e.Code) }
 
+// The CLI palette, as light/dark pairs — the console's (internal/tui/view.go),
+// so the two agree. It used to be fixed dark-terminal colours: on a light
+// background the remedy line (80) and warnings (214) were pale cyan and pale
+// orange on white, and `why`'s layer names (250) nearly invisible (F64). The
+// dark values are unchanged.
+func adapt(light, dark string) lipgloss.AdaptiveColor {
+	return lipgloss.AdaptiveColor{Light: light, Dark: dark}
+}
+
 var (
-	dTitle    = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("63"))
-	dDim      = lipgloss.NewStyle().Foreground(lipgloss.Color("240"))
-	dGreen    = lipgloss.NewStyle().Foreground(lipgloss.Color("42"))
-	dYellow   = lipgloss.NewStyle().Foreground(lipgloss.Color("214"))
-	dRed      = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("203"))
-	dCyan     = lipgloss.NewStyle().Foreground(lipgloss.Color("80"))
-	dRemedy   = lipgloss.NewStyle().Foreground(lipgloss.Color("80"))
-	dCritical = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("203"))
-	dWarning  = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("214"))
-	dInfo     = lipgloss.NewStyle().Foreground(lipgloss.Color("245"))
+	dTitle    = lipgloss.NewStyle().Bold(true).Foreground(adapt("56", "63"))
+	dDim      = lipgloss.NewStyle().Foreground(adapt("243", "240"))
+	dGreen    = lipgloss.NewStyle().Foreground(adapt("28", "42"))
+	dYellow   = lipgloss.NewStyle().Foreground(adapt("130", "214"))
+	dRed      = lipgloss.NewStyle().Bold(true).Foreground(adapt("160", "203"))
+	dCyan     = lipgloss.NewStyle().Foreground(adapt("30", "80"))
+	dRemedy   = lipgloss.NewStyle().Foreground(adapt("30", "80"))
+	dCritical = lipgloss.NewStyle().Bold(true).Foreground(adapt("160", "203"))
+	dWarning  = lipgloss.NewStyle().Bold(true).Foreground(adapt("130", "214"))
+	dInfo     = lipgloss.NewStyle().Foreground(adapt("241", "245"))
 )
 
 // Doctor implements `narc doctor`: one command, no arguments, that says what's
