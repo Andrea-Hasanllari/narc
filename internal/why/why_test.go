@@ -694,3 +694,24 @@ func TestTLSUnread(t *testing.T) {
 		}
 	}
 }
+
+// F58: "localhost:8080" with the service bound to 127.0.0.1 — ::1 refuses,
+// 127.0.0.1 accepts, and every client here connects. The walk takes the open
+// family and says why; it used to stop at "nothing is listening".
+func TestRefusedFamilyNote(t *testing.T) {
+	w := &walk{
+		report: &Report{Addresses: []string{"::1", "127.0.0.1"}, Layers: []Layer{
+			{Name: LayerDNS, Status: OK, Detail: "::1 (1 IPv6 · 1 IPv4)"},
+			{Name: LayerL4, Status: OK, Detail: "open, 100µs handshake"},
+		}},
+		target: Target{Host: "localhost", Port: 8080},
+	}
+	w.refusedFamilyNote("::1", "127.0.0.1")
+	if d := w.report.layer(LayerDNS).Detail; !strings.HasPrefix(d, "127.0.0.1") {
+		t.Errorf("DNS row names %q, want the address walked first", d)
+	}
+	want := "IPv4 only: [::1]:8080 refused it, and clients move on to IPv4 at once"
+	if d := w.report.layer(LayerL4).Detail; !strings.Contains(d, want) {
+		t.Errorf("L4 = %q, want %q in it", d, want)
+	}
+}

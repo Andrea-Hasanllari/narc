@@ -101,17 +101,41 @@ func reached(ev evidence, port int) bool {
 	return ev.icmpOK || len(ev.openPorts) > 0
 }
 
+// reach is what the other family's address said.
+type reach struct {
+	answered bool // the port answered (open or refused), or a ping did
+	open     bool // the port accepted the connection
+}
+
 // reaches asks the same question of the other family's address, as cheaply as
 // it can be asked: one connection to the port, or one ping.
-func (w *walk) reaches(ctx context.Context, ip string) bool {
+func (w *walk) reaches(ctx context.Context, ip string) reach {
 	if w.target.Port != 0 {
 		cctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 		defer cancel()
 		open, refused, _, _ := dialTCP(cctx, ip, w.target.Port)
-		return open || refused
+		return reach{answered: open || refused, open: open}
 	}
 	ok, _, _ := pingOnce(ctx, ip)
-	return ok
+	return reach{answered: ok}
+}
+
+// refusedFamilyNote says that the preferred family refused and the walk
+// went on over the other. A refusal costs a client nothing — it moves to the
+// next address at once — so this is how a service bound to 127.0.0.1 is
+// reached as "localhost" (::1 first) by everything on this machine. narc used
+// to stop at the refusal and report "nothing is listening".
+func (w *walk) refusedFamilyNote(refusedIP, openIP string) {
+	if d := w.report.layer(LayerDNS); d != nil {
+		d.Detail = dnsDetail(openIP, w.report.Addresses)
+	}
+	l := w.report.layer(LayerL4)
+	if l == nil || l.Status != OK {
+		return
+	}
+	l.Detail += fmt.Sprintf(" · %s only: %s refused it, and clients move on to %s at once",
+		family(openIP), net.JoinHostPort(refusedIP, fmt.Sprint(w.target.Port)), family(openIP))
+	w.emit()
 }
 
 func family(ip string) string {

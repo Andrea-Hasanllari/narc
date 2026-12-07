@@ -119,15 +119,24 @@ func (w *walk) run(ctx context.Context) {
 	// checked alongside. Walking only IPv4 — as narc used to — reported
 	// "healthy" for the path nobody was using whenever IPv6 was the broken half.
 	w.start(LayerL3)
-	altCh := make(chan bool, 1)
+	altCh := make(chan reach, 1)
 	if w.alt != "" {
 		go func() { altCh <- w.reaches(ctx, w.alt) }()
 	}
 	ev := w.gather(ctx, ip)
 	if w.alt != "" {
-		altOK := <-altCh
+		alt := <-altCh
+		altOK := alt.answered
 		primaryOK := reached(ev, w.target.Port)
 		switch {
+		case w.target.Port != 0 && ev.tcpRefused && !ev.tcpOpen && alt.open:
+			// Refused on the preferred family, open on the other: clients
+			// connect over the other one at once, so that is the walk.
+			refused := ip
+			ip = w.alt
+			w.report.IP = ip
+			ev = w.gather(ctx, ip)
+			defer func() { w.refusedFamilyNote(refused, ip) }()
 		case !primaryOK && altOK:
 			// The preferred family is the broken one. Walk the one that works,
 			// so TLS and APP still get judged, and lead with the stall.
