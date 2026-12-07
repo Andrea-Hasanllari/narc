@@ -117,6 +117,8 @@ complete -c narc -n '__fish_seen_subcommand_from ot' -l timeout -d 'per-device b
 complete -c narc -n '__fish_seen_subcommand_from ot' -l yes -d 'confirm you have authorisation to probe this equipment'
 complete -c narc -n '__fish_seen_subcommand_from caps' -l json -d 'print JSON instead of a table'
 complete -c narc -n "__fish_seen_subcommand_from snapshots" -a 'ls prune purge path'
+complete -c narc -n '__fish_seen_subcommand_from snapshots' -l json -d 'print JSON instead of the table'
+complete -c narc -n '__fish_seen_subcommand_from snapshots; and __fish_seen_subcommand_from ls' -l json -d 'print JSON instead of the table'
 complete -c narc -n '__fish_seen_subcommand_from snapshots; and __fish_seen_subcommand_from prune' -l cidr -d 'limit to one CIDR, exactly as it was swept (default: all)'
 complete -c narc -n '__fish_seen_subcommand_from snapshots; and __fish_seen_subcommand_from prune' -l dry-run -d 'print what would be deleted and delete nothing'
 complete -c narc -n '__fish_seen_subcommand_from snapshots; and __fish_seen_subcommand_from prune' -l keep -d 'keep this many of the newest snapshots per CIDR (default 20)'

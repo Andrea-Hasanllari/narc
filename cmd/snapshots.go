@@ -46,7 +46,7 @@ narc stores one sweep per file under the directory `+"`narc snapshots path`"+` p
 so it can tell you what changed since you were last on a network. Those files
 contain hostnames and MAC addresses of the network that was swept.
 
-  ls                    what is stored, how old, and how much space it uses
+  ls     [--json]       what is stored, how old, and how much space it uses
   prune  [--keep N] [--older-than DUR] [--cidr C] [--dry-run]
                         enforce retention (a sweep already keeps the newest %d)
   purge  [--cidr C] --yes
@@ -58,6 +58,7 @@ contain hostnames and MAC addresses of the network that was swept.
 
 func snapshotsList(args []string) error {
 	fs := flag.NewFlagSet("snapshots ls", flag.ContinueOnError)
+	jsonOut := fs.Bool("json", false, "print JSON instead of the table")
 	fs.Usage = func() { snapshotsUsage(); subFlags(fs) }
 	if err := parseFlags(fs, args); err != nil {
 		return err
@@ -66,6 +67,19 @@ func snapshotsList(args []string) error {
 	entries, err := snapshot.List()
 	if err != nil {
 		return err
+	}
+	if *jsonOut {
+		// The one list command without --json (CLI-01): a script that wants
+		// to know what narc is keeping, and how much, had to parse a table.
+		var total int64
+		for _, e := range entries {
+			total += e.Size
+		}
+		return writeJSON("snapshots", struct {
+			Dir       string           `json:"dir"`
+			Snapshots []snapshot.Entry `json:"snapshots"`
+			Bytes     int64            `json:"total_bytes"`
+		}{snapshot.Dir(), entries, total})
 	}
 	fmt.Printf("%s %s   %s\n", dTitle.Render("narc"), dDim.Render("· snapshots"), dDim.Render(snapshot.Dir()))
 	if len(entries) == 0 {

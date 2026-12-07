@@ -56,10 +56,10 @@ _narc() {
             [[ "$cur" == -* ]] && COMPREPLY=( $(compgen -W "--json --help" -- "$cur") ) ;;
         snapshots)
             if [ "$COMP_CWORD" -eq 2 ]; then COMPREPLY=( $(compgen -W "ls prune purge path" -- "$cur") ); return; fi
-            if [ "$sub" = "ls" ] && [[ "$cur" == -* ]]; then COMPREPLY=( $(compgen -W "--help" -- "$cur") ); return; fi
+            if [ "$sub" = "ls" ] && [[ "$cur" == -* ]]; then COMPREPLY=( $(compgen -W "--json --help" -- "$cur") ); return; fi
             if [ "$sub" = "prune" ] && [[ "$cur" == -* ]]; then COMPREPLY=( $(compgen -W "--cidr --dry-run --keep --older-than --help" -- "$cur") ); return; fi
             if [ "$sub" = "purge" ] && [[ "$cur" == -* ]]; then COMPREPLY=( $(compgen -W "--cidr --yes --help" -- "$cur") ); return; fi
-            [[ "$cur" == -* ]] && COMPREPLY=( $(compgen -W "--help" -- "$cur") ) ;;
+            [[ "$cur" == -* ]] && COMPREPLY=( $(compgen -W "--json --help" -- "$cur") ) ;;
     esac
 }
 complete -F _narc narc

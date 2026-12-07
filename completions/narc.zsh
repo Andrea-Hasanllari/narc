@@ -74,10 +74,10 @@ _narc() {
       _arguments '--json[print JSON instead of a table]' '*:arg:_default' ;;
     snapshots)
       if (( CURRENT == 3 )); then _values 'subcommand' ls prune purge path; return; fi
-      if [[ ${words[3]} == ls ]]; then _arguments '*:arg:_default'; return; fi
+      if [[ ${words[3]} == ls ]]; then _arguments '--json[print JSON instead of the table]' '*:arg:_default'; return; fi
       if [[ ${words[3]} == prune ]]; then _arguments '--cidr[limit to one CIDR, exactly as it was swept (default  all)]' '--dry-run[print what would be deleted and delete nothing]' '--keep[keep this many of the newest snapshots per CIDR (default 20)]' '--older-than[also delete anything older than this, e.g. 720h (0 = off)]' '*:arg:_default'; return; fi
       if [[ ${words[3]} == purge ]]; then _arguments '--cidr[limit to one CIDR, exactly as it was swept (default  all)]' '--yes[required  confirm the deletion]' '*:arg:_default'; return; fi
-      _arguments '*:arg:_default' ;;
+      _arguments '--json[print JSON instead of the table]' '*:arg:_default' ;;
   esac
 }
 _narc "$@"

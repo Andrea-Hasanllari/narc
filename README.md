@@ -1501,6 +1501,7 @@ swept**. If you carry narc between customer sites, that matters.
 
 ```bash
 narc snapshots                      # what's stored, how old, how much space
+narc snapshots --json               # the same, for a script (narc.snapshots/1)
 narc snapshots path                 # where (honours $XDG_DATA_HOME)
 narc snapshots prune --dry-run      # what retention would remove
 narc snapshots prune --keep 5       # tighter than the default
