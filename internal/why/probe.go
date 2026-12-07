@@ -34,6 +34,10 @@ type walk struct {
 	active string
 	// dnsTime is how long the DNS row's lookup took, for the HTTP split.
 	dnsTime time.Duration
+	// port is the port the service layers (TLS, APP, DEP) are walked on: the
+	// one named, or — with none named — the web port the scan found open
+	// (F45). Everything before L4 keeps using target.Port, which stays 0.
+	port int
 }
 
 func (w *walk) add(l Layer) {
@@ -178,12 +182,32 @@ func (w *walk) run(ctx context.Context) {
 		return
 	}
 	if w.target.Port == 0 {
-		// Without a port there is no single service to interrogate. Say so once
-		// rather than printing three rows of "n/a".
-		w.add(Layer{Name: LayerTLS, Status: NA, Detail: "name a port for the service layers, e.g. " + w.target.Host + ":443"})
-		w.add(Layer{Name: LayerApp, Status: NA})
-		w.add(Layer{Name: LayerDep, Status: NA})
-		return
+		w.port = webPort(ev.openPorts)
+		if w.port == 0 {
+			// No port, and no web port to assume: there is no single service
+			// to interrogate. Say so once rather than printing three rows of
+			// "n/a".
+			example := 443
+			if len(ev.openPorts) > 0 {
+				example = ev.openPorts[0] // one that is actually there
+			}
+			w.add(Layer{Name: LayerTLS, Status: NA, Detail: "name a port for the service layers, e.g. " +
+				net.JoinHostPort(w.target.Host, strconv.Itoa(example))})
+			w.add(Layer{Name: LayerApp, Status: NA})
+			w.add(Layer{Name: LayerDep, Status: NA})
+			return
+		}
+		// The commonest first target is a website, typed without a port.
+		// Stopping at "open: 80,443" left TLS — the layer most often
+		// broken on one — unexamined, and the verdict said "healthy" about
+		// a site with an expired certificate (F45). The report says which
+		// port the service rows speak for, so the verdict is never read as
+		// covering more than it did.
+		w.report.WalkedPort = w.port
+		if l := w.report.layer(LayerL4); l != nil {
+			l.Detail += fmt.Sprintf(" · TLS and APP walked on %d", w.port)
+			w.emit()
+		}
 	}
 
 	// One probe feeds both TLS and APP. It is handed the name the user typed as
@@ -191,14 +215,20 @@ func (w *walk) run(ctx context.Context) {
 	// is verified against, and the address is where the packets go, so TLS is
 	// judged on the same path L3 and L4 just measured.
 	w.start(LayerTLS)
-	det := hostdetail.Probe(ctx, ip, []int{w.target.Port}, hostdetail.Options{
-		Timeout:    serviceBudget(ev.tcpElapsed),
+	handshake := ev.tcpElapsed
+	if handshake == 0 {
+		// A port chosen from the scan has no timed handshake of its own; a
+		// handshake costs one round trip, which the ping measured.
+		handshake = ev.rtt
+	}
+	det := hostdetail.Probe(ctx, ip, []int{w.port}, hostdetail.Options{
+		Timeout:    serviceBudget(handshake),
 		ServerName: w.target.Host,
 		Deep:       w.opts.Deep,
 	})
 	tlsLayer := w.probeTLS(det)
 	w.add(tlsLayer)
-	if tlsUnread(det, w.target.Port) && conventionalTLSPort(w.target.Port) {
+	if tlsUnread(det, w.port) && conventionalTLSPort(w.port) {
 		// The service could not be asked anything: a plain-text probe of a
 		// TLS port gets nginx's "plain HTTP request was sent to HTTPS port",
 		// a 400 that used to read as a healthy APP row.
@@ -213,7 +243,7 @@ func (w *walk) run(ctx context.Context) {
 	// already failed: the split between network and server is the answer to
 	// "it's slow" (F21).
 	if ok, overTLS := httpService(det); ok && tlsLayer.Status != Broken && appLayer.Status != Broken {
-		w.report.HTTP = probeHTTP(ctx, ip, w.target.Port, w.target.Host, w.target.Path, overTLS, w.dnsTime)
+		w.report.HTTP = probeHTTP(ctx, ip, w.port, w.target.Host, w.target.Path, overTLS, w.dnsTime)
 		judgeHTTP(&appLayer, w.report.HTTP, w.report.Target)
 	}
 	w.add(appLayer)
@@ -618,6 +648,29 @@ func portSubject(port int) string {
 	return "tcp/" + strconv.Itoa(port)
 }
 
+// webPort is the port a portless walk assumes: 443 when it is open, else 80,
+// else none. Only these two — a target typed without a port is a website far
+// more often than anything else, and these are the ports a browser would use.
+// Anything else (8080, 22, 5432) is left for the user to name, because walking
+// a service they didn't ask about would put words in the verdict.
+func webPort(open []int) int {
+	has := func(p int) bool {
+		for _, o := range open {
+			if o == p {
+				return true
+			}
+		}
+		return false
+	}
+	switch {
+	case has(443):
+		return 443
+	case has(80):
+		return 80
+	}
+	return 0
+}
+
 func intsCSV(v []int) string {
 	s := make([]string, len(v))
 	for i, n := range v {
@@ -638,8 +691,8 @@ func intsCSV(v []int) string {
 // strength of the first alone, and — because it sent no SNI — often about a
 // certificate no real client is ever shown.
 func (w *walk) probeTLS(det *hostdetail.Report) Layer {
-	l := Layer{Name: LayerTLS, Subject: portSubject(w.target.Port)}
-	if tlsUnread(det, w.target.Port) {
+	l := Layer{Name: LayerTLS, Subject: portSubject(w.port)}
+	if tlsUnread(det, w.port) {
 		// Out of time is not "not TLS". This was a false all-clear: a slow
 		// server's expired certificate, reported as a plain-text port and a
 		// healthy walk.
@@ -648,7 +701,7 @@ func (w *walk) probeTLS(det *hostdetail.Report) Layer {
 		return l
 	}
 	if len(det.Certs) == 0 {
-		if w.target.IsAddr && conventionalTLSPort(w.target.Port) {
+		if w.target.IsAddr && conventionalTLSPort(w.port) {
 			// Reached by address, narc sends no SNI, and a server hosting many
 			// names — every CDN — refuses a handshake that does not say which
 			// one it wants. "not TLS" would be a confident wrong answer about
@@ -847,9 +900,9 @@ func (w *walk) probeDep(ctx context.Context, ip string, det *hostdetail.Report) 
 	// The DSN pointing at exactly this host and port is the user saying "this is
 	// that database", and it beats every heuristic — which is what makes a
 	// Postgres on 6432 (pgbouncer) or a forwarded 55432 work at all.
-	pointedHere := haveDSN && dsnP == w.target.Port && sameHost(dsnH, w.target.Host, ip)
+	pointedHere := haveDSN && dsnP == w.port && sameHost(dsnH, w.target.Host, ip)
 
-	engine, isDB := databaseEngine(w.target.Port, det)
+	engine, isDB := databaseEngine(w.port, det)
 	if !isDB && pointedHere {
 		if e, err := db.ParseEngine(engineFromDSN(w.opts.DSN)); err == nil {
 			engine, isDB = e, true
@@ -878,9 +931,9 @@ func (w *walk) probeDep(ctx context.Context, ip string, det *hostdetail.Report) 
 		l.Detail = fmt.Sprintf("$NARC_DSN points at %s, not %s — narc won't report another server's health here", dsnH, w.target.Host)
 		return l
 	}
-	if haveDSN && dsnP != 0 && dsnP != w.target.Port {
+	if haveDSN && dsnP != 0 && dsnP != w.port {
 		l.Status = Skipped
-		l.Detail = fmt.Sprintf("$NARC_DSN points at port %d, not %d — same host, different server", dsnP, w.target.Port)
+		l.Detail = fmt.Sprintf("$NARC_DSN points at port %d, not %d — same host, different server", dsnP, w.port)
 		return l
 	}
 

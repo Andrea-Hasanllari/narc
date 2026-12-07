@@ -96,6 +96,11 @@ may still change; anything that would break a script is called out explicitly.
   (`doctor`'s warnings and critical, `why`'s degraded and broken), and a cron job
   with a typo'd flag must not report a degraded network. The mistake is one line
   on stderr with a pointer to `--help`.
+- **`narc why host` with no port walks 443** when the port scan finds it open
+  (else 80), so a website typed bare gets its certificate and its answer
+  checked; the header says `no port named — TLS and APP speak for :443`, and
+  `--json` carries `walked_port`. An expired certificate on 443 now makes
+  `narc why host` exit 2. Name a port to walk anything else.
 - **Help goes to stdout when you ask for it** (`-h`, `--help`, `narc help <cmd>`),
   so it pipes into `less` and `grep`. Usage printed because of a mistake stays on
   stderr.

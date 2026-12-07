@@ -45,7 +45,9 @@ above cannot express.
 Read-only: narc diagnoses, you remediate.
 
 The port is optional. Without one, narc answers "can I reach this host at all"
-and lists what is listening.
+and lists what is listening; when 443 is open it walks TLS and the application
+on 443 (else on 80, when that is open), and says so. Name a port to walk a
+different service.
 
 Set $NARC_DSN (or --dsn-file) to fold the target database's own health into the
 verdict. narc refuses to use it if it points somewhere other than the target.
@@ -147,6 +149,9 @@ func printWhy(r *why.Report) {
 		dDim.Render(elapsedLabel(r.Elapsed)))
 	if r.IP != "" && r.IP != r.Host {
 		fmt.Printf("%s\n", dDim.Render("  "+r.Host+" → "+r.IP))
+	}
+	if r.WalkedPort != 0 {
+		fmt.Printf("%s\n", dDim.Render(fmt.Sprintf("  no port named — TLS and APP speak for :%d", r.WalkedPort)))
 	}
 	fmt.Println()
 

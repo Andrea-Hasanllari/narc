@@ -111,11 +111,15 @@ type Report struct {
 	IP     string `json:"ip,omitempty"` // the address the walk used
 	// Addresses is everything the name resolved to, in resolver order. The
 	// DNS row shows a count; a dual-stacked CDN name has a dozen of them.
-	Addresses []string      `json:"addresses"`
-	Port      int           `json:"port,omitempty"` // 0 = no port named
-	StartedAt time.Time     `json:"started_at"`
-	Elapsed   time.Duration `json:"elapsed_ns"`
-	Layers    []Layer       `json:"layers"`
+	Addresses []string `json:"addresses"`
+	Port      int      `json:"port,omitempty"` // 0 = no port named
+	// WalkedPort is the port TLS, APP and DEP speak for when none was named:
+	// 443 or 80, whichever the scan found open (443 first). Absent when a port
+	// was named, or when neither was open and the walk stopped at L4.
+	WalkedPort int           `json:"walked_port,omitempty"`
+	StartedAt  time.Time     `json:"started_at"`
+	Elapsed    time.Duration `json:"elapsed_ns"`
+	Layers     []Layer       `json:"layers"`
 	// Culprit is the layer that broke, or "" when nothing did. Deliberately not
 	// omitempty: a report consumed by a script must not change shape depending on
 	// the answer, so `jq -r .culprit` always has a key to read.
@@ -171,9 +175,9 @@ type Target struct {
 // ParseTarget accepts "host", "host:port", "1.2.3.4", "[::1]:443".
 //
 // A bare host is deliberately allowed: "why can't I reach this box at all" is a
-// real question, and answering it doesn't need a port. The walk then stops after
-// L3 and says which of the common ports are open, which is usually the next
-// thing you'd have asked anyway.
+// real question, and answering it doesn't need a port. The walk then says which
+// of the common ports are open, which is usually the next thing you'd have
+// asked anyway, and walks TLS and APP on 443 (or 80) when one of those is.
 func ParseTarget(s string) (Target, error) {
 	s = strings.TrimSpace(s)
 	if s == "" {
@@ -254,7 +258,7 @@ func Run(ctx context.Context, t Target, opts Options) *Report {
 		StartedAt: time.Now(),
 	}
 
-	w := &walk{report: r, target: t, opts: opts}
+	w := &walk{report: r, target: t, opts: opts, port: t.Port}
 	w.run(ctx)
 
 	r.Elapsed = time.Since(r.StartedAt)

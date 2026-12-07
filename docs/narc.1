@@ -59,7 +59,10 @@ clock, captive portals, local TLS expiry, and narc's own capabilities.
 Walk every layer between here and one destination \(em DNS, route, port, TLS,
 application, dependency, and what this host is doing to that peer \(em and name
 the first one that broke. On HTTP ports it times one request and says when the
-server, not the network, is slow.
+server, not the network, is slow. With no
+.IR port ,
+it lists the common ports that are open and walks TLS and the application on
+443 (else 80) when one of them is.
 .B --every
 .I dur
 walks again on an interval and prints only when the answer changes;

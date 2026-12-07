@@ -410,8 +410,28 @@ erroring". The body read stops at 1 MB.
 narc why 10.0.0.5
 ```
 
-Answers "can I reach this box at all" and lists what's listening. Useful as the
-step before you know which port you care about.
+Answers "can I reach this box at all" and lists what's listening. When 443 is
+open — else 80 — it then walks TLS and the application there, as if you had
+typed `:443`, and the header says so:
+
+```text
+narc · why · google.com   1.4s
+  google.com → 2a00:1450:4025:1807::8b
+  no port named — TLS and APP speak for :443
+
+DNS  google.com                          ✓ 2a00:1450:4025:1807::8b (4 IPv6 · 1 IPv4)
+L3   reachability                        ✓ 6.9ms, 0% loss
+L4   common ports                        ✓ open: 80,443 · TLS and APP walked on 443
+TLS  *.google.com                        ✓ trusted, covers the name, 49 more days, issuer "WE2"
+APP  gws                                 ✓ 301 → https://www.google.com/ · DNS 8.5ms · connect 6.8ms · TLS 33ms · first byte 327ms · 220 B in 70µs
+DEP  —                                   · not a database port
+SELF sockets from here                   ✓ no open sockets from this host to the target
+
+✓ verdict: everything narc can see between here and google.com is healthy.
+```
+
+With neither open, it stops at the list and suggests a port that is. Name a
+port to walk a different service.
 
 ### Folding in the database
 

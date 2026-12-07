@@ -514,7 +514,7 @@ func TestClassifyDoesNotInventBlackholes(t *testing.T) {
 
 func tlsWalk(host string, isAddr bool) *walk {
 	t := Target{Host: host, Port: 443, IsAddr: isAddr}
-	return &walk{report: &Report{Target: t.String()}, target: t}
+	return &walk{report: &Report{Target: t.String()}, target: t, port: t.Port}
 }
 
 func certReport(c hostdetail.Cert) *hostdetail.Report {
@@ -713,5 +713,27 @@ func TestRefusedFamilyNote(t *testing.T) {
 	want := "IPv4 only: [::1]:8080 refused it, and clients move on to IPv4 at once"
 	if d := w.report.layer(LayerL4).Detail; !strings.Contains(d, want) {
 		t.Errorf("L4 = %q, want %q in it", d, want)
+	}
+}
+
+// A website typed without a port (F45): 443 when it is open, else 80, and
+// nothing else — a portless walk must not pick an arbitrary service to speak
+// for.
+func TestWebPort(t *testing.T) {
+	cases := []struct {
+		open []int
+		want int
+	}{
+		{[]int{80, 443}, 443},
+		{[]int{22, 443, 8080}, 443},
+		{[]int{80}, 80},
+		{[]int{22, 80, 8080}, 80},
+		{[]int{22, 5432, 8080}, 0},
+		{nil, 0},
+	}
+	for _, tc := range cases {
+		if got := webPort(tc.open); got != tc.want {
+			t.Errorf("webPort(%v) = %d, want %d", tc.open, got, tc.want)
+		}
 	}
 }
