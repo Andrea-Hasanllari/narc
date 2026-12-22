@@ -1,7 +1,6 @@
 package db
 
 import (
-	"errors"
 	"net/url"
 	"strconv"
 	"strings"
@@ -117,8 +116,23 @@ func scrub(conn string, err error) error {
 	if out == msg {
 		return err
 	}
-	return errors.New(out)
+	// Read the driver's words before the mask: with the password "password",
+	// the masked text says "**** authentication failed", which nothing
+	// recognises (F74).
+	f, ok := explain(msg, out, conn)
+	return &scrubbedError{text: out, failure: f, understood: ok}
 }
+
+// scrubbedError is a driver's error with the secrets masked, and what it meant
+// before they were. The original text is not kept: anything that prints the
+// error structurally would print the password with it.
+type scrubbedError struct {
+	text       string
+	failure    ConnectFailure
+	understood bool
+}
+
+func (e *scrubbedError) Error() string { return e.text }
 
 // millis renders a duration the way statement_timeout / LOCK_TIMEOUT want it.
 func millis(d time.Duration) string {

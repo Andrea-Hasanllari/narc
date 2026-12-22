@@ -98,6 +98,12 @@ may still change; anything that would break a script is called out explicitly.
   could retitle the window or repaint lines during an incident. Control characters
   and text-reordering marks are now removed, on screen and in `--json`.
 
+### Fixed
+
+- **A wrong password is explained even when it is a common word.** With `password` or
+  `failed` as the password, masking it also masked the driver's own words, and narc
+  showed a raw error in place of "refused the credentials".
+
 ### Notes on behaviour that surprises people
 
 - **A wrong command line exits 64**, never 1 or 2: an unknown flag, command or

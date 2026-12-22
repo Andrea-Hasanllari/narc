@@ -82,6 +82,25 @@ func TestConnectErrorIsPlain(t *testing.T) {
 	}
 }
 
+// F74: common development passwords are words the drivers use in their errors,
+// and masking them first hid the very phrase that explains the failure.
+func TestPasswordThatIsAWordInTheError(t *testing.T) {
+	const said = "connect: failed to connect to `user=app database=x`:\n\t127.0.0.1:5432: failed SASL auth: FATAL: password authentication failed for user \"app\""
+	for _, pw := range []string{"password", "p", "failed", "user", "auth"} {
+		conn := "postgres://app:" + pw + "@127.0.0.1/x"
+		err := scrub(conn, errors.New(said)) // as Open returns it
+		f, ok := ExplainConnect(err, conn)
+		if !ok || !strings.Contains(f.What, "refused the credentials") {
+			t.Errorf("password %q: ok=%v, %q", pw, ok, f.What)
+		}
+		for _, shown := range []string{err.Error(), f.Detail} {
+			if strings.Contains(shown, pw) {
+				t.Errorf("password %q shown in %q", pw, shown)
+			}
+		}
+	}
+}
+
 func TestTruncQueryCutsCharacters(t *testing.T) {
 	got := truncQuery(strings.Repeat("é", 200), 120)
 	if !utf8.ValidString(got) || utf8.RuneCountInString(got) != 120 {

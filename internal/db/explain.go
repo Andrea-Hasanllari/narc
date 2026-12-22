@@ -1,6 +1,7 @@
 package db
 
 import (
+	"errors"
 	"net"
 	"strconv"
 	"strings"
@@ -25,8 +26,19 @@ func ExplainConnect(err error, conn string) (ConnectFailure, bool) {
 	if err == nil {
 		return ConnectFailure{}, false
 	}
-	msg := scrub(conn, err).Error()
-	low := strings.ToLower(msg)
+	err = scrub(conn, err)
+	var masked *scrubbedError
+	if errors.As(err, &masked) {
+		return masked.failure, masked.understood
+	}
+	return explain(err.Error(), err.Error(), conn)
+}
+
+// explain classifies a driver's message. raw is what the driver said and is
+// only matched against; shown is the same text, line for line, with the secrets
+// masked, and is the only one that may appear in the result.
+func explain(raw, shown, conn string) (ConnectFailure, bool) {
+	low := strings.ToLower(raw)
 
 	target := "the server"
 	why := "narc why <host:port>"
@@ -115,22 +127,23 @@ func ExplainConnect(err error, conn string) (ConnectFailure, bool) {
 	default:
 		return ConnectFailure{}, false
 	}
-	f.Detail = lineWith(msg, lastHit)
+	f.Detail = lineWith(raw, shown, lastHit)
 	return f, true
 }
 
-// lineWith returns the line of msg that contains sub (case-insensitively),
-// without the "connect: failed to connect to `user=… database=…`:" preamble
-// the drivers put in front of everything.
-func lineWith(msg, sub string) string {
-	for _, l := range strings.Split(msg, "\n") {
-		if strings.Contains(strings.ToLower(l), sub) {
-			l = strings.TrimSpace(l)
+// lineWith returns the line of shown whose raw counterpart contains sub
+// (case-insensitively), without the "connect: failed to connect to `user=…
+// database=…`:" preamble the drivers put in front of everything.
+func lineWith(raw, shown, sub string) string {
+	lines := strings.Split(shown, "\n")
+	for i, l := range strings.Split(raw, "\n") {
+		if i < len(lines) && strings.Contains(strings.ToLower(l), sub) {
+			l = strings.TrimSpace(lines[i])
 			if i := strings.Index(l, "`: "); i >= 0 {
 				l = l[i+3:]
 			}
 			return strings.TrimPrefix(l, "connect: ")
 		}
 	}
-	return strings.TrimSpace(msg)
+	return strings.TrimSpace(shown)
 }
