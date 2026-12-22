@@ -4,8 +4,7 @@
 #   git tag -a v0.1.0 -m "…" && git push origin v0.1.0
 #
 # Locally, ./build.sh produces the same two Linux binaries plus SHA256SUMS. This
-# file exists for the release path: checksums, signatures, changelog, and the
-# Homebrew formula.
+# file exists for the release path: checksums, signatures and the changelog.
 version: 2
 
 project_name: narc
@@ -43,15 +42,17 @@ archives:
       - PORTING.md
       - src: docs/narc.1
         dst: man/narc.1
-      - src: completions/*
+      # Not the whole folder: it also holds the Go code that writes them.
+      - src: completions/narc.*
         dst: completions
 
 checksum:
   name_template: "SHA256SUMS"
   algorithm: sha256
 
-# Signing is opt-in: it only runs when a cosign key is present, so a release
-# from a fork or a local dry run doesn't fail on a missing secret.
+# Keyless signing: cosign proves the release workflow's own identity to Sigstore,
+# and the signature goes into Sigstore's public log. There is no key to keep. A
+# local dry run has no such identity: --snapshot --skip=sign.
 signs:
   - cmd: cosign
     artifacts: checksum
@@ -101,25 +102,3 @@ release:
     ```
 
     **narc is Linux-only by decision** — see [PORTING.md](https://github.com/Andrea-Hasanllari/narc/blob/main/PORTING.md).
-
-brews:
-  - name: narc
-    repository:
-      owner: Andrea-Hasanllari
-      name: homebrew-tap
-    directory: Formula
-    homepage: "https://github.com/Andrea-Hasanllari/narc"
-    description: "One command tells you what's broken on your network, and the exact command to fix it"
-    license: "MIT"
-    # Homebrew on macOS would install a binary that refuses to run: every
-    # collector is Linux-only. The formula is Linux-only too, so `brew install`
-    # on a Mac says so instead of shipping something useless.
-    skip_upload: auto
-    install: |
-      bin.install "narc"
-      man1.install "man/narc.1"
-      bash_completion.install "completions/narc.bash" => "narc"
-      zsh_completion.install "completions/narc.zsh" => "_narc"
-      fish_completion.install "completions/narc.fish"
-    test: |
-      system "#{bin}/narc", "version"

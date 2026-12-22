@@ -120,7 +120,6 @@ Other ways:
 
 ```bash
 go install github.com/Andrea-Hasanllari/narc@latest    # needs Go 1.26+
-brew install Andrea-Hasanllari/tap/narc                # Linux only, see below
 ```
 
 Or grab a tarball from [Releases](https://github.com/Andrea-Hasanllari/narc/releases)
