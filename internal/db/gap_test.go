@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestMyAccountIsQuotedForAGrant(t *testing.T) {
@@ -42,5 +43,25 @@ func TestGapsAreSafeToPrint(t *testing.T) {
 	r, _ := plainCollector{fixedReport{&Report{NotChecked: []Gap{{What: "x", Why: "no \x1b]0;hi\x07", Fix: "\x1b[2J"}}}}}.Collect(context.Background())
 	if strings.ContainsRune(r.NotChecked[0].String(), '\x1b') {
 		t.Errorf("an escape sequence got through: %q", r.NotChecked[0])
+	}
+}
+
+// F79: a standby that stopped replaying had an empty replica list and no flag.
+func TestStandbyReportsItsOwnReplay(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		s           standby
+		flags, gaps int
+	}{
+		{"caught up, quiet primary", standby{receiving: true, age: 3 * time.Hour}, 0, 0},
+		{"paused", standby{receiving: true, paused: true}, 1, 0},
+		{"far behind", standby{receiving: true, behind: 1 << 20, age: time.Hour}, 1, 0},
+		{"cut off or restoring from an archive", standby{age: time.Hour}, 0, 1},
+	} {
+		r := &Report{}
+		r.addStandby(tc.s, 30*time.Second)
+		if len(r.Flags) != tc.flags || len(r.NotChecked) != tc.gaps {
+			t.Errorf("%s: flags %q, gaps %v", tc.name, r.Flags, r.NotChecked)
+		}
 	}
 }

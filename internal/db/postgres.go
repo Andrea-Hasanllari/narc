@@ -299,11 +299,84 @@ func (p *pgCollector) collectPrepared(ctx context.Context, r *Report) error {
 	return rows.Err()
 }
 
+// standby is what a server in recovery says about its own replay.
+type standby struct {
+	paused    bool
+	receiving bool          // a WAL receiver is connected to the primary
+	behind    int64         // bytes received and not replayed
+	age       time.Duration // since the last replayed transaction was committed
+}
+
+func (p *pgCollector) readStandby(ctx context.Context) (s standby, err error) {
+	var age float64
+	err = p.conn.QueryRow(ctx,
+		`SELECT pg_is_wal_replay_paused(),
+		        EXISTS (SELECT FROM pg_stat_wal_receiver),
+		        coalesce(pg_wal_lsn_diff(pg_last_wal_receive_lsn(), pg_last_wal_replay_lsn()), 0)::bigint,
+		        coalesce(EXTRACT(EPOCH FROM (clock_timestamp() - pg_last_xact_replay_timestamp())), 0)::float8`,
+	).Scan(&s.paused, &s.receiving, &s.behind, &age)
+	s.age = time.Duration(age * float64(time.Second))
+	return s, err
+}
+
+// collectStandby reports this server's own replay when it is a standby. The
+// primary's list of replicas is empty here, and an empty list read as healthy on
+// a standby that had stopped replaying (F79).
+func (p *pgCollector) collectStandby(ctx context.Context, r *Report) {
+	s, err := p.readStandby(ctx)
+	if err == nil && s.behind > 0 && s.age >= p.opts.ReplLagThreshold {
+		// The first change after a quiet hour looks an hour late until it is
+		// replayed, milliseconds later. Look again before calling it lag.
+		select {
+		case <-ctx.Done():
+		case <-time.After(standbyRecheck):
+		}
+		s, err = p.readStandby(ctx)
+	}
+	if err != nil {
+		r.NotChecked = append(r.NotChecked, refused("this standby's own replay", err, ""))
+		return
+	}
+	r.addStandby(s, p.opts.ReplLagThreshold)
+}
+
+const standbyRecheck = 500 * time.Millisecond
+
+// addStandby leaves LagTime unset: the age of the last replayed change is only
+// the most the lag can be, and after a quiet spell it is far more than the lag.
+func (r *Report) addStandby(s standby, threshold time.Duration) {
+	rep := ReplicaState{App: "this standby", State: "replaying", LagBytes: max(s.behind, 0)}
+	if s.behind > 0 && s.age >= threshold {
+		r.Flags = append(r.Flags, fmt.Sprintf("this standby has changes it has not replayed, and the last one it did is %s old",
+			s.age.Round(time.Second)))
+	}
+	if s.paused {
+		rep.State = "replay paused"
+		r.Flags = append(r.Flags, "replay is paused on this standby")
+	}
+	r.Replicas = append(r.Replicas, rep)
+	if !s.receiving {
+		r.NotChecked = append(r.NotChecked, Gap{
+			What: "whether this standby has the primary's latest changes",
+			Why:  "no WAL receiver is running: it is cut off from the primary, or restores from an archive",
+		})
+	}
+}
+
 func (p *pgCollector) collectReplication(ctx context.Context, r *Report) error {
+	var recovery bool
+	if err := p.conn.QueryRow(ctx, `SELECT pg_is_in_recovery()`).Scan(&recovery); err != nil {
+		return fmt.Errorf("recovery state: %w", err)
+	}
+	if recovery {
+		p.collectStandby(ctx, r)
+	}
+	// A standby can feed others. pg_current_wal_lsn is an error there.
 	rows, err := p.conn.Query(ctx,
 		`SELECT coalesce(host(client_addr),''), coalesce(application_name,''),
 		        coalesce(state,''),
-		        coalesce(pg_wal_lsn_diff(pg_current_wal_lsn(), replay_lsn), 0)::bigint,
+		        coalesce(pg_wal_lsn_diff(CASE WHEN pg_is_in_recovery() THEN pg_last_wal_replay_lsn()
+		                 ELSE pg_current_wal_lsn() END, replay_lsn), 0)::bigint,
 		        coalesce(EXTRACT(EPOCH FROM replay_lag), 0),
 		        state IS NULL
 		 FROM pg_stat_replication`)
@@ -320,6 +393,8 @@ func (p *pgCollector) collectReplication(ctx context.Context, r *Report) error {
 		if err := rows.Scan(&rep.Client, &rep.App, &rep.State, &rep.LagBytes, &lagTime, &hidden); err != nil {
 			return fmt.Errorf("scan replica: %w", err)
 		}
+		// A replica fed by a standby whose own replay is paused is ahead of it.
+		rep.LagBytes = max(rep.LagBytes, 0)
 		if hidden { // its lag would read as 0
 			masked++
 			continue

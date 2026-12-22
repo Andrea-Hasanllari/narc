@@ -112,6 +112,10 @@ may still change; anything that would break a script is called out explicitly.
   session now has to have waited a second. Shorter waits are counted, as `momentary_waits`
   in JSON, and `blocking` is empty when there is nothing else; `lock_wait_ns` says how
   long each session has waited.
+- **A PostgreSQL standby reports its own replay.** One that had stopped replaying read "no
+  red flags". A paused replay and a lag over `--repl-lag` are now flagged, and a standby
+  with no connection to its primary is listed under "not checked". A standby that feeds
+  another standby made `narc db` fail; it no longer does.
 - **A wrong password is explained even when it is a common word.** With `password` or
   `failed` as the password, masking it also masked the driver's own words, and narc
   showed a raw error in place of "refused the credentials".
