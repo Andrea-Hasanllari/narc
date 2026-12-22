@@ -775,21 +775,23 @@ branch on the code rather than assuming all-or-nothing.
 
 ## Exit codes
 
-| Command | 0 | 1 | 2 |
-|---|---|---|---|
-| `doctor` | clean | warnings | critical |
-| `why` | healthy | degraded | broken |
-| `path` | clean | worth knowing | path is broken |
-| `nic` | clean | worth knowing | physical fault |
-| `conflicts` | clean | worth knowing | address conflict |
-| `drift` | no drift | drift found | no baseline |
-| `compare` | identical | differences | baseline missing |
-| `bundle` | written | written with gaps | could not write |
-| `ot` | all answered | something didn't | nothing probed |
+| Command | 0 | 1 | 2 | 69 |
+|---|---|---|---|---|
+| `doctor` | clean | warnings | critical | |
+| `why` | healthy | degraded | broken | |
+| `path` | clean | worth knowing | path is broken | the name does not resolve |
+| `conns` | no red flags | worth knowing | broken now | |
+| `db` | no red flags | worth knowing | sessions blocked, or the connection refused | the server hides the other sessions |
+| `nic` | clean | worth knowing | physical fault | |
+| `conflicts` | clean | worth knowing | address conflict | |
+| `drift` | no drift | drift found | | no baseline |
+| `compare` | identical | differences | | a baseline is missing |
+| `bundle` | written | written with gaps | | could not write |
+| `ot` | all answered | something didn't | | nothing probed |
 
-`subnet --json` adds **124** (deadline reached) and **130** (interrupted), with
-partial output printed in both cases. Other commands use 0 for success and 1 for
-an error.
+Every command exits **64** when the command line was wrong, and **69** when it
+could not do its job. `subnet --json` adds **124** (deadline reached) and **130**
+(interrupted), with partial output printed in both cases.
 
 ---
 
