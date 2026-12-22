@@ -168,7 +168,7 @@ usage: narc <command> [args]        narc help <command> for its flags
 
 start here:
   narc               on a terminal: the live console — Doctor, Hosts, Conns,
-                     Path, and 'why' on any row (same as 'narc ui')
+                     Path, DB, and 'why' on any row (same as 'narc ui')
   doctor             what's wrong with this host and its network, ranked, with
                      the fix for each — exit 0 clean · 1 warnings · 2 critical
   why <host[:port]>  walk every layer to one destination — name, route, port,

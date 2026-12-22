@@ -73,3 +73,19 @@ func ServerAddr(dsn string) (host string, port int, ok bool) {
 	}
 	return "", 0, false
 }
+
+// EngineFromDSN reads the engine off a connection string's scheme or grammar,
+// so $NARC_DSN is enough and needs no second variable. "" when it can't tell;
+// ParseEngine takes the result.
+func EngineFromDSN(dsn string) string {
+	if scheme, _, ok := strings.Cut(dsn, "://"); ok {
+		return scheme
+	}
+	if strings.Contains(dsn, "@tcp(") {
+		return "mysql" // go-sql-driver's native form
+	}
+	if strings.Contains(strings.ToLower(dsn), "server=") {
+		return "mssql" // ADO key=value
+	}
+	return ""
+}

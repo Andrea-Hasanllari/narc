@@ -127,22 +127,6 @@ func TestSeverityMarshalsAsAName(t *testing.T) {
 	}
 }
 
-func TestEngineFromDSN(t *testing.T) {
-	tests := []struct{ dsn, want string }{
-		{"postgres://u:p@h:5432/d", "postgres"},
-		{"mysql://u:p@h:3306/d", "mysql"},
-		{"sqlserver://sa:p@h:1433", "sqlserver"},
-		{"u:p@tcp(127.0.0.1:3306)/d", "mysql"},
-		{"server=sql01;user id=sa;password=x", "mssql"},
-		{"nonsense", ""},
-	}
-	for _, tc := range tests {
-		if got := engineFromDSN(tc.dsn); got != tc.want {
-			t.Errorf("engineFromDSN(%q) = %q, want %q", tc.dsn, got, tc.want)
-		}
-	}
-}
-
 func TestSplitRemedy(t *testing.T) {
 	title, remedy := splitRemedy("time-wait: 4000 sockets — widen net.ipv4.ip_local_port_range")
 	if title != "time-wait: 4000 sockets" {

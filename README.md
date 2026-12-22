@@ -209,11 +209,15 @@ leave it open on a screen to catch the fault that comes and goes.
 
 | Key | |
 |---|---|
-| `1` `2` `3` `4` / `tab` | **Doctor** · **Hosts** (sweeps the local subnet when first opened) · **Conns** (one row per app) · **Path** |
+| `1` `2` `3` `4` `5` / `tab` | **Doctor** · **Hosts** (sweeps the local subnet when first opened) · **Conns** (one row per app) · **Path** · **DB** (the database in `$NARC_DSN`) |
 | `y` | `why` — walk every layer to the host or connection under the cursor, in an overlay (`r` re-walks, `esc` closes) |
 | `h` | hops — open the live Path tab on it: every hop re-walked each second, per-hop loss and latency, and the MTU verdict |
 | `?` | every key the console answers (on Hosts and Conns, that tab's own list) |
 | `q` / `ctrl+c` | quit |
+
+The **DB** tab is [`db --watch`](#db--database-health-one-shot) on the database
+`$NARC_DSN` names. It connects when you first open it, reads only while it is on
+screen, and does not retry a failed connection by itself (`r` does).
 
 Inside a tab its own keys still work: the Hosts keys are under
 [Keys](#keys-tui), the Conns keys under [`--watch` panels](#keys---watch-panels).

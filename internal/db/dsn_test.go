@@ -113,3 +113,19 @@ func TestMillis(t *testing.T) {
 		t.Errorf("millis(lockTimeout) = %s, want 2000", got)
 	}
 }
+
+func TestEngineFromDSN(t *testing.T) {
+	tests := []struct{ dsn, want string }{
+		{"postgres://u:p@h:5432/d", "postgres"},
+		{"mysql://u:p@h:3306/d", "mysql"},
+		{"sqlserver://sa:p@h:1433", "sqlserver"},
+		{"u:p@tcp(127.0.0.1:3306)/d", "mysql"},
+		{"server=sql01;user id=sa;password=x", "mssql"},
+		{"nonsense", ""},
+	}
+	for _, tc := range tests {
+		if got := EngineFromDSN(tc.dsn); got != tc.want {
+			t.Errorf("EngineFromDSN(%q) = %q, want %q", tc.dsn, got, tc.want)
+		}
+	}
+}

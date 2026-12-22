@@ -36,8 +36,10 @@ type whyProgressMsg why.Progress
 type whyDoneMsg struct{ r *why.Report }
 type whySpinMsg struct{}
 
-// NewWhyModel starts a walk to host (and port, when non-zero).
-func NewWhyModel(host string, port int) *WhyModel {
+// NewWhyModel starts a walk to host (and port, when non-zero). dsn is what
+// `narc why` reads from $NARC_DSN: the walk includes the database's own health
+// when the target is that database.
+func NewWhyModel(host string, port int, dsn string) *WhyModel {
 	t := why.Target{Host: host, Port: port, IsAddr: net.ParseIP(host) != nil}
 	m := &WhyModel{
 		target:  t.String(),
@@ -49,6 +51,7 @@ func NewWhyModel(host string, port int) *WhyModel {
 	ctx, cancel := context.WithCancel(context.Background())
 	m.cancel = cancel
 	opts := why.DefaultOptions()
+	opts.DSN = dsn
 	opts.Progress = func(p why.Progress) {
 		select {
 		case m.events <- p:

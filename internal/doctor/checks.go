@@ -446,7 +446,7 @@ func checkDatabase(ctx context.Context, r *Report, opts Options) {
 	if opts.DSN == "" {
 		return
 	}
-	engine, err := db.ParseEngine(engineFromDSN(opts.DSN))
+	engine, err := db.ParseEngine(db.EngineFromDSN(opts.DSN))
 	if err != nil {
 		r.skip("database: can't tell the engine from $NARC_DSN — run `narc db <engine>` directly")
 		return
@@ -485,22 +485,6 @@ func checkDatabase(ctx context.Context, r *Report, opts Options) {
 		r.add(NewFinding(sev, "database", fmt.Sprintf("%s: %s", rep.Server, flag),
 			"inspect and pick a victim: narc db "+string(engine)+" --watch"))
 	}
-}
-
-// engineFromDSN guesses the engine from a connection string's scheme so `narc
-// doctor` needs only $NARC_DSN and not a second variable.
-func engineFromDSN(dsn string) string {
-	scheme, _, ok := strings.Cut(dsn, "://")
-	if !ok {
-		if strings.Contains(dsn, "@tcp(") {
-			return "mysql" // go-sql-driver native DSN
-		}
-		if strings.Contains(strings.ToLower(dsn), "server=") {
-			return "mssql" // ADO key=value
-		}
-		return ""
-	}
-	return scheme
 }
 
 // checkLink maps the physical layer onto findings. It is the only check that

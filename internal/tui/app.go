@@ -28,10 +28,12 @@ type App struct {
 	hosts  *Model // nil until the Hosts tab is first opened: a sweep sends packets
 	conns  *ConnsModel
 	path   *PathModel
+	db     *DBTab
 	why    *WhyModel // overlay, or nil
 
 	scanOpts scan.Options
 	hostsErr error
+	dsn      string // $NARC_DSN, so `y` can include the database's own health
 
 	// help is the console's own key list, for the tabs that have none
 	// (Doctor and Path); Hosts and Conns answer ? themselves.
@@ -45,6 +47,7 @@ const (
 	tabHosts
 	tabConns
 	tabPath
+	tabDB
 )
 
 // chrome is the rows the app draws above a tab: the title bar, the tab strip,
@@ -53,7 +56,9 @@ const chrome = 3
 
 func NewApp(doctorOpts doctor.Options, interval time.Duration, coll conns.Collector, scanOpts scan.Options) *App {
 	return &App{
-		tabs:     []string{"Doctor", "Hosts", "Conns", "Path"},
+		tabs:     []string{"Doctor", "Hosts", "Conns", "Path", "DB"},
+		db:       NewDBTab(doctorOpts.DSN),
+		dsn:      doctorOpts.DSN,
 		path:     NewPathModel(),
 		doctor:   NewDoctorModel(doctorOpts, interval, scanOpts),
 		conns:    NewConnsModel(coll, 2*time.Second, 5*time.Second),
@@ -103,6 +108,8 @@ func (a *App) broadcast(msg tea.Msg) tea.Cmd {
 	_, c = a.conns.Update(msg)
 	cmds = append(cmds, c)
 	_, c = a.path.Update(msg)
+	cmds = append(cmds, c)
+	_, c = a.db.Update(msg)
 	cmds = append(cmds, c)
 	if a.hosts != nil {
 		_, c = a.hosts.Update(msg)
@@ -159,13 +166,13 @@ func (a *App) key(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if !a.capturing() {
 		switch key {
 		case "?":
-			if a.active == tabDoctor || a.active == tabPath {
+			if a.active == tabDoctor || a.active == tabPath || a.active == tabDB {
 				a.help = true
 				return a, nil
 			}
 		case "q":
 			return a.quit()
-		case "1", "2", "3", "4":
+		case "1", "2", "3", "4", "5":
 			return a, a.switchTo(int(key[0] - '1'))
 		case "tab":
 			return a, a.switchTo((a.active + 1) % len(a.tabs))
@@ -177,9 +184,9 @@ func (a *App) key(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 			}
 			return a, nil
 		case "h":
-			if a.active == tabHosts || a.active == tabConns {
+			if a.active == tabHosts || a.active == tabConns || a.active == tabDB {
 				if host, _, ok := a.selectedTarget(); ok {
-					a.active = tabPath
+					a.switchTo(tabPath)
 					return a, a.path.Start(host)
 				}
 				return a, nil
@@ -199,6 +206,8 @@ func (a *App) key(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 		_, cmd = a.conns.Update(k)
 	case tabPath:
 		_, cmd = a.path.Update(k)
+	case tabDB:
+		_, cmd = a.db.Update(k)
 	}
 	return a, dropQuit(cmd)
 }
@@ -221,8 +230,12 @@ func (a *App) switchTo(i int) tea.Cmd {
 		return nil
 	}
 	a.active = i
-	if i == tabHosts && a.hosts == nil {
+	a.db.Hide()
+	switch {
+	case i == tabHosts && a.hosts == nil:
 		return a.openHosts()
+	case i == tabDB:
+		return a.db.Show()
 	}
 	return nil
 }
@@ -254,6 +267,8 @@ func (a *App) selectedTarget() (string, int, bool) {
 		}
 	case tabConns:
 		return a.conns.SelectedTarget()
+	case tabDB:
+		return a.db.Target()
 	}
 	return "", 0, false
 }
@@ -262,7 +277,7 @@ func (a *App) openWhy(host string, port int) tea.Cmd {
 	if a.why != nil {
 		a.why.Close()
 	}
-	a.why = NewWhyModel(host, port)
+	a.why = NewWhyModel(host, port, a.dsn)
 	a.why.host, a.why.port = host, port
 	_, c := a.why.Update(a.childSize())
 	return tea.Batch(a.why.Init(), c)
@@ -271,6 +286,7 @@ func (a *App) openWhy(host string, port int) tea.Cmd {
 func (a *App) quit() (tea.Model, tea.Cmd) {
 	a.doctor.Close()
 	a.path.Close()
+	a.db.Close()
 	if a.why != nil {
 		a.why.Close()
 	}
@@ -306,6 +322,8 @@ func (a *App) View() string {
 		b.WriteString(a.conns.View())
 	case a.active == tabPath:
 		b.WriteString(a.path.View())
+	case a.active == tabDB:
+		b.WriteString(a.db.View())
 	}
 	return clampFrame(b.String(), a.width, a.height)
 }
@@ -353,7 +371,7 @@ func (a *App) tabStrip() string {
 		}
 	}
 	hint := "y why   h hops   tab switch   ? keys   q quit"
-	if (a.active != tabHosts && a.active != tabConns) || (a.active == tabConns && a.conns.byApp) {
+	if a.active == tabDoctor || a.active == tabPath || (a.active == tabDB && a.dsn == "") || (a.active == tabConns && a.conns.byApp) {
 		hint = "tab switch   ? keys   q quit"
 	}
 	if a.why != nil {
@@ -390,10 +408,10 @@ func (a *App) helpView() string {
 	var b strings.Builder
 	b.WriteString(cTitle.Render("narc") + cDim.Render(" · console · keys") + "\n\n")
 	section(&b, "everywhere", []row{
-		{"1 2 3 4", "Doctor, Hosts, Conns, Path"},
+		{"1 2 3 4 5", "Doctor, Hosts, Conns, Path, DB"},
 		{"tab shift+tab", "next / previous tab"},
-		{"y", "why: walk every layer to the selected host or connection (Hosts, Conns)"},
-		{"h", "hops: open the selected host in the Path tab (Hosts, Conns)"},
+		{"y", "why: walk every layer to the selected host or connection, or the database (Hosts, Conns, DB)"},
+		{"h", "hops: open it in the Path tab (Hosts, Conns, DB)"},
 		{"?", "keys — Hosts and Conns have their own list"},
 		{"q ctrl+c", "quit"},
 	})
@@ -403,6 +421,11 @@ func (a *App) helpView() string {
 	section(&b, "Path", []row{
 		{"e /", "change the destination"},
 		{"m", "measure the path MTU again"},
+	})
+	section(&b, "DB", []row{
+		{"a", "every session, or only the flagged ones"},
+		{"p", "pause — it also stops reading while another tab is open"},
+		{"r", "read now, or connect again after a failure"},
 	})
 	b.WriteString(cDim.Render("narc only reports: every fix is printed for you to run, never run for you") + "\n\n")
 	b.WriteString(cDim.Render("any key to go back"))

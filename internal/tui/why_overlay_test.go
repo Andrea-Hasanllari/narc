@@ -12,7 +12,7 @@ import (
 func TestWhyOverlayWrapsDetail(t *testing.T) {
 	detail := "in date for 66 more days, issuer \"Example ECC Intermediate CA\" · the server's default " +
 		"certificate (no SNI is sent for an address), and it is not for this address"
-	m := NewWhyModel("192.0.2.1", 443)
+	m := NewWhyModel("192.0.2.1", 443, "")
 	m.width, m.height = 80, 34
 	m.report = &why.Report{Layers: []why.Layer{
 		{Name: why.LayerTLS, Status: why.OK, Subject: "router.example", Detail: detail},

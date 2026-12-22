@@ -14,12 +14,13 @@ may still change; anything that would break a script is called out explicitly.
 
 ### Added
 
-- **`narc` on its own is a live console** (`narc ui`): Doctor, Hosts, Conns and
-  Path as tabs. Doctor re-checks every 30s (`--every`) and logs each finding as it
+- **`narc` on its own is a live console** (`narc ui`): Doctor, Hosts, Conns,
+  Path and DB as tabs. Doctor re-checks every 30s (`--every`) and logs each finding as it
   appears and clears; `y` walks any host or connection with `why` in an overlay;
   `h` opens a live Path tab on it — hops re-walked every second with per-hop loss
   and latency, and the MTU verdict. Conns shows one row per app, with its socket
-  count over time. Piped, bare `narc` still prints the usage.
+  count over time. DB is `db --watch` on `$NARC_DSN`: it connects when first
+  opened, reads only while on screen, and leaves a refused login to you. Piped, bare `narc` still prints the usage.
 - **`narc doctor`** — one command, no arguments, ranked verdict. Works out where
   the machine sits, runs every cheap check concurrently under one deadline. Every
   finding carries a copy-pasteable fix.

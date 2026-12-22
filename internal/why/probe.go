@@ -926,7 +926,7 @@ func (w *walk) probeDep(ctx context.Context, ip string, det *hostdetail.Report) 
 
 	engine, isDB := databaseEngine(w.port, det)
 	if !isDB && pointedHere {
-		if e, err := db.ParseEngine(engineFromDSN(w.opts.DSN)); err == nil {
+		if e, err := db.ParseEngine(db.EngineFromDSN(w.opts.DSN)); err == nil {
 			engine, isDB = e, true
 		}
 	}
@@ -1126,21 +1126,6 @@ func databaseEngine(port int, det *hostdetail.Report) (db.Engine, bool) {
 // dsnHostPort is db.ServerAddr: `narc db` names the server it couldn't reach
 // with the same parser the target-mismatch guard uses.
 func dsnHostPort(dsn string) (host string, port int, ok bool) { return db.ServerAddr(dsn) }
-
-// engineFromDSN reads the engine off a connection string's scheme or grammar, so
-// a DSN aimed squarely at the target can name the engine when the port can't.
-func engineFromDSN(dsn string) string {
-	if scheme, _, ok := strings.Cut(dsn, "://"); ok {
-		return scheme
-	}
-	if strings.Contains(dsn, "@tcp(") {
-		return "mysql"
-	}
-	if strings.Contains(strings.ToLower(dsn), "server=") {
-		return "mssql"
-	}
-	return ""
-}
 
 // sameHost is deliberately generous: a DSN saying "localhost" while the target
 // was typed as "127.0.0.1" is the same server, and refusing that would make the
