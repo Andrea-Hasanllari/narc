@@ -119,6 +119,7 @@ may still change; anything that would break a script is called out explicitly.
 - **`narc conns` exits by what it found**, like `doctor`: 0, 1, or 2 for a socket leak, a
   peer that can't be reached or one that has gone away. **Can break a script:** it used to
   exit 0 over any red flag, `--json` included.
+- **The database panel keeps FLAGS and SQL at 80 columns.** They were off the edge.
 - **A wrong password is explained even when it is a common word.** With `password` or
   `failed` as the password, masking it also masked the driver's own words, and narc
   showed a raw error in place of "refused the credentials".

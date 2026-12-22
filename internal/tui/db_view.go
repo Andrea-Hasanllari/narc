@@ -8,17 +8,49 @@ import (
 	"github.com/Andrea-Hasanllari/narc/internal/db"
 )
 
-// db panel column widths
+// db panel columns
 const (
-	wDPID   = 7
-	wDUser  = 10
-	wDDB    = 12
-	wDState = 20
-	wDXact  = 8
-	wDQuery = 8
-	wDWait  = 16
-	wDFlags = 16
+	dcPID = iota
+	dcUser
+	dcDB
+	dcState
+	dcXact
+	dcQuery
+	dcWait
+	dcFlags
+	dcSQL
 )
+
+// dbLayout sizes the columns for this terminal. FLAGS and SQL say what is wrong
+// and which statement to look at, so they are sized first and never given up: a
+// fixed layout put both off the right-hand edge at 80 columns (F75).
+func (m *DBModel) dbLayout(sessions []db.Session) []col {
+	flagsW := len("FLAGS")
+	for _, s := range sessions {
+		flagsW = max(flagsW, len(strings.Join(s.Flags, ",")))
+	}
+	cols := []col{
+		dcPID: {"PID", 7}, dcUser: {"USER", 10}, dcDB: {"DB", 12}, dcState: {"STATE", 20},
+		dcXact: {"XACT", 8}, dcQuery: {"QUERY", 8}, dcWait: {"WAIT", 18}, dcFlags: {"FLAGS", flagsW}, dcSQL: {"SQL", 40},
+	}
+	if m.width <= 0 {
+		return cols
+	}
+	avail := m.width - 1
+	// Given up in this order: what FLAGS already says, then where, then who.
+	cols = fitColumns(cols, avail, []struct{ col, w int }{
+		{dcDB, 8}, {dcUser, 8}, {dcState, 12}, {dcSQL, 30}, {dcWait, 0}, {dcDB, 0}, {dcSQL, 24},
+		{dcUser, 0}, {dcState, 0}, {dcQuery, 0}, {dcSQL, 12},
+	})
+	used := 0
+	for _, c := range cols {
+		if c.w > 0 {
+			used += c.w + 1
+		}
+	}
+	cols[dcSQL].w += max(avail-(used-1), 0)
+	return cols
+}
 
 func (m *DBModel) View() string { return clampFrame(m.render(), m.width, m.height) }
 
@@ -123,12 +155,14 @@ func (m *DBModel) dbFlagLine() string {
 }
 
 func (m *DBModel) dbSessions() string {
-	head := strings.Join([]string{
-		pad("PID", wDPID), pad("USER", wDUser), pad("DB", wDDB), pad("STATE", wDState),
-		pad("XACT", wDXact), pad("QUERY", wDQuery), pad("WAIT", wDWait), pad("FLAGS", wDFlags), "SQL",
-	}, " ")
-
 	sessions := m.visibleSessions()
+	cols := m.dbLayout(sessions)
+	heads := make([]string, len(cols))
+	for i, c := range cols {
+		heads[i] = pad(c.title, c.w)
+	}
+	head := joinCols(cols, heads)
+
 	var b strings.Builder
 	b.WriteString(cHead.Render(head))
 	b.WriteString("\n")
@@ -146,7 +180,7 @@ func (m *DBModel) dbSessions() string {
 
 	start, end := m.cur.window(len(sessions), m.pageRows())
 	for vi := start; vi < end; vi++ {
-		line := m.dbSessionRow(sessions[vi])
+		line := m.dbSessionRow(cols, sessions[vi])
 		if vi == m.cur.sel {
 			line = highlight(line, m.width-1)
 		}
@@ -160,8 +194,8 @@ func (m *DBModel) dbSessions() string {
 	return b.String()
 }
 
-func (m *DBModel) dbSessionRow(s db.Session) string {
-	state := pad(s.State, wDState)
+func (m *DBModel) dbSessionRow(cols []col, s db.Session) string {
+	state := pad(s.State, cols[dcState].w)
 	switch s.State {
 	case "active":
 		state = cGreen.Render(state)
@@ -178,17 +212,17 @@ func (m *DBModel) dbSessionRow(s db.Session) string {
 		flags = append(flags, colorFlag(f))
 	}
 
-	return strings.Join([]string{
-		pad(fmt.Sprintf("%d", s.PID), wDPID),
-		pad(dashE(s.User), wDUser),
-		pad(dashE(s.DB), wDDB),
-		state,
-		pad(fmtDur(s.XactAge), wDXact),
-		pad(fmtDur(s.QueryAge), wDQuery),
-		pad(dashE(s.Wait), wDWait),
-		pad(strings.Join(flags, ","), wDFlags),
-		dashE(s.Query),
-	}, " ")
+	return joinCols(cols, []string{
+		dcPID:   pad(fmt.Sprintf("%d", s.PID), cols[dcPID].w),
+		dcUser:  pad(dashE(s.User), cols[dcUser].w),
+		dcDB:    pad(dashE(s.DB), cols[dcDB].w),
+		dcState: state,
+		dcXact:  pad(fmtDur(s.XactAge), cols[dcXact].w),
+		dcQuery: pad(fmtDur(s.QueryAge), cols[dcQuery].w),
+		dcWait:  pad(dashE(s.Wait), cols[dcWait].w),
+		dcFlags: pad(strings.Join(flags, ","), cols[dcFlags].w),
+		dcSQL:   pad(dashE(s.Query), cols[dcSQL].w),
+	})
 }
 
 // colorFlag tints a per-session flag by severity.

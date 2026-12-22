@@ -185,3 +185,28 @@ func TestDBTabFramesFit(t *testing.T) {
 		}
 	}
 }
+
+type busyDB struct{ fakeDB }
+
+func (*busyDB) Collect(context.Context) (*db.Report, error) {
+	return &db.Report{Engine: db.Postgres, Flags: []string{"1 blocking edge"}, Sessions: []db.Session{{
+		PID: 1234567, User: "application", DB: "production_main", State: "idle in transaction (aborted)", XactAge: 3 * time.Hour,
+		QueryAge: 59 * time.Minute, Wait: "Lock:transactionid", Flags: []string{"idle-in-txn-aborted", "blocked"}, Query: "update orders set state = 'paid' where id = 7",
+	}}}, nil
+}
+
+// F75: the two columns that say what is wrong were off the edge at 80 columns.
+func TestDBPanelKeepsFlagsAndSQL(t *testing.T) {
+	for _, sz := range sizes {
+		a := dbApp(sz.w, sz.h, func(context.Context) (db.Collector, error) { return &busyDB{}, nil })
+		_, cmd := a.Update(keyMsg("5"))
+		run(a, run(a, cmd))
+		assertFits(t, a.View(), sz.w, sz.h)
+		out := ansi.Strip(a.View())
+		for _, want := range []string{"1234567", "idle-in-txn-aborted,blocked", "update orde"} {
+			if !strings.Contains(out, want) {
+				t.Errorf("%dx%d: %q is missing:\n%s", sz.w, sz.h, want, out)
+			}
+		}
+	}
+}
