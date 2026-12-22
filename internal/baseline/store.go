@@ -13,7 +13,7 @@ import (
 // Baselines live beside the sweep snapshots, under the same XDG rules, because
 // they are the same kind of thing: state narc keeps on disk that holds
 // hostnames and MACs. Anything that documents or purges one has to cover the
-// other — see `narc snapshots` and README's "What narc stores".
+// other — see `narc snapshots` and "What narc stores" in docs/snapshots.md.
 //
 // Unlike snapshots there is no rotation. A baseline is a deliberate, named
 // reference point; silently pruning the record of how a plant looked when it

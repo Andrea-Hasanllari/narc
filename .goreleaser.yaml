@@ -40,6 +40,7 @@ archives:
       - examples.md
       - LICENSE
       - PORTING.md
+      - docs/*.md
       - src: docs/narc.1
         dst: man/narc.1
       # Not the whole folder: it also holds the Go code that writes them.

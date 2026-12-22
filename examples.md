@@ -810,6 +810,6 @@ could not do its job. `subnet --json` adds **124** (deadline reached) and **130*
 - **Run as a daemon** or keep a database. The console and `why --every`
   re-check only while you have them open. Its only on-disk state is sweep
   snapshots and baselines — see
-  [What narc stores](README.md#what-narc-stores-and-how-to-get-rid-of-it).
+  [What narc stores](docs/snapshots.md#what-narc-stores-and-how-to-get-rid-of-it).
 - **Pretend it looked.** Anything narc couldn't check is reported as unchecked,
   with the reason and usually the command that would answer it.

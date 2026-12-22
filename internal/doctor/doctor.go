@@ -179,7 +179,7 @@ func Run(ctx context.Context, opts Options) *Report {
 	defer cancel()
 
 	// Findings starts non-nil so a clean run marshals as "findings": [] rather
-	// than null — README's `jq '.findings[]'` example errors on null, and
+	// than null — the `jq '.findings[]'` example in docs/doctor.md errors on null, and
 	// `narc subnet --json` already makes the same promise.
 	r := &Report{StartedAt: time.Now(), Findings: []Finding{}}
 	r.Host = hostname()
