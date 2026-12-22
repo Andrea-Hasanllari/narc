@@ -87,6 +87,12 @@ type Report struct {
 	// Skipped explains checks narc could not run, so absence never reads as health.
 	Skipped []string `json:"skipped"`
 
+	// LoginRefused is the finding that says the database refused $NARC_DSN's user
+	// or password. A caller that runs the checks again and again passes it back
+	// in Options: a wrong password tried every 30 seconds is how an account gets
+	// locked, by the tool that came to help (F73).
+	LoginRefused *Finding `json:"-"`
+
 	mu sync.Mutex
 
 	web *sharedWeb // the portal/clock request, made once per run
@@ -96,6 +102,10 @@ type Report struct {
 type Options struct {
 	Timeout time.Duration // whole-run budget
 	DSN     string        // if set, include database health (from $NARC_DSN)
+
+	// LoginRefused is an earlier run's Report.LoginRefused. While it is set,
+	// the run repeats that finding and does not log in again.
+	LoginRefused *Finding
 }
 
 // DefaultOptions returns field-sane defaults.
@@ -226,6 +236,9 @@ func Run(ctx context.Context, opts Options) *Report {
 		r.Findings = append(r.Findings, p.Findings...)
 		r.OK = append(r.OK, p.OK...)
 		r.Skipped = append(r.Skipped, p.Skipped...)
+		if p.LoginRefused != nil {
+			r.LoginRefused = p.LoginRefused
+		}
 	}
 
 	r.Elapsed = time.Since(r.StartedAt)

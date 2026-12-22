@@ -18,6 +18,10 @@ type ConnectFailure struct {
 	What   string // one line, no trailing period
 	Fix    string
 	Detail string // the driver's own words, first line only, credentials scrubbed
+
+	// LoginRefused: the server judged this user and password and said no.
+	// Asking again gives the same answer and may lock the account.
+	LoginRefused bool
 }
 
 // ExplainConnect classifies err from Open. ok is false when the error is not
@@ -77,11 +81,15 @@ func explain(raw, shown, conn string) (ConnectFailure, bool) {
 		f = ConnectFailure{
 			What: "the server at " + target + " is up and answering, and refused the credentials",
 			Fix:  "check the user and password in the connection string; the server's log says which was wrong",
+
+			LoginRefused: true,
 		}
 	case has("role ") && has("does not exist"):
 		f = ConnectFailure{
 			What: "the server at " + target + " is up; the user in the connection string does not exist there",
 			Fix:  "check the user name in the connection string",
+
+			LoginRefused: true,
 		}
 	case has("no pg_hba.conf entry", "28000"):
 		f = ConnectFailure{

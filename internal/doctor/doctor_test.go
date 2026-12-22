@@ -3,7 +3,9 @@ package doctor
 import (
 	"context"
 	"encoding/json"
+	"net"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -140,5 +142,57 @@ func TestSplitRemedy(t *testing.T) {
 	title, remedy = splitRemedy("something odd")
 	if title != "something odd" || remedy == "" {
 		t.Errorf("fallback broke the invariant: title=%q remedy=%q", title, remedy)
+	}
+}
+
+// F73: a second run that is given the first one's refusal reports it and does
+// not log in. Through Run, because the runs' parts are merged there and a first
+// version of this lost the refusal in the merge.
+func TestRefusedLoginIsNotTriedAgain(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	var logins atomic.Int32
+	go func() { // a Postgres that refuses everyone
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			buf := make([]byte, 1024)
+			if n, _ := c.Read(buf); n > 0 { // doctor's TLS check also connects, and is not a login
+				if strings.Contains(string(buf[:n]), "user\x00") {
+					logins.Add(1)
+				}
+				body := "SFATAL\x00C28P01\x00Mpassword authentication failed for user \"u\"\x00\x00"
+				c.Write(append([]byte{'E', 0, 0, 0, byte(len(body) + 4)}, body...))
+			}
+			c.Close()
+		}
+	}()
+
+	opts := Options{DSN: "postgres://u:hunter2@" + ln.Addr().String() + "/x?sslmode=disable"}
+	database := func(r *Report) (n int) {
+		for _, f := range r.Findings {
+			if f.Area == "database" {
+				n++
+			}
+		}
+		return n
+	}
+	first := Run(context.Background(), opts)
+	after := logins.Load()
+	if after == 0 || database(first) != 1 || first.LoginRefused == nil {
+		t.Fatalf("first run: %d logins, %d findings, refusal kept: %v", after, database(first), first.LoginRefused != nil)
+	}
+	opts.LoginRefused = first.LoginRefused
+	second := Run(context.Background(), opts)
+	if logins.Load() != after {
+		t.Error("the second run logged in again")
+	}
+	if database(second) != 1 || second.LoginRefused == nil {
+		t.Error("the second run lost the finding: that reads as fixed")
 	}
 }

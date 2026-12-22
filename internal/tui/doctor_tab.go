@@ -208,6 +208,8 @@ func (m *DoctorModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.last = time.Now()
 		m.diff(msg.r)
 		m.report = msg.r
+		// Until r is pressed, a refused login is repeated, not retried.
+		m.opts.LoginRefused = msg.r.LoginRefused
 		due := m.nextTick()
 		next := tea.Tick(m.interval, func(time.Time) tea.Msg { return due })
 		return m, tea.Batch(next, m.startLive(msg.r))
@@ -230,6 +232,7 @@ func (m *DoctorModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyMsg:
 		if msg.String() == "r" && !m.running {
 			m.running = true
+			m.opts.LoginRefused = nil
 			return m, m.run()
 		}
 	}

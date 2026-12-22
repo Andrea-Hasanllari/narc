@@ -60,3 +60,19 @@ func TestRunNowDoesNotAddALoop(t *testing.T) {
 		t.Error("the loop after r stopped")
 	}
 }
+
+// F73: the finding stays on screen, the login is not repeated until r.
+func TestRefusedLoginIsRepeatedNotRetried(t *testing.T) {
+	refused := doctor.NewFinding(doctor.Critical, "database", "refused the credentials", "check them")
+	m := NewDoctorModel(doctor.Options{DSN: "postgres://u:p@192.0.2.7/x"}, time.Hour, scan.DefaultOptions())
+	m.Update(doctorReportMsg{&doctor.Report{Findings: []doctor.Finding{refused}, LoginRefused: &refused}})
+	m.Update(m.nextTick())
+	if m.opts.LoginRefused == nil {
+		t.Fatal("the next automatic run would log in again")
+	}
+	m.Update(doctorReportMsg{&doctor.Report{Findings: []doctor.Finding{refused}, LoginRefused: &refused}})
+	m.Update(keyMsg("r"))
+	if m.opts.LoginRefused != nil {
+		t.Error("r did not ask for a new login")
+	}
+}

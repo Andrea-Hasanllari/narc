@@ -217,7 +217,9 @@ leave it open on a screen to catch the fault that comes and goes.
 
 The **DB** tab is [`db --watch`](#db--database-health-one-shot) on the database
 `$NARC_DSN` names. It connects when you first open it, reads only while it is on
-screen, and does not retry a failed connection by itself (`r` does).
+screen, and does not retry a failed connection by itself (`r` does). Doctor stops
+logging in too once the database has refused the user or password: a console left
+open must not be the reason an account is locked.
 
 Inside a tab its own keys still work: the Hosts keys are under
 [Keys](#keys-tui), the Conns keys under [`--watch` panels](#keys---watch-panels).

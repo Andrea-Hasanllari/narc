@@ -416,7 +416,7 @@ func (a *App) helpView() string {
 		{"q ctrl+c", "quit"},
 	})
 	section(&b, "Doctor", []row{
-		{"r", "re-run the checks now (they re-run on their own every interval)"},
+		{"r", "re-run the checks now, with a new login if the database refused the last"},
 	})
 	section(&b, "Path", []row{
 		{"e /", "change the destination"},

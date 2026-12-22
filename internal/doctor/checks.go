@@ -446,6 +446,11 @@ func checkDatabase(ctx context.Context, r *Report, opts Options) {
 	if opts.DSN == "" {
 		return
 	}
+	if opts.LoginRefused != nil {
+		r.LoginRefused = opts.LoginRefused
+		r.add(*opts.LoginRefused)
+		return
+	}
 	engine, err := db.ParseEngine(db.EngineFromDSN(opts.DSN))
 	if err != nil {
 		r.skip("database: can't tell the engine from $NARC_DSN — run `narc db <engine>` directly")
@@ -461,6 +466,9 @@ func checkDatabase(ctx context.Context, r *Report, opts Options) {
 			f = NewFinding(Critical, "database",
 				fmt.Sprintf("cannot connect to the %s in $NARC_DSN: %s", engine, x.What), x.Fix).
 				WithDetail("%s", x.Detail)
+			if x.LoginRefused {
+				r.LoginRefused = &f
+			}
 		}
 		r.add(f)
 		return
