@@ -354,6 +354,12 @@ func (a *App) titleBar() string {
 			state = cYellow.Render("⚠ " + words.Count(warn, "warning"))
 		default:
 			state = cGreen.Render("✓ healthy")
+			if len(r.Skipped) > 0 {
+				state = cYellow.Render("✓ nothing wrong found")
+			}
+		}
+		if n := len(r.Skipped); n > 0 {
+			state += cYellow.Render(fmt.Sprintf(" · %d not checked", n))
 		}
 	}
 	right := state + cDim.Render("  "+time.Now().Format("15:04:05"))
