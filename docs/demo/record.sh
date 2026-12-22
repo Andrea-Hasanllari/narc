@@ -45,10 +45,13 @@ podman build -q -t narc-vhs -f docs/demo/Containerfile docs/demo >/dev/null
 #                     default networking, pasta copies the host's addresses into
 #                     the container while the netns can't actually reach them, so
 #                     narc correctly-but-uselessly reports the gateway as down.
+#   --hostname        doctor prints the machine's name on its first line, and this
+#                     recording is published.
 #   HOME=/work/home   somewhere writable for the rod cache above.
 podman run --rm \
   --userns=keep-id \
   --network=host \
+  --hostname=laptop \
   -v "$WORK":/work:z \
   -e HOME=/work/home \
   -w /work \

@@ -16,24 +16,28 @@
 
 ```console
 $ narc doctor
-
-narc · doctor · fedora · 192.168.1.0/24 · via wlp3s0   1s
+narc · doctor · laptop · 192.168.1.0/24 · via wlp3s0   1s
 
 ⚠ 1 critical
 
- 1  CRITICAL  python3(183) is leaking sockets — 15 in CLOSE_WAIT
-      → app is not close()ing sockets — restart it: kill 183   (or: systemctl restart <svc>)
+ 1  CRITICAL  python3(157) is leaking sockets — 15 in CLOSE_WAIT
+      → app is not close()ing sockets — restart it: kill 157   (or: systemctl restart <svc>)
 
-✓ 1 DNS resolver(s) answering · narc has every capability it needs
-  gateway 192.168.1.254 reachable, 2.5ms · 2 local TLS certificate(s) valid for 30+ days
+✓ 3 links with no physical-layer errors
+  Wi-Fi wlp3s0: -68 dBm (fair) · 263.3 Mbit/s up · 5 GHz · 24% retried since joining
+  no address conflicts among 1 neighbour in the ARP cache
+  gateway 192.168.1.254 reachable, 1.4ms · internet reachable over IPv4 (8.8.8.8 in 5.1ms)
+  IPv6 works (2001:4860:4860::8888 in 5ms) · traffic to the internet leaves by wlp3s0, MTU 1500
+  2 DNS resolvers answering · no captive portal: plain HTTP reaches the internet unmodified
+  clock is in sync (within 1s of the internet) · no listen-queue overflows
+  TCP retransmits 0.0% (0 of 334 segments in 1s) · conntrack 0% full (339 of 262144)
+  9 local listeners, no TLS certificates to expire · narc has every capability it needs
 ```
 
 </details>
 
 That recording is real output against a genuine socket leak — reproduce it with
-[`docs/demo/record.sh`](docs/demo/). It dates from July 2026: today's front page
-has more `✓` lines (the uplink, IPv6, Wi-Fi, the clock and others — see
-[doctor](#doctor--start-here)), and the finding reads the same. It is recorded inside a container, which is why the
+[`docs/demo/record.sh`](docs/demo/). It is recorded inside a container, which is why the
 remedy reads `systemctl restart <svc>`: unit attribution needs the host's cgroup tree, and a
 container can't see it. On a real host that line names the actual unit — see
 [who owns a socket](#conns--socket--connection-inspector).

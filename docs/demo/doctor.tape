@@ -15,8 +15,8 @@ Set Shell bash
 # doesn't wrap, and short enough that the GIF isn't mostly empty terminal.
 Set FontFamily "JetBrains Mono"
 Set FontSize 16
-Set Width 1440
-Set Height 340
+Set Width 1120
+Set Height 440
 Set Padding 22
 Set TypingSpeed 60ms
 Set Theme "Dracula"
