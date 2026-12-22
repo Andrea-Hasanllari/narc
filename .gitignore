@@ -13,3 +13,6 @@ coverage.*
 
 # local working notes, analyses and screenshots — never published
 /local/
+
+# the maintainer's own tooling and worktrees — never published
+/.claude/

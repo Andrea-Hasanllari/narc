@@ -43,22 +43,18 @@ the output is owned by you, not by container root.
 ## The gate, exactly as CI runs it
 
 ```bash
-gofmt -l .                  # must print nothing
-go vet ./...
-go build ./...
-go test -race ./...
-GOOS=darwin go build ./...   # boundary lint — see below
-GOOS=windows go build ./...
-grep -rn '"/proc' --include='*.go' . | grep -vE '_linux(_test)?\.go:'   # must be empty
+./scripts/gate.sh
 ```
 
-Run all of it, not just vet and the tests: a change can pass every Linux test
-and still break the two cross-builds — that has happened here.
+CI and the release workflow run that same file. It checks formatting, `go vet`,
+the build, the darwin and windows cross-builds, that no `/proc` path sits outside
+a `*_linux.go` file, and then the tests under the race detector.
 
-The last three are **load-bearing, not ceremony.** narc is Linux-only, so the
-cross-builds are not shipping targets — they exist to catch a Linux facility
-added without a stub, which is otherwise invisible until someone tries to build
-it. Both have caught real problems.
+Run all of it, not just vet and the tests: a change can pass every Linux test
+and still break the two cross-builds — that has happened here. They are
+**load-bearing, not ceremony.** narc is Linux-only, so the cross-builds are not
+shipping targets; they catch a Linux facility added without a stub, which is
+otherwise invisible until someone tries to build it.
 
 ## Rules that are enforced, not just requested
 
