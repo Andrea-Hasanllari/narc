@@ -90,6 +90,14 @@ func whyWatch(target why.Target, opts why.Options, w watchSpec) error {
 			}
 			prev, since = rep, rep.StartedAt
 		}
+		// Kept when a later walk stops short of the database: the password is
+		// still wrong when the port comes back.
+		if rep.LoginRefused != nil && opts.LoginRefused == nil {
+			opts.LoginRefused = rep.LoginRefused
+			status.clear()
+			fmt.Fprintln(os.Stderr, "narc why: the database refused this login, so the watch won't try it again: "+
+				"that is how accounts get locked.\n          The other layers are still walked. Start it again once the login is fixed.")
+		}
 
 		next := start.Add(w.every)
 		for {

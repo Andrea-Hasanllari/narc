@@ -118,6 +118,8 @@ may still change; anything that would break a script is called out explicitly.
 - **An open console no longer repeats a refused database login.** Doctor re-checked
   every 30 seconds with the same wrong password from `$NARC_DSN`, enough to lock an
   account. It keeps showing the finding and logs in again when you press `r`.
+- **`narc why --every` no longer repeats a refused database login** on each walk. It says
+  so, and keeps walking the other layers.
 - **`r` on the Doctor tab runs the checks once.** Each press also left another
   30-second loop running, so a console in use probed the network more and more often.
 

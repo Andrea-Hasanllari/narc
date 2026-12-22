@@ -480,6 +480,9 @@ narc why db-prod:5432 --every 1m --json >> why.jsonl       # one report per chan
 report is put into the command line. A hook is killed after a minute (or the
 interval, if longer). Interrupted, the watch exits with the last answer's status.
 
+A database login that is refused is not tried again on the next walk, since that is how
+accounts get locked. Start the watch again once the login is fixed.
+
 ### `why` flags
 
 | Flag | Default | Meaning |

@@ -959,6 +959,11 @@ func (w *walk) probeDep(ctx context.Context, ip string, det *hostdetail.Report) 
 		return l
 	}
 
+	if f := w.opts.LoginRefused; f != nil {
+		w.report.LoginRefused = f
+		l.Status, l.Finding = Broken, f
+		return l
+	}
 	c, err := db.Open(ctx, engine, w.opts.DSN, db.DefaultOptions())
 	if err != nil {
 		f := doctor.NewFinding(doctor.Critical, "database",
@@ -967,6 +972,9 @@ func (w *walk) probeDep(ctx context.Context, ip string, det *hostdetail.Report) 
 			WithDetail("%v", err) // already redacted by internal/db
 		if x, ok := db.ExplainConnect(err, w.opts.DSN); ok {
 			f = doctor.NewFinding(doctor.Critical, "database", x.What, x.Fix).WithDetail("%s", x.Detail)
+			if x.LoginRefused {
+				w.report.LoginRefused = &f
+			}
 		}
 		l.Status, l.Finding = Broken, &f
 		return l

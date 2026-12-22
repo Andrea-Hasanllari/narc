@@ -128,14 +128,21 @@ type Report struct {
 	Verdict string `json:"verdict"`
 	// HTTP is the timed request, when the port speaks HTTP. Absent otherwise.
 	HTTP *HTTP `json:"http,omitempty"`
+	// LoginRefused is the finding that says the database refused the DSN's user
+	// or password. A caller that walks again and again passes it back in Options,
+	// as doctor's does: repeating a wrong password locks accounts (F77).
+	LoginRefused *doctor.Finding `json:"-"`
 }
 
 // Options tunes a walk.
 type Options struct {
 	Timeout time.Duration // whole-run budget
 	DSN     string        // dependency health, when the target is that database
-	NoSelf  bool          // skip the local socket correlation
-	NoPath  bool          // skip the path-MTU probe and the hop walk
+	// LoginRefused is an earlier walk's Report.LoginRefused. While it is set the
+	// DEP layer repeats that finding and does not log in again.
+	LoginRefused *doctor.Finding
+	NoSelf       bool // skip the local socket correlation
+	NoPath       bool // skip the path-MTU probe and the hop walk
 	// Deep also asks nmap for a product and version string. narc identifies the
 	// service itself in about a round trip; nmap takes seconds and adds only
 	// detail, so it is opt-in and never decides the verdict.
