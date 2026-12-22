@@ -103,6 +103,8 @@ may still change; anything that would break a script is called out explicitly.
 - **A wrong password is explained even when it is a common word.** With `password` or
   `failed` as the password, masking it also masked the driver's own words, and narc
   showed a raw error in place of "refused the credentials".
+- **`r` on the Doctor tab runs the checks once.** Each press also left another
+  30-second loop running, so a console in use probed the network more and more often.
 
 ### Notes on behaviour that surprises people
 

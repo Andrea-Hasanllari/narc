@@ -61,7 +61,7 @@ type doctorEvent struct {
 }
 
 type doctorReportMsg struct{ r *doctor.Report }
-type doctorTickMsg time.Time
+type doctorTickMsg int // the run it follows
 type doctorSampleMsg scan.Sample
 
 // doctorSameBoxMsg says the LIVE panel's resolver is the gateway itself,
@@ -190,6 +190,10 @@ func (m *DoctorModel) run() tea.Cmd {
 	}
 }
 
+// nextTick is the tick that may start the next automatic run. It names the run
+// it follows, so when r has run the checks in between, the older tick is stale.
+func (m *DoctorModel) nextTick() doctorTickMsg { return doctorTickMsg(m.runs) }
+
 // Report is the latest run, or nil before the first one lands. The app reads
 // it for the title bar: interface, subnet and overall state.
 func (m *DoctorModel) Report() *doctor.Report { return m.report }
@@ -204,7 +208,8 @@ func (m *DoctorModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.last = time.Now()
 		m.diff(msg.r)
 		m.report = msg.r
-		next := tea.Tick(m.interval, func(t time.Time) tea.Msg { return doctorTickMsg(t) })
+		due := m.nextTick()
+		next := tea.Tick(m.interval, func(time.Time) tea.Msg { return due })
 		return m, tea.Batch(next, m.startLive(msg.r))
 	case doctorSameBoxMsg:
 		for i, ip := range m.liveIPs {
@@ -218,7 +223,7 @@ func (m *DoctorModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, m.waitLive()
 	case doctorTickMsg:
-		if !m.running {
+		if !m.running && msg == m.nextTick() {
 			m.running = true
 			return m, m.run()
 		}
