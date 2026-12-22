@@ -54,7 +54,6 @@ type pathHop struct {
 type pathRoundMsg struct {
 	gen  int
 	r    *path.Report
-	err  error
 	full bool
 }
 type pathNextMsg struct{ gen int }

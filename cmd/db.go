@@ -219,7 +219,7 @@ func printReport(r *db.Report, all bool) {
 	switch {
 	case len(r.Flags) == 0 && flagged > 0:
 		// "no red flags" above a flagged session contradicted itself, as it
-		// did in conns (f530fb7).
+		// did in conns (7afca71).
 		fmt.Printf("\n⚠ no server-wide problem, but %d session%s flagged — listed below\n", flagged, plural(flagged))
 	case len(r.Flags) == 0 && r.Blind():
 		fmt.Println("\n? no verdict: the server hides other users' sessions from this one")

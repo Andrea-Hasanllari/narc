@@ -152,8 +152,6 @@ func (m *DBModel) visibleSessions() []db.Session {
 	return out
 }
 
-func (m *DBModel) visibleSessionCount() int { return len(m.visibleSessions()) }
-
 // reseek puts the cursor back on the session it was following.
 func (m *DBModel) reseek() {
 	sessions := m.visibleSessions()
