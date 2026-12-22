@@ -100,6 +100,9 @@ may still change; anything that would break a script is called out explicitly.
 
 ### Fixed
 
+- Release binaries are built with Go 1.26.12 and current `golang.org/x` libraries.
+  With the versions pinned before, `govulncheck` listed 21 published
+  vulnerabilities that narc's code could reach.
 - **A database is no longer called healthy when narc was not allowed to look.** To a user
   without monitoring rights, PostgreSQL masks other users' sessions and MySQL leaves them
   out, so `narc db`, `doctor`, `why` and the console showed "no red flags" over a blocked
