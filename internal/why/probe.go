@@ -979,6 +979,15 @@ func (w *walk) probeDep(ctx context.Context, ip string, det *hostdetail.Report) 
 		l.Detail = fmt.Sprintf("connected, but the health query failed: %v", err)
 		return l
 	}
+	if len(rep.Flags) == 0 && rep.Blind() {
+		l.Status = Skipped
+		for _, g := range rep.NotChecked {
+			if g.Blind {
+				l.Detail = "connected; not checked: " + g.String()
+			}
+		}
+		return l
+	}
 	if len(rep.Flags) == 0 {
 		l.Status = OK
 		l.Detail = fmt.Sprintf("%s, %d sessions, no blocking", rep.Server, len(rep.Sessions))

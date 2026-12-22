@@ -740,7 +740,7 @@ narc drift --json | jq -e '.changes | length == 0' || mail -s "drift on $(hostna
 | 1 | worth knowing: warnings, drift, a gap in a bundle |
 | 2 | broken now |
 | 64 | the command line was wrong |
-| 69 | narc could not do the job: no baseline, no stored sweep, a file it could not write |
+| 69 | narc could not do the job: no baseline, no stored sweep, a file it could not write, a database that hides its sessions |
 
 64 and 69 are never a verdict, so a typo or a missing baseline is not mistaken for a
 broken network.

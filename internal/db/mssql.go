@@ -222,6 +222,7 @@ SELECT CONVERT(varchar(40), transaction_id),
 FROM sys.dm_tran_active_transactions
 WHERE transaction_state = 5`)
 	if err != nil {
+		r.NotChecked = append(r.NotChecked, refused("in-doubt distributed transactions", err, ""))
 		return
 	}
 	defer rows.Close()
@@ -249,6 +250,7 @@ FROM sys.dm_hadr_database_replica_states drs
 JOIN sys.availability_replicas ar ON ar.replica_id = drs.replica_id
 WHERE drs.is_local = 0`)
 	if err != nil {
+		r.NotChecked = append(r.NotChecked, refused("Always On replicas", err, ""))
 		return
 	}
 	defer rows.Close()

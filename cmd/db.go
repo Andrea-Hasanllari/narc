@@ -43,7 +43,8 @@ func DB(args []string) error {
 			"      narc db pg\n\n"+
 			"or, without the password ever reaching argv, the environment or a file:\n"+
 			"      read -rs DSN && printf %%s \"$DSN\" | narc db pg --dsn-file -\n\n"+
-			"exit status: 0 no red flags · 1 worth knowing · 2 sessions are blocked, or it refused narc\n\nflags:\n")
+			"exit status: 0 no red flags · 1 worth knowing · 2 sessions are blocked, or it refused narc\n"+
+			"             69 no verdict: this user may not see the other sessions\n\nflags:\n")
 		printFlags(fs)
 	}
 
@@ -143,6 +144,9 @@ func dbExitCode(r *db.Report) int {
 			return 1
 		}
 	}
+	if r.Blind() {
+		return ExitFailed // nothing found, but narc wasn't shown the sessions
+	}
 	return 0
 }
 
@@ -217,6 +221,8 @@ func printReport(r *db.Report, all bool) {
 		// "no red flags" above a flagged session contradicted itself, as it
 		// did in conns (f530fb7).
 		fmt.Printf("\n⚠ no server-wide problem, but %d session%s flagged — listed below\n", flagged, plural(flagged))
+	case len(r.Flags) == 0 && r.Blind():
+		fmt.Println("\n? no verdict: the server hides other users' sessions from this one")
 	case len(r.Flags) == 0:
 		fmt.Println("\n✓ no red flags")
 	default:
@@ -225,7 +231,7 @@ func printReport(r *db.Report, all bool) {
 
 	if len(rows) == 0 {
 		// An empty table under "no red flags" says nothing twice (BUG-09).
-		if n := len(r.Sessions); n > 0 && !all {
+		if n := len(r.Sessions); n > 0 && !all && !r.Blind() {
 			fmt.Printf("  %d session%s, none flagged · --all lists them\n", n, plural(n))
 		}
 	} else {
@@ -266,6 +272,16 @@ func printReport(r *db.Report, all bool) {
 		for _, rep := range r.Replicas {
 			fmt.Printf("  %s [%s]  lag=%s / %s\n", dash(rep.App), dash(rep.State),
 				bytesH(rep.LagBytes), dur(rep.LagTime))
+		}
+	}
+
+	if len(r.NotChecked) > 0 {
+		fmt.Println("\nnot checked:")
+		for _, g := range r.NotChecked {
+			fmt.Printf("  %s\n    why: %s\n", g.What, g.Why)
+			if g.Fix != "" {
+				fmt.Printf("    fix: %s\n", g.Fix)
+			}
 		}
 	}
 }

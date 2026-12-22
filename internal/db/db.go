@@ -140,6 +140,7 @@ type Report struct {
 	Prepared    []PreparedXact  `json:"prepared"`
 	Replicas    []ReplicaState  `json:"replicas"`
 	Flags       []string        `json:"flags"` // report-level red-flag summary
+	NotChecked  []Gap           `json:"not_checked"`
 }
 
 // Collector connects to one database and produces a Report. Implementations

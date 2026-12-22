@@ -47,6 +47,10 @@ func (r *Report) plain() {
 		x := &r.Prepared[i]
 		each(&x.GID, &x.Owner, &x.DB)
 	}
+	for i := range r.NotChecked {
+		g := &r.NotChecked[i]
+		each(&g.What, &g.Why, &g.Fix)
+	}
 	for i := range r.Flags {
 		each(&r.Flags[i])
 	}

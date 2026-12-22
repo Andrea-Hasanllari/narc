@@ -100,6 +100,13 @@ may still change; anything that would break a script is called out explicitly.
 
 ### Fixed
 
+- **A database is no longer called healthy when narc was not allowed to look.** To a user
+  without monitoring rights, PostgreSQL masks other users' sessions and MySQL leaves them
+  out, so `narc db`, `doctor`, `why` and the console showed "no red flags" over a blocked
+  database. They now say what was not checked and print the `GRANT` that fixes it. On
+  PostgreSQL a blocked session is found even without the grant. A masked replica's lag no
+  longer reads as `0B`. **Can break a script:** `narc db` exits 69 in place of 0 when the
+  sessions are hidden and nothing else is wrong. JSON gains `not_checked`.
 - **A wrong password is explained even when it is a common word.** With `password` or
   `failed` as the password, masking it also masked the driver's own words, and narc
   showed a raw error in place of "refused the credentials".

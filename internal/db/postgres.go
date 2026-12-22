@@ -15,6 +15,7 @@ type pgCollector struct {
 	conn *pgx.Conn
 	opts Options
 	addr string
+	user string // quoted, for a GRANT
 }
 
 func openPostgres(ctx context.Context, conn string, opts Options) (Collector, error) {
@@ -74,8 +75,9 @@ func (p *pgCollector) collectMeta(ctx context.Context, r *Report) error {
 	var uptime float64
 	err := p.conn.QueryRow(ctx,
 		`SELECT current_setting('server_version'),
-		        EXTRACT(EPOCH FROM (now() - pg_postmaster_start_time()))`,
-	).Scan(&version, &uptime)
+		        EXTRACT(EPOCH FROM (now() - pg_postmaster_start_time())),
+		        quote_ident(current_user)`,
+	).Scan(&version, &uptime, &p.user)
 	if err != nil {
 		return fmt.Errorf("server meta: %w", err)
 	}
@@ -85,6 +87,12 @@ func (p *pgCollector) collectMeta(ctx context.Context, r *Report) error {
 }
 
 // pg_stat_activity, restricted to client backends other than ourselves.
+//
+// To a user without pg_read_all_stats the server returns other users' rows with
+// everything but the PID and the user name masked, backend_type included, so a
+// plain `backend_type = 'client backend'` drops them without a word. They are
+// read here as hidden. pg_blocking_pids is not masked: a hidden session that is
+// stuck behind a lock can still be reported as blocked.
 const pgSessionsSQL = `
 SELECT pid,
        coalesce(usename, ''),
@@ -97,10 +105,11 @@ SELECT pid,
        coalesce(EXTRACT(EPOCH FROM (now() - xact_start)), 0),
        coalesce(EXTRACT(EPOCH FROM (now() - query_start)), 0),
        coalesce(query, ''),
-       pg_blocking_pids(pid)
+       pg_blocking_pids(pid),
+       backend_type IS NULL
 FROM pg_stat_activity
 WHERE pid <> pg_backend_pid()
-  AND backend_type = 'client backend'
+  AND (backend_type = 'client backend' OR (backend_type IS NULL AND usename IS NOT NULL))
 ORDER BY xact_start NULLS LAST, query_start NULLS LAST`
 
 func (p *pgCollector) collectSessions(ctx context.Context, r *Report) error {
@@ -109,16 +118,25 @@ func (p *pgCollector) collectSessions(ctx context.Context, r *Report) error {
 		return fmt.Errorf("pg_stat_activity: %w", err)
 	}
 	defer rows.Close()
+	blind := false
 	for rows.Next() {
 		var (
 			s                   Session
 			waitType, waitEvent string
 			xactAge, queryAge   float64
 			blockedBy           []int32
+			hidden              bool
 		)
 		if err := rows.Scan(&s.PID, &s.User, &s.DB, &s.Client, &s.App, &s.State,
-			&waitType, &waitEvent, &xactAge, &queryAge, &s.Query, &blockedBy); err != nil {
+			&waitType, &waitEvent, &xactAge, &queryAge, &s.Query, &blockedBy, &hidden); err != nil {
 			return fmt.Errorf("scan session: %w", err)
+		}
+		if hidden {
+			blind = true
+			if len(blockedBy) == 0 {
+				continue // maybe a client, maybe the server's own process
+			}
+			s.State = "hidden"
 		}
 		if waitType != "" {
 			s.Wait = waitType + ":" + waitEvent
@@ -132,8 +150,18 @@ func (p *pgCollector) collectSessions(ctx context.Context, r *Report) error {
 		p.flagSession(&s)
 		r.Sessions = append(r.Sessions, s)
 	}
+	if blind {
+		r.NotChecked = append(r.NotChecked, Gap{
+			What:  "other users' sessions: open transactions, long queries and what they run",
+			Why:   "PostgreSQL hides them from " + p.user,
+			Fix:   p.grantMonitor(),
+			Blind: true,
+		})
+	}
 	return rows.Err()
 }
+
+func (p *pgCollector) grantMonitor() string { return "GRANT pg_monitor TO " + p.user + ";" }
 
 // collectBlocking turns the per-session blocked_by lists into edges, enriching
 // each with the blocker's and blocked session's query text.
@@ -248,23 +276,40 @@ func (p *pgCollector) collectReplication(ctx context.Context, r *Report) error {
 		`SELECT coalesce(host(client_addr),''), coalesce(application_name,''),
 		        coalesce(state,''),
 		        coalesce(pg_wal_lsn_diff(pg_current_wal_lsn(), replay_lsn), 0)::bigint,
-		        coalesce(EXTRACT(EPOCH FROM replay_lag), 0)
+		        coalesce(EXTRACT(EPOCH FROM replay_lag), 0),
+		        state IS NULL
 		 FROM pg_stat_replication`)
 	if err != nil {
-		// Not a primary, or no replication privilege: not fatal.
+		r.NotChecked = append(r.NotChecked, refused("replication", err, ""))
 		return nil
 	}
 	defer rows.Close()
+	masked := 0
 	for rows.Next() {
 		var rep ReplicaState
 		var lagTime float64
-		if err := rows.Scan(&rep.Client, &rep.App, &rep.State, &rep.LagBytes, &lagTime); err != nil {
+		var hidden bool
+		if err := rows.Scan(&rep.Client, &rep.App, &rep.State, &rep.LagBytes, &lagTime, &hidden); err != nil {
 			return fmt.Errorf("scan replica: %w", err)
+		}
+		if hidden { // its lag would read as 0
+			masked++
+			continue
 		}
 		rep.LagTime = time.Duration(lagTime * float64(time.Second))
 		r.Replicas = append(r.Replicas, rep)
 	}
-	return rows.Err()
+	if masked > 0 {
+		r.NotChecked = append(r.NotChecked, Gap{
+			What: fmt.Sprintf("how far behind %d replica%s %s", masked, plural(masked, "", "s"), plural(masked, "is", "are")),
+			Why:  "PostgreSQL hides it from " + p.user,
+			Fix:  p.grantMonitor(),
+		})
+	}
+	if err := rows.Err(); err != nil {
+		r.NotChecked = append(r.NotChecked, refused("replication", err, ""))
+	}
+	return nil
 }
 
 // flagSession sets per-session anomaly flags.

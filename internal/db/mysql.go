@@ -201,7 +201,15 @@ SELECT blocking_pid, waiting_pid,
        COALESCE(blocking_query, ''), COALESCE(waiting_query, '')
 FROM sys.innodb_lock_waits`)
 	if err != nil {
-		// sys schema absent or no privilege: not fatal, just no lock detail.
+		// The view needs all of these, PROCESS too, and without PROCESS the
+		// process list above holds this user's own threads only.
+		r.NotChecked = append(r.NotChecked, Gap{
+			What: "lock waits, and perhaps other users' sessions",
+			Why:  err.Error(),
+			Fix: fmt.Sprintf("GRANT PROCESS ON *.* TO %[1]s; GRANT SELECT, EXECUTE ON sys.* TO %[1]s; "+
+				"GRANT SELECT ON performance_schema.* TO %[1]s;", m.account(ctx)),
+			Blind: true,
+		})
 		return nil
 	}
 	defer rows.Close()
@@ -222,6 +230,8 @@ FROM sys.innodb_lock_waits`)
 func (m *myCollector) collectPrepared(ctx context.Context, r *Report) {
 	rows, err := m.db.QueryContext(ctx, `XA RECOVER`)
 	if err != nil {
+		r.NotChecked = append(r.NotChecked, refused("prepared XA transactions", err,
+			"GRANT XA_RECOVER_ADMIN ON *.* TO "+m.account(ctx)+";"))
 		return
 	}
 	defer rows.Close()
@@ -243,7 +253,12 @@ func (m *myCollector) collectPrepared(ctx context.Context, r *Report) {
 // Unlike Postgres (primary's view), MySQL exposes replay lag on the replica via
 // SHOW REPLICA STATUS (8.0.22+) / SHOW SLAVE STATUS.
 func (m *myCollector) collectReplication(ctx context.Context, r *Report) {
-	row, ok := m.replicaStatus(ctx)
+	row, ok, err := m.replicaStatus(ctx)
+	if err != nil {
+		r.NotChecked = append(r.NotChecked, refused("replication", err,
+			"GRANT REPLICATION CLIENT ON *.* TO "+m.account(ctx)+";"))
+		return
+	}
 	if !ok {
 		return
 	}
@@ -260,20 +275,32 @@ func (m *myCollector) collectReplication(ctx context.Context, r *Report) {
 }
 
 // replicaStatus runs SHOW REPLICA STATUS (falling back to the legacy spelling)
-// and returns its single row as a column→value map.
-func (m *myCollector) replicaStatus(ctx context.Context) (map[string]string, bool) {
+// and returns its single row as a column→value map. The error is the first
+// spelling's, when neither was accepted.
+func (m *myCollector) replicaStatus(ctx context.Context) (map[string]string, bool, error) {
+	var refusal error
 	for _, q := range []string{"SHOW REPLICA STATUS", "SHOW SLAVE STATUS"} {
 		rows, err := m.db.QueryContext(ctx, q)
 		if err != nil {
+			if refusal == nil {
+				refusal = err
+			}
 			continue
 		}
 		row, ok := scanOneRowMap(rows)
 		rows.Close()
-		if ok {
-			return row, true
-		}
+		return row, ok, nil
 	}
-	return nil, false
+	return nil, false, refusal
+}
+
+// account is the user the server matched this login to, quoted for a GRANT.
+func (m *myCollector) account(ctx context.Context) string {
+	var current string
+	if err := m.db.QueryRowContext(ctx, `SELECT CURRENT_USER()`).Scan(&current); err != nil {
+		return "<user>"
+	}
+	return myAccount(current)
 }
 
 func (m *myCollector) flagSessions(r *Report) {

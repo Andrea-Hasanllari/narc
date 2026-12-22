@@ -480,6 +480,12 @@ func checkDatabase(ctx context.Context, r *Report, opts Options) {
 		r.skip("database: %v", err)
 		return
 	}
+	for _, g := range rep.NotChecked {
+		r.skip("database %s: %s", rep.Server, g)
+	}
+	if len(rep.Flags) == 0 && rep.Blind() {
+		return // the gap is the answer
+	}
 	if len(rep.Flags) == 0 {
 		r.ok("%s %s healthy — no blocking, no idle transactions", engine, rep.Server)
 		return

@@ -107,6 +107,12 @@ func (m *DBModel) dbFlagLine() string {
 	}
 	countStr := cDim.Render(counts)
 
+	if n := len(m.report.NotChecked); n > 0 {
+		countStr += cYellow.Render(fmt.Sprintf(" · %d not checked", n))
+	}
+	if len(m.report.Flags) == 0 && m.report.Blind() {
+		return cYellow.Render("? no verdict: other users' sessions are hidden") + "   " + countStr
+	}
 	if len(m.report.Flags) == 0 {
 		return cGreen.Render("✓ no red flags") + "   " + countStr
 	}
@@ -125,7 +131,9 @@ func (m *DBModel) dbSessions() string {
 	b.WriteString("\n")
 
 	if len(sessions) == 0 {
-		if m.showAll {
+		if m.report != nil && m.report.Blind() {
+			b.WriteString(cDim.Render("  none this user may see is flagged"))
+		} else if m.showAll {
 			b.WriteString(cDim.Render("  no sessions"))
 		} else {
 			b.WriteString(cGreen.Render("  no flagged sessions") + cDim.Render("  (press a to show all)"))
@@ -216,6 +224,12 @@ func (m *DBModel) dbExtras() string {
 			b.WriteString(cDim.Render("    waiter: ") + dashE(bl.Blocked) + "\n")
 		}
 	}
+	if len(m.report.NotChecked) > 0 {
+		b.WriteString("\n" + cYellow.Render("not checked:") + "\n")
+		for _, g := range m.report.NotChecked {
+			b.WriteString(m.gapLines(g))
+		}
+	}
 	if len(m.report.Prepared) > 0 {
 		b.WriteString("\n" + cOrange.Render("prepared / 2PC transactions:") + "\n")
 		for _, x := range m.report.Prepared {
@@ -233,6 +247,23 @@ func (m *DBModel) dbExtras() string {
 	return b.String()
 }
 
+// gapLines wraps the fix and nothing else: it is there to be copied, and a
+// GRANT that ends in "…" can't be.
+func (m *DBModel) gapLines(g db.Gap) string {
+	out := "  " + g.What + "\n" + cDim.Render("    why: ") + g.Why + "\n"
+	if g.Fix == "" {
+		return out
+	}
+	for i, l := range wrapText(g.Fix, max(m.width-10, 20)) {
+		label := "         "
+		if i == 0 {
+			label = cDim.Render("    fix: ")
+		}
+		out += label + l + "\n"
+	}
+	return out
+}
+
 // extrasHeight estimates how many lines the extras sections occupy so the
 // session window can leave room for them.
 func (m *DBModel) extrasHeight() int {
@@ -242,6 +273,12 @@ func (m *DBModel) extrasHeight() int {
 	h := 0
 	if n := len(m.report.Blocking); n > 0 {
 		h += 1 + n*3
+	}
+	if n := len(m.report.NotChecked); n > 0 {
+		h++
+		for _, g := range m.report.NotChecked {
+			h += strings.Count(m.gapLines(g), "\n")
+		}
 	}
 	if n := len(m.report.Prepared); n > 0 {
 		h += 1 + n

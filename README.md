@@ -1327,6 +1327,17 @@ intentions: `application_name=narc` (so you can see it in `pg_stat_activity`),
 `statement_timeout=5s`, `lock_timeout=2s`, and — on Postgres —
 `default_transaction_read_only=on`, so the server itself refuses any write.
 
+**Give narc's user the right to look.** Both servers answer a user without monitoring
+rights with fewer rows, not with an error. narc then says `no verdict`, lists what it
+could not check and prints the grant for it:
+
+```sql
+GRANT pg_monitor TO narc;                                 -- PostgreSQL
+GRANT PROCESS ON *.* TO 'narc'@'%';                       -- MySQL, all three
+GRANT SELECT, EXECUTE ON sys.* TO 'narc'@'%';
+GRANT SELECT ON performance_schema.* TO 'narc'@'%';
+```
+
 **Examples by scenario**
 
 **"The app is hanging — who's blocking whom right now?"**
@@ -1365,7 +1376,8 @@ narc db pg "$DSN" --all
 | `--repl-lag` | 30s | flag replication lag worse than this |
 
 Exit status: **0** no red flags · **1** worth knowing · **2** sessions are blocked
-right now, or the database refused the connection.
+right now, or the database refused the connection · **69** no verdict: the server hides
+the other sessions from this user, and nothing narc could see was wrong.
 
 ---
 

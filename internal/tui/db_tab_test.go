@@ -144,6 +144,27 @@ func TestDBTabReconnects(t *testing.T) {
 	}
 }
 
+type blindDB struct{ fakeDB }
+
+func (*blindDB) Collect(context.Context) (*db.Report, error) {
+	return &db.Report{Engine: db.MySQL, NotChecked: []db.Gap{{What: "lock waits", Why: "SELECT command denied", Blind: true,
+		Fix: "GRANT PROCESS ON *.* TO 'narc'@'%'; GRANT SELECT, EXECUTE ON sys.* TO 'narc'@'%'; GRANT SELECT ON performance_schema.* TO 'narc'@'%';"}}}, nil
+}
+
+// F78: the panel's green tick said "no red flags" over rows it was not shown.
+func TestDBTabSaysWhenSessionsAreHidden(t *testing.T) {
+	for _, sz := range sizes {
+		a := dbApp(sz.w, sz.h, func(context.Context) (db.Collector, error) { return &blindDB{}, nil })
+		_, cmd := a.Update(keyMsg("5"))
+		run(a, run(a, cmd))
+		assertFits(t, a.View(), sz.w, sz.h)
+		out := ansi.Strip(a.View())
+		if strings.Contains(out, "no red flags") || strings.Contains(out, "no flagged sessions") || !strings.Contains(out, "no verdict") {
+			t.Errorf("%dx%d: hidden sessions read as healthy:\n%s", sz.w, sz.h, out)
+		}
+	}
+}
+
 func TestDBTabFramesFit(t *testing.T) {
 	for _, sz := range sizes {
 		for _, connect := range []func(context.Context) (db.Collector, error){
