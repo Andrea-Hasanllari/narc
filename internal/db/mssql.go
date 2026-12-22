@@ -83,6 +83,8 @@ func (m *msCollector) Collect(ctx context.Context) (*Report, error) {
 		return nil, err
 	}
 	m.collectBlocking(r)
+	r.settleWaits(m.opts.LockWaitThreshold)
+	m.flagSessions(r)
 	m.collectPrepared(ctx, r)    // best-effort (in-doubt distributed txns)
 	m.collectReplication(ctx, r) // best-effort (Always On AG only)
 
@@ -126,6 +128,7 @@ SELECT s.session_id,
        COALESCE(r.command, ''),
        COALESCE(r.wait_type, ''),
        COALESCE(r.blocking_session_id, 0),
+       COALESCE(r.wait_time, 0),
        COALESCE(r.total_elapsed_time, 0),
        COALESCE(DATEDIFF(SECOND, at.transaction_begin_time, GETDATE()), 0),
        COALESCE(t.text, '')
@@ -154,11 +157,12 @@ func (m *msCollector) collectSessions(ctx context.Context, r *Report) error {
 			command    string
 			waitType   string
 			blockedBy  int
+			waitMS     int64
 			elapsedMS  int64
 			xactSecs   int64
 		)
 		if err := rows.Scan(&s.PID, &s.User, &host, &s.DB, &prog, &sessStatus,
-			&openTxn, &reqStatus, &command, &waitType, &blockedBy,
+			&openTxn, &reqStatus, &command, &waitType, &blockedBy, &waitMS,
 			&elapsedMS, &xactSecs, &s.Query); err != nil {
 			return fmt.Errorf("scan session: %w", err)
 		}
@@ -184,13 +188,13 @@ func (m *msCollector) collectSessions(ctx context.Context, r *Report) error {
 		}
 		if blockedBy > 0 {
 			s.BlockedBy = []int{blockedBy}
+			s.LockWait = time.Duration(waitMS) * time.Millisecond
 		}
 		r.Sessions = append(r.Sessions, s)
 	}
 	if err := rows.Err(); err != nil {
 		return err
 	}
-	m.flagSessions(r)
 	return nil
 }
 
@@ -269,7 +273,7 @@ func (m *msCollector) flagSessions(r *Report) {
 	for i := range r.Sessions {
 		s := &r.Sessions[i]
 		blocked := len(s.BlockedBy) > 0
-		if blocked {
+		if r.stuck(s) {
 			s.Flags = append(s.Flags, "blocked")
 		}
 		if s.State == "idle in transaction" && s.XactAge >= m.opts.IdleTxnThreshold {

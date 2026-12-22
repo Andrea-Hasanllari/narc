@@ -1344,7 +1344,10 @@ GRANT SELECT ON performance_schema.* TO 'narc'@'%';
 ```bash
 narc db pg     # with $NARC_DSN set
 ```
-The `blocking chains` section shows `blocker → blocked` with both queries.
+The `blocking chains` section shows `blocker → blocked` with both queries. A session
+counts as blocked once it has waited a second for its lock, the point where PostgreSQL
+itself gets suspicious (`deadlock_timeout`). Shorter waits are how a busy database works:
+they are counted, not reported as a fault.
 
 **"Watch it live while I hunt the culprit."**
 ```bash

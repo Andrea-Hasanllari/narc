@@ -107,6 +107,9 @@ func (m *myCollector) Collect(ctx context.Context) (*Report, error) {
 	m.collectPrepared(ctx, r)    // best-effort (needs XA_RECOVER_ADMIN)
 	m.collectReplication(ctx, r) // best-effort (only if this server is a replica)
 
+	// wait_age_secs is a difference of whole seconds, so a wait of 10ms across a
+	// second's edge reads as 1. One second more is a wait that really lasted.
+	r.settleWaits(m.opts.LockWaitThreshold + time.Second)
 	m.flagSessions(r)
 	m.flag(r)
 	return r, nil
@@ -197,7 +200,7 @@ func (m *myCollector) collectSessions(ctx context.Context, r *Report) error {
 // graph edges to processlist thread ids and the queries on each side.
 func (m *myCollector) collectBlocking(ctx context.Context, r *Report) error {
 	rows, err := m.db.QueryContext(ctx, `
-SELECT blocking_pid, waiting_pid,
+SELECT blocking_pid, waiting_pid, COALESCE(wait_age_secs, 0),
        COALESCE(blocking_query, ''), COALESCE(waiting_query, '')
 FROM sys.innodb_lock_waits`)
 	if err != nil {
@@ -215,12 +218,19 @@ FROM sys.innodb_lock_waits`)
 	defer rows.Close()
 	for rows.Next() {
 		var b BlockingChain
-		if err := rows.Scan(&b.BlockerPID, &b.BlockedPID, &b.Blocker, &b.Blocked); err != nil {
+		var waited int64
+		if err := rows.Scan(&b.BlockerPID, &b.BlockedPID, &waited, &b.Blocker, &b.Blocked); err != nil {
 			return fmt.Errorf("scan lock wait: %w", err)
 		}
 		b.Blocker = truncQuery(b.Blocker, 120)
 		b.Blocked = truncQuery(b.Blocked, 120)
 		r.Blocking = append(r.Blocking, b)
+		for i := range r.Sessions {
+			if s := &r.Sessions[i]; s.PID == b.BlockedPID {
+				s.BlockedBy = append(s.BlockedBy, b.BlockerPID)
+				s.LockWait = max(s.LockWait, time.Duration(waited)*time.Second)
+			}
+		}
 	}
 	return rows.Err()
 }
@@ -304,21 +314,16 @@ func (m *myCollector) account(ctx context.Context) string {
 }
 
 func (m *myCollector) flagSessions(r *Report) {
-	blocked := map[int]bool{}
-	for _, b := range r.Blocking {
-		blocked[b.BlockedPID] = true
-	}
 	for i := range r.Sessions {
 		s := &r.Sessions[i]
-		if blocked[s.PID] {
-			s.BlockedBy = blockersOf(r.Blocking, s.PID)
+		if r.stuck(s) {
 			s.Flags = append(s.Flags, "blocked")
 		}
 		if s.State == "idle in transaction" && s.XactAge >= m.opts.IdleTxnThreshold {
 			s.Flags = append(s.Flags, "idle-in-txn")
 		}
 		// Don't double-count a lock-waiter: its time is spent waiting, not running.
-		if !blocked[s.PID] && s.State == "active" && s.QueryAge >= m.opts.LongQueryThreshold {
+		if len(s.BlockedBy) == 0 && s.State == "active" && s.QueryAge >= m.opts.LongQueryThreshold {
 			s.Flags = append(s.Flags, "long-query")
 		}
 	}
@@ -356,16 +361,6 @@ func (m *myCollector) flag(r *Report) {
 			r.Flags = append(r.Flags, fmt.Sprintf("replica behind %s lagging %s", repName(rep), rep.LagTime.Round(time.Second)))
 		}
 	}
-}
-
-func blockersOf(chains []BlockingChain, blockedPID int) []int {
-	var out []int
-	for _, b := range chains {
-		if b.BlockedPID == blockedPID {
-			out = append(out, b.BlockerPID)
-		}
-	}
-	return out
 }
 
 func replIOSQL(row map[string]string) string {

@@ -16,6 +16,7 @@ type pgCollector struct {
 	opts Options
 	addr string
 	user string // quoted, for a GRANT
+	ver  int    // server_version_num
 }
 
 func openPostgres(ctx context.Context, conn string, opts Options) (Collector, error) {
@@ -66,6 +67,10 @@ func (p *pgCollector) Collect(ctx context.Context) (*Report, error) {
 		return nil, err
 	}
 
+	r.settleWaits(p.opts.LockWaitThreshold)
+	for i := range r.Sessions {
+		p.flagSession(r, &r.Sessions[i])
+	}
 	p.flag(r)
 	return r, nil
 }
@@ -76,8 +81,9 @@ func (p *pgCollector) collectMeta(ctx context.Context, r *Report) error {
 	err := p.conn.QueryRow(ctx,
 		`SELECT current_setting('server_version'),
 		        EXTRACT(EPOCH FROM (now() - pg_postmaster_start_time())),
-		        quote_ident(current_user)`,
-	).Scan(&version, &uptime, &p.user)
+		        quote_ident(current_user),
+		        current_setting('server_version_num')::int`,
+	).Scan(&version, &uptime, &p.user, &p.ver)
 	if err != nil {
 		return fmt.Errorf("server meta: %w", err)
 	}
@@ -92,7 +98,8 @@ func (p *pgCollector) collectMeta(ctx context.Context, r *Report) error {
 // everything but the PID and the user name masked, backend_type included, so a
 // plain `backend_type = 'client backend'` drops them without a word. They are
 // read here as hidden. pg_blocking_pids is not masked: a hidden session that is
-// stuck behind a lock can still be reported as blocked.
+// stuck behind a lock can still be reported as blocked. Nor is pg_locks, whose
+// waitstart (PostgreSQL 14) says since when.
 const pgSessionsSQL = `
 SELECT pid,
        coalesce(usename, ''),
@@ -106,14 +113,23 @@ SELECT pid,
        coalesce(EXTRACT(EPOCH FROM (now() - query_start)), 0),
        coalesce(query, ''),
        pg_blocking_pids(pid),
-       backend_type IS NULL
+       backend_type IS NULL,
+       w.waited
 FROM pg_stat_activity
+LEFT JOIN (%s) w USING (pid)
 WHERE pid <> pg_backend_pid()
   AND (backend_type = 'client backend' OR (backend_type IS NULL AND usename IS NOT NULL))
 ORDER BY xact_start NULLS LAST, query_start NULLS LAST`
 
+const pgWaitsSQL = `SELECT pid, EXTRACT(EPOCH FROM (clock_timestamp() - min(waitstart)))::float8 AS waited
+	FROM pg_locks WHERE NOT granted GROUP BY pid`
+
 func (p *pgCollector) collectSessions(ctx context.Context, r *Report) error {
-	rows, err := p.conn.Query(ctx, pgSessionsSQL)
+	waits := pgWaitsSQL
+	if p.ver < 140000 {
+		waits = `SELECT 0 AS pid, NULL::float8 AS waited`
+	}
+	rows, err := p.conn.Query(ctx, fmt.Sprintf(pgSessionsSQL, waits))
 	if err != nil {
 		return fmt.Errorf("pg_stat_activity: %w", err)
 	}
@@ -126,9 +142,10 @@ func (p *pgCollector) collectSessions(ctx context.Context, r *Report) error {
 			xactAge, queryAge   float64
 			blockedBy           []int32
 			hidden              bool
+			waited              *float64
 		)
 		if err := rows.Scan(&s.PID, &s.User, &s.DB, &s.Client, &s.App, &s.State,
-			&waitType, &waitEvent, &xactAge, &queryAge, &s.Query, &blockedBy, &hidden); err != nil {
+			&waitType, &waitEvent, &xactAge, &queryAge, &s.Query, &blockedBy, &hidden, &waited); err != nil {
 			return fmt.Errorf("scan session: %w", err)
 		}
 		if hidden {
@@ -147,7 +164,18 @@ func (p *pgCollector) collectSessions(ctx context.Context, r *Report) error {
 		for _, b := range blockedBy {
 			s.BlockedBy = append(s.BlockedBy, int(b))
 		}
-		p.flagSession(&s)
+		if len(blockedBy) > 0 {
+			switch {
+			case waited != nil:
+				s.LockWait = time.Duration(*waited * float64(time.Second))
+			case p.ver >= 140000:
+				// The wait began or ended while the server was answering.
+			case hidden:
+				s.waitUnknown = true
+			default:
+				s.LockWait = s.QueryAge // at most this: the wait is part of the query
+			}
+		}
 		r.Sessions = append(r.Sessions, s)
 	}
 	if blind {
@@ -313,16 +341,16 @@ func (p *pgCollector) collectReplication(ctx context.Context, r *Report) error {
 }
 
 // flagSession sets per-session anomaly flags.
-func (p *pgCollector) flagSession(s *Session) {
+func (p *pgCollector) flagSession(r *Report, s *Session) {
 	if s.State == "idle in transaction" && s.XactAge >= p.opts.IdleTxnThreshold {
 		s.Flags = append(s.Flags, "idle-in-txn")
 	}
 	if s.State == "idle in transaction (aborted)" {
 		s.Flags = append(s.Flags, "idle-in-txn-aborted")
 	}
-	if len(s.BlockedBy) > 0 {
+	if r.stuck(s) {
 		s.Flags = append(s.Flags, "blocked")
-	} else if s.State == "active" && s.QueryAge >= p.opts.LongQueryThreshold {
+	} else if len(s.BlockedBy) == 0 && s.State == "active" && s.QueryAge >= p.opts.LongQueryThreshold {
 		// Don't double-count a lock-waiter as a long query: its time is spent
 		// waiting, not executing.
 		s.Flags = append(s.Flags, "long-query")

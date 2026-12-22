@@ -99,6 +99,9 @@ func (m *DBModel) dbFlagLine() string {
 	if n := len(m.report.Blocking); n > 0 {
 		counts += fmt.Sprintf(" · %d blocking", n)
 	}
+	if n := m.report.MomentaryWaits; n > 0 {
+		counts += fmt.Sprintf(" · %d brief lock wait%s", n, plural(n))
+	}
 	if n := len(m.report.Prepared); n > 0 {
 		counts += fmt.Sprintf(" · %d prepared", n)
 	}

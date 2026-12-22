@@ -107,6 +107,11 @@ may still change; anything that would break a script is called out explicitly.
   PostgreSQL a blocked session is found even without the grant. A masked replica's lag no
   longer reads as `0B`. **Can break a script:** `narc db` exits 69 in place of 0 when the
   sessions are hidden and nothing else is wrong. JSON gains `not_checked`.
+- **A busy database is no longer called blocked.** Any lock wait narc happened to catch, of
+  a few milliseconds too, was a blocking chain: CRITICAL in `doctor`, exit 2 in `db`. A
+  session now has to have waited a second. Shorter waits are counted, as `momentary_waits`
+  in JSON, and `blocking` is empty when there is nothing else; `lock_wait_ns` says how
+  long each session has waited.
 - **A wrong password is explained even when it is a common word.** With `password` or
   `failed` as the password, masking it also masked the driver's own words, and narc
   showed a raw error in place of "refused the credentials".

@@ -229,6 +229,9 @@ func printReport(r *db.Report, all bool) {
 		fmt.Println("\n⚠ " + join(r.Flags, "  ·  "))
 	}
 
+	if n := r.MomentaryWaits; n > 0 {
+		fmt.Printf("  %d session%s waiting on a lock, none for as long as a second: a busy database, not a blocked one\n", n, plural(n))
+	}
 	if len(rows) == 0 {
 		// An empty table under "no red flags" says nothing twice (BUG-09).
 		if n := len(r.Sessions); n > 0 && !all && !r.Blind() {

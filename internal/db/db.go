@@ -68,6 +68,9 @@ type Options struct {
 	LongQueryThreshold time.Duration // a query running longer than this is flagged
 	PreparedThreshold  time.Duration // a prepared (2PC) xact older than this is an orphan suspect
 	ReplLagThreshold   time.Duration // replication replay lag worse than this is flagged
+	// LockWaitThreshold: a lock wait shorter than this is a busy database, not
+	// a blocked one.
+	LockWaitThreshold time.Duration
 }
 
 // DefaultOptions returns field-sane thresholds.
@@ -77,6 +80,9 @@ func DefaultOptions() Options {
 		LongQueryThreshold: 60 * time.Second,
 		PreparedThreshold:  5 * time.Minute,
 		ReplLagThreshold:   30 * time.Second,
+		// PostgreSQL's own line: deadlock_timeout, 1s by default, is when it
+		// starts to suspect a wait, and when log_lock_waits logs it.
+		LockWaitThreshold: time.Second,
 	}
 }
 
@@ -92,8 +98,11 @@ type Session struct {
 	XactAge   time.Duration `json:"xact_age_ns"`     // time in the current transaction
 	QueryAge  time.Duration `json:"query_age_ns"`    // time the current query has run
 	Query     string        `json:"query,omitempty"`
-	BlockedBy []int         `json:"blocked_by"` // PIDs holding locks this session waits on
-	Flags     []string      `json:"flags"`      // per-session anomalies
+	BlockedBy []int         `json:"blocked_by"`   // PIDs holding locks this session waits on
+	LockWait  time.Duration `json:"lock_wait_ns"` // how long it has waited for that lock
+	Flags     []string      `json:"flags"`        // per-session anomalies
+
+	waitUnknown bool // blocked, and the server can't say for how long
 }
 
 // BlockingChain is a "who blocks whom" edge derived from the lock graph.
@@ -137,10 +146,13 @@ type Report struct {
 	Uptime      time.Duration   `json:"uptime_ns"`
 	Sessions    []Session       `json:"sessions"`
 	Blocking    []BlockingChain `json:"blocking"`
-	Prepared    []PreparedXact  `json:"prepared"`
-	Replicas    []ReplicaState  `json:"replicas"`
-	Flags       []string        `json:"flags"` // report-level red-flag summary
-	NotChecked  []Gap           `json:"not_checked"`
+	// MomentaryWaits counts sessions caught waiting on a lock when none had
+	// waited long enough to be a fault. Blocking is empty then.
+	MomentaryWaits int            `json:"momentary_waits"`
+	Prepared       []PreparedXact `json:"prepared"`
+	Replicas       []ReplicaState `json:"replicas"`
+	Flags          []string       `json:"flags"` // report-level red-flag summary
+	NotChecked     []Gap          `json:"not_checked"`
 }
 
 // Collector connects to one database and produces a Report. Implementations
