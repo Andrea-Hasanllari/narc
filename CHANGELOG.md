@@ -89,6 +89,14 @@ may still change; anything that would break a script is called out explicitly.
 - **`narc caps`** — what this build can do on this host, and what each gap costs.
 - Shell completions (bash, zsh, fish), a man page, and an install script.
 
+### Security
+
+- **Text from a database can no longer drive your terminal.** `narc db`, its panel,
+  and the database lines in `why` and `doctor` printed queries, application names and
+  server errors as they came, escape sequences included, so any user of the database
+  could retitle the window or repaint lines during an incident. Control characters
+  and text-reordering marks are now removed, on screen and in `--json`.
+
 ### Notes on behaviour that surprises people
 
 - **A wrong command line exits 64**, never 1 or 2: an unknown flag, command or

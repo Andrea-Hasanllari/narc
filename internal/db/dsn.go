@@ -108,6 +108,12 @@ func scrub(conn string, err error) error {
 	for _, s := range secretsIn(conn) {
 		out = strings.ReplaceAll(out, s, "****")
 	}
+	// The server wrote part of this, and it is about to be printed.
+	lines := strings.Split(out, "\n")
+	for i := range lines {
+		lines[i] = plainText(lines[i])
+	}
+	out = strings.Join(lines, "\n")
 	if out == msg {
 		return err
 	}

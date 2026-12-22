@@ -152,6 +152,14 @@ type Collector interface {
 // Open dials the given engine with a driver-native connection string and
 // returns a ready Collector.
 func Open(ctx context.Context, engine Engine, conn string, opts Options) (Collector, error) {
+	c, err := open(ctx, engine, conn, opts)
+	if err != nil {
+		return nil, err
+	}
+	return plainCollector{c}, nil
+}
+
+func open(ctx context.Context, engine Engine, conn string, opts Options) (Collector, error) {
 	switch engine {
 	case Postgres:
 		return openPostgres(ctx, conn, opts)
@@ -166,11 +174,12 @@ func Open(ctx context.Context, engine Engine, conn string, opts Options) (Collec
 	}
 }
 
-// truncQuery collapses whitespace and caps a SQL string for display.
+// truncQuery collapses whitespace and caps a SQL string for display, in
+// characters: cutting at a byte offset split a multi-byte one in half.
 func truncQuery(q string, max int) string {
 	q = strings.Join(strings.Fields(q), " ")
-	if max > 0 && len(q) > max {
-		return q[:max-1] + "…"
+	if r := []rune(q); max > 0 && len(r) > max {
+		return string(r[:max-1]) + "…"
 	}
 	return q
 }
