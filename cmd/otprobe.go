@@ -58,7 +58,7 @@ Protocols: Modbus/TCP (502), EtherNet/IP (44818), OPC UA (4840).
    itself between devices. If you do not know that the equipment tolerates it,
    ask the controls engineer before you run it, not after.
 
-exit status: 0 every device answered · 1 something didn't · 2 nothing was probed
+exit status: 0 every device answered · 1 something didn't · 69 nothing was probed
 
 examples:
   narc ot 10.4.0.10 --yes
@@ -156,7 +156,7 @@ flags:
 	}
 
 	if len(results) == 0 {
-		return ExitError{Code: 2}
+		return ExitError{Code: ExitFailed}
 	}
 	for _, r := range results {
 		if !r.Spoke || r.Fault != "" {

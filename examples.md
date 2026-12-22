@@ -715,8 +715,11 @@ before pointing them at a running line.
 Everything takes `--json`, and exit codes are stable enough to branch on.
 
 ```bash
-# alert only on critical
+# alert on anything worth knowing
 narc doctor --quiet || notify-send "narc found problems on $(hostname)"
+
+# alert only on critical
+narc doctor --quiet; [ $? -ne 2 ] || notify-send "$(hostname) is broken"
 
 # just the critical findings
 narc doctor --json | jq '.findings[] | select(.severity=="critical")'
@@ -730,6 +733,17 @@ narc why db-prod:5432 --every 30s --exec 'curl -fsS -d "$NARC_WHY_PREVIOUS → $
 # nightly drift check
 narc drift --json | jq -e '.changes | length == 0' || mail -s "drift on $(hostname)" ops@
 ```
+
+| Exit status | Means |
+|---|---|
+| 0 | clean |
+| 1 | worth knowing: warnings, drift, a gap in a bundle |
+| 2 | broken now |
+| 64 | the command line was wrong |
+| 69 | narc could not do the job: no baseline, no stored sweep, a file it could not write |
+
+64 and 69 are never a verdict, so a typo or a missing baseline is not mistaken for a
+broken network.
 
 `narc why --every` exits with the last answer's status when stopped (130 if it was
 stopped before the first walk finished). `narc subnet --json` has extra codes too: **124** if `--deadline` was

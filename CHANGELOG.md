@@ -96,6 +96,14 @@ may still change; anything that would break a script is called out explicitly.
   (`doctor`'s warnings and critical, `why`'s degraded and broken), and a cron job
   with a typo'd flag must not report a degraded network. The mistake is one line
   on stderr with a pointer to `--help`.
+- **69 means narc could not do the job**: no baseline for `drift` or `compare`, no
+  stored sweep for `log`, a bundle it could not write, an unreadable socket table.
+  These used to exit 1 or 2, which are verdicts — a `drift` whose sweep failed
+  exited like one that had found drift. Scripts that test for `drift`'s 2 need 69.
+- **`narc db` exits by what it found**: 0 no red flags, 1 worth knowing, 2 when
+  sessions are blocked or the database refuses the connection. It always exited 0
+  before, so a script under `set -e` that ran it now stops on a red flag. With no
+  connection string at all it exits 64.
 - **`narc why host` with no port walks 443** when the port scan finds it open
   (else 80), so a website typed bare gets its certificate and its answer
   checked; the header says `no port named — TLS and APP speak for :443`, and

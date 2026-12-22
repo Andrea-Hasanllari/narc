@@ -42,7 +42,8 @@ func DB(args []string) error {
 			"e.g.  export NARC_DSN='postgres://user:pass@host:5432/dbname?sslmode=require'\n"+
 			"      narc db pg\n\n"+
 			"or, without the password ever reaching argv, the environment or a file:\n"+
-			"      read -rs DSN && printf %%s \"$DSN\" | narc db pg --dsn-file -\n\nflags:\n")
+			"      read -rs DSN && printf %%s \"$DSN\" | narc db pg --dsn-file -\n\n"+
+			"exit status: 0 no red flags · 1 worth knowing · 2 sessions are blocked, or it refused narc\n\nflags:\n")
 		printFlags(fs)
 	}
 
@@ -99,6 +100,13 @@ func DB(args []string) error {
 
 	c, err := db.Open(ctx, engine, conn, opts)
 	if err != nil {
+		// A database that refuses the connection is a verdict on the database,
+		// as it is in doctor, so it is said here and exits 2. An error narc
+		// can't read is narc's failure, and main reports it as one.
+		if _, understood := db.ExplainConnect(err, conn); understood {
+			fmt.Fprintf(os.Stderr, "narc db: %v\n", connectError(err, conn))
+			return ExitError{Code: 2}
+		}
 		return connectError(err, conn)
 	}
 	defer c.Close()
@@ -109,10 +117,33 @@ func DB(args []string) error {
 	}
 
 	if *jsonOut {
-		return writeJSON("db", report)
+		if err := writeJSON("db", report); err != nil {
+			return err
+		}
+	} else {
+		printReport(report, *allSession)
 	}
-	printReport(report, *allSession)
+	if code := dbExitCode(report); code != 0 {
+		return ExitError{Code: code}
+	}
 	return nil
+}
+
+// dbExitCode is doctor's reading of the same report: sessions stopped behind a
+// lock are broken now, anything else flagged is worth knowing.
+func dbExitCode(r *db.Report) int {
+	if len(r.Blocking) > 0 {
+		return 2
+	}
+	if len(r.Flags) > 0 {
+		return 1
+	}
+	for _, s := range r.Sessions {
+		if len(s.Flags) > 0 {
+			return 1
+		}
+	}
+	return 0
 }
 
 // resolveDSN finds the connection string, preferring the sources that don't leak
@@ -144,7 +175,7 @@ func resolveDSN(positional []string, dsnFile string) (string, error) {
 				"      or --dsn-file; see `narc db` for a no-echo stdin recipe.")
 		return positional[1], nil
 	}
-	return "", fmt.Errorf("no connection string: pass --dsn-file, set $NARC_DSN, or give it as an argument")
+	return "", usagef("no connection string: pass --dsn-file, set $NARC_DSN, or give it as an argument")
 }
 
 // runDBLive opens the collector once and drives the live Bubble Tea panel,

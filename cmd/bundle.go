@@ -56,7 +56,7 @@ what diagnoses it: private addresses and internal hostnames survive, public
 addresses are masked, MACs keep their vendor half. Credentials are stripped
 whether or not you redact.
 
-exit status: 0 written · 1 written with gaps · 2 could not write
+exit status: 0 written · 1 written with gaps · 69 could not write
 (a gap is something narc tried to establish and couldn't; that the bundle never
 sweeps the network is listed in it, and is not a gap)
 
@@ -219,14 +219,14 @@ flags:
 			// failure to write the one artefact this command exists to produce
 			// has to announce itself here.
 			fmt.Fprintf(os.Stderr, "narc bundle: cannot create %s: %v\n", name, err)
-			return ExitError{Code: 2}
+			return ExitError{Code: ExitFailed}
 		}
 		defer f.Close()
 		w = f
 	}
 	if err := b.Write(w); err != nil {
 		fmt.Fprintf(os.Stderr, "narc bundle: writing %s: %v\n", name, err)
-		return ExitError{Code: 2}
+		return ExitError{Code: ExitFailed}
 	}
 
 	if name != "-" {

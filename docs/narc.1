@@ -161,6 +161,10 @@ broken
 .B 64
 the command line was wrong: an unknown flag or command, a missing argument.
 No verdict uses it, so a typo in a cron job is never read as a finding.
+.TP
+.B 69
+narc could not do the job: no baseline to compare against, a file it could not
+write. Not a verdict either.
 .PP
 .B subnet --json
 adds

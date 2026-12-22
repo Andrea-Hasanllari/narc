@@ -351,7 +351,7 @@ answers a question `+"`narc nic`"+` structurally cannot: it only ever compares t
 samples seconds apart, so a cable that has been degrading for months is
 invisible to it and obvious here.
 
-exit status: 0 no drift · 1 drift found · 2 no baseline to compare against
+exit status: 0 no drift · 1 drift found · 69 no baseline to compare against
 
 examples:
   narc drift
@@ -373,7 +373,7 @@ flags:
 	b, err := baseline.Load(*name)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "narc drift: %v\n", err)
-		return ExitError{Code: 2}
+		return ExitError{Code: ExitFailed}
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -489,7 +489,7 @@ posture over SSH with nothing installed on it. Or run `+"`narc baseline save`"+`
 and copy the file into the directory `+"`narc baseline path`"+` prints, or lift it from
 a bundle.
 
-exit status: 0 identical · 1 differences found · 2 a baseline is missing
+exit status: 0 identical · 1 differences found · 69 a baseline is missing
 
 examples:
   narc compare line3-hmi-good line3-hmi-broken
@@ -513,12 +513,12 @@ flags:
 	a, err := baseline.Load(names[0])
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "narc compare: %v\n", err)
-		return ExitError{Code: 2}
+		return ExitError{Code: ExitFailed}
 	}
 	b, err := baseline.Load(names[1])
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "narc compare: %v\n", err)
-		return ExitError{Code: 2}
+		return ExitError{Code: ExitFailed}
 	}
 
 	rep := a.ComparePeer(b)

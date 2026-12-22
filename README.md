@@ -802,7 +802,7 @@ vanished.
 | `narc baseline list` / `show [name]` / `rm <name>` | manage what's stored |
 | `narc drift [--baseline x] [--sweep CIDR] [--no-sweep] [--json]` | compare now against it |
 
-Exit status: `drift` returns **0** no drift · **1** drift found · **2** no
+Exit status: `drift` returns **0** no drift · **1** drift found · **69** no
 baseline to compare against. [`narc bundle`](#bundle--one-file-and-an-honest-list-of-what-it-doesnt-know)
 includes the drift report automatically when a baseline exists, and names its
 absence as a gap when it doesn't.
@@ -848,7 +848,7 @@ running on one and not the other, a link negotiated differently, a missing
 interface. Those same differences are still reported by `drift`, where they mean
 something.
 
-Exit status: **0** identical · **1** differences · **2** a baseline is missing.
+Exit status: **0** identical · **1** differences · **69** a baseline is missing.
 
 ---
 
@@ -1003,7 +1003,7 @@ than guess.
 | `--no-redact` | off | addresses and MACs verbatim (credentials still stripped) |
 | `--timeout` | 30s | whole-run budget |
 
-Exit status: **0** written clean · **1** written with gaps · **2** could not write.
+Exit status: **0** written clean · **1** written with gaps · **69** could not write.
 That the bundle never sweeps the network is listed in it but is not a gap, so a
 bundle from root on a host with a baseline exits 0.
 
@@ -1357,6 +1357,9 @@ narc db pg "$DSN" --all
 | `--idle-txn` | 60s | flag idle-in-transaction older than this |
 | `--long-query` | 60s | flag queries running longer than this |
 | `--repl-lag` | 30s | flag replication lag worse than this |
+
+Exit status: **0** no red flags · **1** worth knowing · **2** sessions are blocked
+right now, or the database refused the connection.
 
 ---
 

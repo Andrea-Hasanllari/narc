@@ -16,6 +16,12 @@ import (
 // to report a degraded network every night.
 const ExitUsage = 64
 
+// ExitFailed is the exit status for "narc could not do the job": no baseline to
+// compare against, a file it could not write, a socket table it could not read
+// (sysexits' EX_UNAVAILABLE). It used to be 1, which is a verdict: a `narc
+// drift` whose sweep failed exited exactly like one that had found drift.
+const ExitFailed = 69
+
 // UsageError is a mistake in how narc was called: an unknown flag, a missing or
 // extra argument, flags that contradict each other. main prints it on one line,
 // points at the command's --help, and exits ExitUsage.
@@ -118,7 +124,7 @@ var stdoutIsTTY = func() bool {
 
 // needTTY is the refusal for a live panel with nowhere to draw.
 func needTTY(what, instead string) error {
-	return fmt.Errorf("%s is a live panel and stdout is not a terminal — %s", what, instead)
+	return usagef("%s is a live panel and stdout is not a terminal — %s", what, instead)
 }
 
 // Nearest returns the candidate closest to typo, or "" when nothing is close

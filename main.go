@@ -112,7 +112,7 @@ func main() {
 		// Named, like a usage error and like drift's and compare's own
 		// messages: "narc log: no snapshots stored…", not a bare "narc:".
 		fmt.Fprintf(os.Stderr, "narc %s: %v\n", name, err)
-		os.Exit(1)
+		os.Exit(cmd.ExitFailed)
 	}
 }
 
