@@ -46,7 +46,8 @@ func Conns(args []string) error {
 	fs.Usage = func() {
 		fmt.Fprintf(helpOut, "usage: narc conns [flags]   (--watch for a live panel)\n\n"+
 			"Read-only. narc reports and prints remediation commands; it never kills\n"+
-			"a socket or restarts a service.\n\nflags:\n")
+			"a socket or restarts a service.\n\n"+
+			"exit status: 0 no red flags · 1 worth knowing · 2 broken now: a leak, or a peer that is gone\n\nflags:\n")
 		printFlags(fs)
 	}
 	if err := parseFlags(fs, args); err != nil {
@@ -105,10 +106,47 @@ func Conns(args []string) error {
 	}
 
 	if *jsonOut {
-		return writeJSON("conns", report)
+		if err := writeJSON("conns", report); err != nil {
+			return err
+		}
+	} else {
+		printConns(report, *flagged, *all)
 	}
-	printConns(report, *flagged, *all)
+	if code := connsExitCode(report); code != 0 {
+		return ExitError{Code: code}
+	}
 	return nil
+}
+
+// connsExitCode is doctor's reading of the same report: a leak, a peer that
+// can't be reached and a host that took several connections with it are broken
+// now; anything else flagged is worth knowing.
+func connsExitCode(r *conns.Report) int {
+	code := 0
+	if len(r.Flags) > 0 {
+		code = 1
+	}
+	dead := map[string]int{}
+	for _, s := range r.Sockets {
+		for _, f := range s.Flags {
+			code = max(code, 1)
+			if f == "dead-peer" {
+				if dead[s.RemoteAddr]++; dead[s.RemoteAddr] >= 3 {
+					return 2
+				}
+			}
+		}
+	}
+	for _, p := range r.Pressure {
+		for _, f := range p.Flags {
+			switch f {
+			case "close-wait-pileup", "syn-sent-storm", "syn-sent-local":
+				return 2
+			}
+			code = max(code, 1)
+		}
+	}
+	return code
 }
 
 // printConns prints the one-shot report.

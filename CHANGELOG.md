@@ -116,6 +116,9 @@ may still change; anything that would break a script is called out explicitly.
   red flags". A paused replay and a lag over `--repl-lag` are now flagged, and a standby
   with no connection to its primary is listed under "not checked". A standby that feeds
   another standby made `narc db` fail; it no longer does.
+- **`narc conns` exits by what it found**, like `doctor`: 0, 1, or 2 for a socket leak, a
+  peer that can't be reached or one that has gone away. **Can break a script:** it used to
+  exit 0 over any red flag, `--json` included.
 - **A wrong password is explained even when it is a common word.** With `password` or
   `failed` as the password, masking it also masked the driver's own words, and narc
   showed a raw error in place of "refused the credentials".

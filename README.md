@@ -1505,6 +1505,10 @@ All six thresholds are a count to flag *at or above*, so the minimum is 1 — `0
 would flag every process and narc says so rather than producing a report where
 everything is an anomaly.
 
+Exit status: **0** no red flags · **1** worth knowing · **2** broken now: a process
+leaking sockets, connections that can't be made, or three or more half-open to one peer.
+The same reading as `doctor`.
+
 `--json` and `--watch` are mutually exclusive and narc errors rather than
 quietly picking one: the panel is interactive, so there is nothing to pipe.
 
