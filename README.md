@@ -254,4 +254,6 @@ conflict narc reports ends with "now find which port that MAC is on".
 equipment, failing physical hardware, a real address collision, or a real second
 host over SSH. The Wi-Fi checks have only seen one healthy link, and the captive
 portal, VPN and clock checks were staged, not met. Every staged case is in
-[`docs/demo/`](docs/demo/), and those scripts say so themselves.
+[`docs/demo/`](docs/demo/), and those scripts say so themselves. Replica lag on
+SQL Server has not been tried on a real one, and
+[can be wrong](docs/db.md) when the database is quiet.

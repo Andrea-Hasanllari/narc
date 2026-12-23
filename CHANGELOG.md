@@ -219,8 +219,10 @@ one that admits a gap:
 - The captive-portal, VPN-routing and clock checks were staged (DNAT'd port 80, a
   tun device with no far end, a server's `Date` header), not met on a real hotel
   network, WireGuard split tunnel or drifted clock.
-- Shell completions are generated for bash, zsh and fish; only the bash file has
-  been exercised.
+- On SQL Server, `narc db` measures an Always On replica's lag as the time since its
+  last commit, so a replica of a quiet database can be flagged as lagging when it is
+  not. That part has never been run against a real availability group. Sessions,
+  blocking and long queries were last checked on SQL Server 2022 in June 2026.
 - Linux only, by decision. See [PORTING.md](PORTING.md).
 
 [Unreleased]: https://github.com/Andrea-Hasanllari/narc/commits/main

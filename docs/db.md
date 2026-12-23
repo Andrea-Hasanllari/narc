@@ -54,6 +54,15 @@ GRANT SELECT ON performance_schema.* TO 'narc'@'%';
 replicas that are connected, and the slots of those that are not. Without a slot
 PostgreSQL has nothing to say about it, and neither has narc.
 
+**On SQL Server, don't trust the replica lag of a quiet database.** For Always On, narc
+takes the time since the replica's last commit, so with nothing to commit it can say
+`lagging` about a replica that has caught up. To tell, look at the queues: both at 0 is
+caught up.
+
+```sql
+SELECT log_send_queue_size, redo_queue_size FROM sys.dm_hadr_database_replica_states;
+```
+
 **Examples by scenario**
 
 **"The app is hanging — who's blocking whom right now?"**
