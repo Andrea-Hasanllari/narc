@@ -177,6 +177,12 @@ from source before it.
 - **A receiver that doesn't say what it has replayed is no longer judged by it.** A healthy
   `pg_receivewal` was flagged as lagging. Its lag is now what it has not received yet,
   and whether it saved or applied the rest is listed under "not checked".
+- **A lost link is judged by what depends on it.** `narc nic`, and so `doctor`, called every
+  link that had carried traffic and lost its carrier CRITICAL and blamed the cable: also
+  `docker0` after its last container stopped, and the port of an undocked laptop. CRITICAL
+  is now for the interface with the default route, or a host with no default route left.
+  Another port is a warning; a virtual interface or idle Wi-Fi is a note. One carrier
+  change is a note too, and a virtual interface that flaps is a warning, exit 1 instead of 2.
 - **`narc doctor` looks for certificates where the services listen.** It asked 127.0.0.1
   only, so an expired certificate on any other address was "no TLS certificates to
   expire". A listener it could not ask is now listed as not checked, and an industrial

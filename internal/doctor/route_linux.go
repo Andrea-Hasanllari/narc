@@ -4,6 +4,7 @@ package doctor
 
 import (
 	"encoding/binary"
+	"encoding/hex"
 	"fmt"
 	"net"
 	"os"
@@ -57,6 +58,41 @@ func defaultRoutes4() []defRoute {
 		return nil
 	}
 	return parseDefaultRoutes4(string(data))
+}
+
+// defaultRoutes6 lists every IPv6 default route.
+func defaultRoutes6() []defRoute {
+	data, err := os.ReadFile("/proc/net/ipv6_route")
+	if err != nil {
+		return nil
+	}
+	return parseDefaultRoutes6(string(data))
+}
+
+// parseDefaultRoutes6 reads /proc/net/ipv6_route's text. Columns are:
+// destination, its length, source, its length, next hop, metric, references,
+// use, flags and interface, all in hex but the last.
+func parseDefaultRoutes6(data string) []defRoute {
+	const rtfUp, rtfReject = 0x1, 0x200
+	var out []defRoute
+	for _, line := range strings.Split(data, "\n") {
+		f := strings.Fields(line)
+		if len(f) < 10 || strings.Trim(f[0], "0") != "" || f[1] != "00" {
+			continue
+		}
+		flags, err1 := strconv.ParseUint(f[8], 16, 32)
+		metric, err2 := strconv.ParseUint(f[5], 16, 32)
+		hop, err3 := hex.DecodeString(f[4])
+		if err1 != nil || err2 != nil || err3 != nil || len(hop) != net.IPv6len || flags&rtfUp == 0 || flags&rtfReject != 0 {
+			continue
+		}
+		gw := ""
+		if ip := net.IP(hop); !ip.IsUnspecified() {
+			gw = ip.String()
+		}
+		out = append(out, defRoute{iface: f[9], gw: gw, metric: int(metric)})
+	}
+	return out
 }
 
 // parseDefaultRoutes4 reads /proc/net/route's text.

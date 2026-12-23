@@ -13,6 +13,7 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/Andrea-Hasanllari/narc/internal/doctor"
 	"github.com/Andrea-Hasanllari/narc/internal/nic"
 	"github.com/Andrea-Hasanllari/narc/internal/wifi"
 )
@@ -71,6 +72,7 @@ flags:
 	opts := nic.DefaultOptions()
 	opts.Interval = *interval
 	opts.All = *all
+	opts.DefaultIfaces = doctor.DefaultIfaces()
 
 	// The sampling window is a deliberate wait, so Ctrl-C during it must hand
 	// back what the first sample supports rather than killing the process with

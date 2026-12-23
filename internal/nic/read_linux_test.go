@@ -25,6 +25,7 @@ type fakeIface struct {
 	speed    string // "-1" and "" both mean unknown
 	duplex   string
 	wireless bool
+	virtual  bool // no device behind it
 	stats    map[string]uint64
 }
 
@@ -53,6 +54,11 @@ func writeTree(t *testing.T, ifaces ...fakeIface) string {
 		w("mtu", "1500")
 		w("operstate", "up")
 		w("address", "aa:bb:cc:dd:ee:ff")
+		if !f.virtual {
+			if err := os.MkdirAll(filepath.Join(dir, "device"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
 		if f.wireless {
 			if err := os.MkdirAll(filepath.Join(dir, "wireless"), 0o755); err != nil {
 				t.Fatal(err)

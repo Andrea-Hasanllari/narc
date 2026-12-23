@@ -606,6 +606,7 @@ func checkLink(ctx context.Context, r *Report, _ Options) {
 
 	o := nic.DefaultOptions()
 	o.Interval = time.Second
+	o.DefaultIfaces = DefaultIfaces()
 	rep, err := nic.Run(ctx, o)
 	if err != nil {
 		r.skip("link check: %v", err)

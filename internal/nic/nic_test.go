@@ -12,11 +12,18 @@ import (
 // two that cannot be staged in software.
 func mk(t *testing.T, first, second Link) *Report {
 	t.Helper()
+	return mkRouted(t, first, second, nil)
+}
+
+func mkRouted(t *testing.T, first, second Link, defaults []string) *Report {
+	t.Helper()
 	now := time.Now()
 	a := Sample{At: now, Links: []Link{first}}
 	b := Sample{At: now.Add(2 * time.Second), Links: []Link{second}}
 	r := &Report{Links: b.Links, Interval: 2 * time.Second, Deltas: Diff(a, b)}
-	r.Analyze(DefaultOptions())
+	o := DefaultOptions()
+	o.DefaultIfaces = defaults
+	r.Analyze(o)
 	return r
 }
 
@@ -223,10 +230,10 @@ func TestUnusedPortVersusLostLink(t *testing.T) {
 		}
 	})
 
-	t.Run("carried traffic then lost the link is critical", func(t *testing.T) {
+	t.Run("the default route's link, lost, is critical", func(t *testing.T) {
 		l := Link{Name: "eth0", AdminUp: true, Carrier: false, OperState: "down",
 			Stats: Counters{RxPackets: 5_000_000}}
-		r := mk(t, l, l)
+		r := mkRouted(t, l, l, []string{"eth0"})
 		f, ok := find(r, "link-down")
 		if !ok {
 			t.Fatalf("expected link-down: %+v", r.Findings)
@@ -333,5 +340,45 @@ func TestEveryFindingCarriesARemedy(t *testing.T) {
 		if strings.TrimSpace(f.Evidence) == "" {
 			t.Errorf("finding %q has no evidence", f.Title)
 		}
+	}
+}
+
+// F108: only what the host depends on is an outage, and only what has a cable
+// gets "follow the cable".
+func TestALostLinkIsJudgedByWhatDependsOnIt(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		link     Link
+		defaults []string
+		want     Severity
+	}{
+		{"way out", Link{Name: "eth0"}, []string{"eth0"}, Critical},
+		{"no way out left", Link{Name: "eth0"}, []string{}, Critical},
+		{"undocked, now on Wi-Fi", Link{Name: "eth0"}, []string{"wlan0"}, Warning},
+		{"routes unknown", Link{Name: "eth0"}, nil, Warning},
+		{"docker0 without containers", Link{Name: "docker0", virtual: true}, []string{"eth0"}, Info},
+		{"docker0 on an offline host", Link{Name: "docker0", virtual: true}, []string{}, Info},
+		{"a bridge that is the way out", Link{Name: "br0", virtual: true}, []string{"br0"}, Critical},
+		{"Wi-Fi off, on a cable", Link{Name: "wlan0", Wireless: true}, []string{"eth0"}, Info},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.link.AdminUp, tc.link.Stats = true, Counters{RxPackets: 5000}
+			f, ok := find(mkRouted(t, tc.link, tc.link, tc.defaults), "link-down")
+			if !ok || f.Severity != tc.want {
+				t.Errorf("got %v, want %v (%+v)", f.Severity, tc.want, f)
+			}
+			if (tc.link.virtual || tc.link.Wireless) && strings.Contains(f.Remedy, "cable") {
+				t.Errorf("no cable to follow: %s", f.Remedy)
+			}
+		})
+	}
+}
+
+func TestOneCarrierChangeIsNotAFlap(t *testing.T) {
+	a, b := up("eth0", 1000), up("eth0", 1200)
+	b.CarrierChanges = 1
+	r := mk(t, a, b)
+	if _, ok := find(r, "link-flap"); ok || len(r.Findings) != 1 || r.Findings[0].Severity != Info {
+		t.Errorf("got %+v", r.Findings)
 	}
 }

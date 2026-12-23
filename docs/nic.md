@@ -13,19 +13,16 @@ narc nic
 ```
 
 ```
-narc · nic · fedora   sampled over 3s
+narc · nic · fedora   sampled over 1s
 
 IFACE        STATE      SPEED       DUPLEX     MTU   RX ERR   TX ERR
-veth0        up         10000 Mb/s  full      1500        0        0
-veth1        up         10000 Mb/s  full      1500        0        0
+veth0        no link    10000 Mb/s  full      1500        0        0
+veth1        admin-down —           —         1500        0        0
 
- 1  ✗ CRITICAL  veth0 link flapped 2 times during a 3s observation
-      the link went down and up while narc watched, which means it is doing so continuously.
-      Every flap resets the switch's MAC table entry and drops every session through it.
-      evidence: carrier_changes +2 in 3s (4 since boot), carrier now true
-      → check veth0's cable and both connectors for damage or vibration, then the
-        transceiver, then the switch port. If it correlates with machinery starting,
-        treat it as an EMI or bonding problem, not a network one
+ 1  ✗ CRITICAL  veth0 is up but has no link, and it had one before
+      this host's default route goes through it, and nothing that is attached to it has a link.
+      evidence: admin_up=true carrier=false oper=lowerlayerdown rx_packets=6 carrier_changes=3 default_route=true
+      → see what should be attached and is down: ip -d link show veth0; for a bridge or a bond also: ip link show master veth0
 ```
 
 On a Wi-Fi interface SPEED is the radio's negotiated rate (`390 Mb/s`) and a
@@ -39,8 +36,11 @@ What it names:
 | **wire errors** | CRC / frame / length errors — damaged cable, connector, transceiver, or electrical interference | TCP retransmits around them, so the app sees latency and stalls, never errors |
 | **duplex mismatch** | late collisions, which cannot happen on a correctly negotiated link | works fine while idle, collapses under load — routinely misfiled as a software problem |
 | **host drops** | frames arrived intact and *this machine* lost them: ring buffer or CPU | same symptom as a wire error, completely different fix |
-| **link flap** | the link went down and up while narc watched | each flap resets the switch's MAC table and drops every session through it |
-| **lost link** | up, no carrier, and it *had* carried traffic | distinguished from a spare port nobody ever plugged in |
+| **link flap** | the link changed state twice or more while narc watched | each flap resets the switch's MAC table and drops every session through it |
+| **lost link** | up, no carrier, and it *had* carried traffic | critical when the host's default route goes through it or no default route is left; a warning on any other port, because an undocked laptop looks the same |
+
+A bridge, a veth or a bond has no cable, so narc doesn't tell you to follow one: a
+virtual interface without a link is a note, unless the default route goes through it.
 
 **Two rules make the output worth reading.**
 

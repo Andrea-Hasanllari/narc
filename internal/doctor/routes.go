@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -27,10 +28,25 @@ import (
 // sysNet is where interface attributes are read; tests point it elsewhere.
 var sysNet = "/sys/class/net"
 
-// defRoute is one IPv4 default route from the main table.
+// defRoute is one default route from the main table.
 type defRoute struct {
 	iface, gw string
 	metric    int
+}
+
+// DefaultIfaces lists the interfaces that have a default route, IPv4 or IPv6. It
+// is nil when narc can't tell, and empty when there is none.
+func DefaultIfaces() []string {
+	if ok, _ := RouteSupport(); !ok {
+		return nil
+	}
+	out := []string{}
+	for _, d := range append(defaultRoutes4(), defaultRoutes6()...) {
+		if !slices.Contains(out, d.iface) {
+			out = append(out, d.iface)
+		}
+	}
+	return out
 }
 
 // egress is the interface the kernel would use to reach the internet.

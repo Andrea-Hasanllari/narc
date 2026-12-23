@@ -4,6 +4,7 @@ package doctor
 
 import (
 	"reflect"
+	"slices"
 	"testing"
 )
 
@@ -98,5 +99,18 @@ func TestParseOnLink4(t *testing.T) {
 	}
 	if got := parseOnLink4(table, ""); got != nil {
 		t.Errorf("no interface gave %q", got)
+	}
+}
+
+func TestParseDefaultRoutes6(t *testing.T) {
+	const zero = "00000000000000000000000000000000"
+	data := zero + " 00 " + zero + " 00 fe800000000000000000000000000001 00000258 00000001 00000000 00000003 eth0\n" +
+		zero + " 00 " + zero + " 00 " + zero + " 00000400 00000001 00000000 00000001 wg0\n" +
+		zero + " 00 " + zero + " 00 " + zero + " ffffffff 00000001 00000000 00200200 lo\n" +
+		"20010db8000000000000000000000000 40 " + zero + " 00 " + zero + " 00000100 00000001 00000000 00000001 eth0\nshort\n"
+	got := parseDefaultRoutes6(data)
+	want := []defRoute{{"eth0", "fe80::1", 600}, {"wg0", "", 1024}}
+	if !slices.Equal(got, want) {
+		t.Errorf("got %+v", got)
 	}
 }

@@ -120,6 +120,7 @@ flags:
 	} else {
 		nopts := nic.DefaultOptions()
 		nopts.Interval = 5 * time.Second
+		nopts.DefaultIfaces = doctor.DefaultIfaces()
 		nrep, err := nic.Run(ctx, nopts)
 		if err == nil {
 			err = b.AddJSON("nic.json", nrep)

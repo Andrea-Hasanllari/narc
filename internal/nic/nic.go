@@ -36,6 +36,7 @@ package nic
 import (
 	"fmt"
 	"io/fs"
+	"slices"
 	"sort"
 	"time"
 
@@ -134,6 +135,10 @@ type Link struct {
 	Duplex      string `json:"duplex,omitempty"`
 	DuplexKnown bool   `json:"-"`
 
+	// virtual: the kernel made it (a bridge, a veth, a bond), so there is no
+	// cable or port to blame for what happens to it.
+	virtual bool
+
 	Wireless bool     `json:"wireless,omitempty"`
 	Stats    Counters `json:"stats"`
 }
@@ -196,6 +201,11 @@ type Options struct {
 	// the same collector, pointed at a map of files instead of at sysfs. When
 	// nil, Root is opened with os.DirFS.
 	FS fs.FS
+
+	// DefaultIfaces are the interfaces with a default route, which is what makes
+	// a lost link an outage. nil means the caller doesn't know; empty means that
+	// there is none.
+	DefaultIfaces []string
 
 	// CriticalErrorRate: wire errors per received frame at or above this is
 	// broken rather than degraded. A healthy Ethernet link runs around 1e-12;
@@ -314,7 +324,7 @@ func (r *Report) Analyze(o Options) {
 	// Link state and negotiated speed are judged from the sample, not the
 	// delta: they are conditions, not rates.
 	for _, l := range r.Links {
-		r.judgeLinkState(l)
+		r.judgeLinkState(l, o)
 		r.judgeSpeed(l)
 	}
 
@@ -429,30 +439,55 @@ func (r *Report) judgeHostDrops(l Link, d Delta) {
 
 // judgeFlap reports a link that changed state while narc was watching. The
 // lifetime count is context only: a machine up for a year has legitimately seen
-// carrier changes, and alarming on that would fire everywhere.
+// carrier changes, and alarming on that would fire everywhere. One change is
+// not a flap: somebody plugged a cable in, or pulled one out.
 func (r *Report) judgeFlap(l Link, d Delta) {
 	if d.CarrierChanges == 0 {
 		return
 	}
-	r.add(Finding{
+	over := d.Over.Round(100 * time.Millisecond)
+	f := Finding{
 		Severity: Critical, Iface: l.Name, Kind: "link-flap",
-		Title: fmt.Sprintf("%s link flapped %s during a %s observation",
-			l.Name, words.Count(int(d.CarrierChanges), "time"), d.Over.Round(100*time.Millisecond)),
-		Detail: "the link went down and up while narc watched, which means it is doing so continuously. " +
+		Title: fmt.Sprintf("%s link is flapping — it changed state %s in %s",
+			l.Name, words.Count(int(d.CarrierChanges), "time"), over),
+		Detail: "the link went down and up while narc watched, which is unlikely to be the only time. " +
 			"Every flap resets the switch's MAC table entry and drops every session through it.",
 		Evidence: fmt.Sprintf("carrier_changes +%d in %s (%d since boot), carrier now %v",
-			d.CarrierChanges, d.Over.Round(100*time.Millisecond), l.CarrierChanges, l.Carrier),
+			d.CarrierChanges, over, l.CarrierChanges, l.Carrier),
 		Remedy: fmt.Sprintf("check %s's cable and both connectors for damage or vibration, then the "+
 			"transceiver, then the switch port. If it correlates with machinery starting, treat it as "+
 			"an EMI or bonding problem, not a network one", l.Name),
-	})
+	}
+	switch {
+	case d.CarrierChanges == 1:
+		now := "lost its link"
+		if l.Carrier {
+			now = "got its link"
+		}
+		f.Severity, f.Kind = Info, "link-change"
+		f.Title = fmt.Sprintf("%s %s while narc watched", l.Name, now)
+		f.Detail = "one change is what plugging or unplugging a cable looks like."
+		f.Remedy = fmt.Sprintf("nothing if that was you; otherwise watch it for longer: narc nic --interval 60s (%s)", l.Name)
+	case l.virtual:
+		f.Severity = Warning
+		f.Detail = "a virtual interface has a link while something is attached to it, so whatever is attached keeps coming and going."
+		f.Remedy = fmt.Sprintf("see what is attached: ip -d link show %s; then look for a container or VM that keeps restarting", l.Name)
+	case l.Wireless:
+		f.Detail = "the radio lost its access point and found it again while narc watched. Every time, the sessions through it stall or drop."
+		f.Remedy = "check the signal and the access point: narc doctor judges both"
+	}
+	r.add(f)
 }
 
 // judgeLinkState turns "up with no cable" into a finding — but only when the
 // interface has carried traffic before. An admin-up port that has never seen a
 // frame is an unused port, which is the normal state of the spare NICs in most
 // machines, and reporting those would bury the one that matters.
-func (r *Report) judgeLinkState(l Link) {
+//
+// A lost link is an outage when the host's way out goes through it. Otherwise
+// two things look the same, a fault and a laptop that was undocked, and narc
+// says both (F108).
+func (r *Report) judgeLinkState(l Link, o Options) {
 	if !l.AdminUp || l.Carrier {
 		return
 	}
@@ -466,15 +501,41 @@ func (r *Report) judgeLinkState(l Link) {
 		})
 		return
 	}
-	r.add(Finding{
-		Severity: Critical, Iface: l.Name, Kind: "link-down",
-		Title:  fmt.Sprintf("%s is up but has no link — it was working and now isn't", l.Name),
-		Detail: "the interface is administratively up and has carried traffic since boot, so this is a link that was lost rather than a port nobody uses.",
-		Evidence: fmt.Sprintf("admin_up=true carrier=false oper=%s rx_packets=%d carrier_changes=%d",
-			l.OperState, l.Stats.RxPackets, l.CarrierChanges),
-		Remedy: fmt.Sprintf("follow the cable from %s: unplugged or damaged cable, dead switch port, or the "+
-			"device at the far end is powered off", l.Name),
-	})
+	wayOut := slices.Contains(o.DefaultIfaces, l.Name)
+	noWayOut := o.DefaultIfaces != nil && len(o.DefaultIfaces) == 0
+	f := Finding{
+		Severity: Warning, Iface: l.Name, Kind: "link-down",
+		Title:  fmt.Sprintf("%s is up but has no link, and it had one before", l.Name),
+		Detail: "the interface has carried traffic since boot, so this is a link that was lost rather than a port nobody uses.",
+		Evidence: fmt.Sprintf("admin_up=true carrier=false oper=%s rx_packets=%d carrier_changes=%d default_route=%v",
+			l.OperState, l.Stats.RxPackets, l.CarrierChanges, wayOut),
+		Remedy: fmt.Sprintf("if you did not unplug it, follow the cable from %s: a damaged cable, a dead switch port, or "+
+			"the device at the far end is powered off", l.Name),
+	}
+	switch {
+	case l.virtual && wayOut:
+		f.Severity = Critical
+		f.Detail = "this host's default route goes through it, and nothing that is attached to it has a link."
+		f.Remedy = fmt.Sprintf("see what should be attached and is down: ip -d link show %s; for a bridge or a bond also: ip link show master %s", l.Name, l.Name)
+	case l.virtual:
+		f.Severity = Info
+		f.Detail = "normal for a virtual interface with nothing attached to it: a bridge whose containers are stopped, for example."
+		f.Remedy = fmt.Sprintf("nothing, unless something should be attached: ip -d link show %s", l.Name)
+	case l.Wireless && (wayOut || noWayOut):
+		f.Severity = Critical
+		f.Remedy = "the radio is not connected to an access point: nmcli device wifi list, then connect; narc doctor judges the signal"
+	case l.Wireless:
+		f.Severity = Info
+		f.Detail = "the radio is on and not connected to an access point, and this host's traffic goes another way."
+		f.Remedy = "nothing, unless this host should be on Wi-Fi"
+	case wayOut:
+		f.Severity = Critical
+		f.Detail += " This host's default route goes through it."
+	case noWayOut:
+		f.Severity = Critical
+		f.Detail += " This host has no default route left, which fits."
+	}
+	r.add(f)
 }
 
 // judgeSpeed reports a slow negotiation as a note, never worse. narc cannot

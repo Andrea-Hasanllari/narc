@@ -102,6 +102,10 @@ func Collect(o Options) (Sample, error) {
 		if _, err := fs.Stat(fsys, dir+"/wireless"); err == nil {
 			l.Wireless = true
 		}
+		// Hardware, USB and virtio included, links to its device here.
+		if _, err := fs.Stat(fsys, dir+"/device"); err != nil {
+			l.virtual = true
+		}
 		if typ != arphrdEther && typ != arphrdLoopback && !o.All {
 			// Tunnels, bridges and the like have counters but no physical layer;
 			// judging them for CRC errors is meaningless.

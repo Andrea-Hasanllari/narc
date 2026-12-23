@@ -53,7 +53,7 @@ healthy)
   ;;
 
 flap)
-  echo "== link flapping while narc watches: CRITICAL, exit 2"
+  echo "== link flapping while narc watches: WARNING, exit 1 (on real hardware it is CRITICAL)"
   # The flap has to land *inside* the sampling window, which is why narc gets a
   # 3s interval and the toggle happens a second in.
   stage "( sleep 1; ip link set veth1 down; sleep 0.3; ip link set veth1 up ) &
@@ -62,10 +62,11 @@ flap)
   ;;
 
 lost)
-  echo "== a link that carried traffic and then went down: CRITICAL, exit 2"
+  echo "== the default route's link carried traffic and then went down: CRITICAL, exit 2"
   # The ping matters: the finding turns on whether the interface has ever
   # carried a frame, which is what separates a dead link from an unused port.
-  stage "ping -c 3 -W 1 10.9.9.2 >/dev/null 2>&1 || true
+  stage "ip route add default via 10.9.9.2 dev veth0
+         ping -c 3 -W 1 10.9.9.2 >/dev/null 2>&1 || true
          ip link set veth1 down
          sleep 0.3
          '$NARC' nic --interval 1s; echo \"exit=\$?\""
