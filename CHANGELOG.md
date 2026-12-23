@@ -120,6 +120,10 @@ may still change; anything that would break a script is called out explicitly.
   red flags". A paused replay and a lag over `--repl-lag` are now flagged, and a standby
   with no connection to its primary is listed under "not checked". A standby that feeds
   another standby made `narc db` fail; it no longer does.
+- **A replica that has caught up is no longer flagged as lagging.** PostgreSQL goes on
+  showing the last lag it measured, so one that had just recovered read `lagging 35s`
+  with 0 bytes to go, and `narc db` exited 1. `lag_time_ns` is now 0 once a replica has
+  everything.
 - **`narc conns` exits by what it found**, like `doctor`: 0, 1, or 2 for a socket leak, a
   peer that can't be reached or one that has gone away. **Can break a script:** it used to
   exit 0 over any red flag, `--json` included.

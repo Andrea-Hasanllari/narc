@@ -125,7 +125,7 @@ type ReplicaState struct {
 	App      string        `json:"app,omitempty"`
 	State    string        `json:"state,omitempty"` // streaming | catchup | ...
 	LagBytes int64         `json:"lag_bytes"`       // WAL bytes the replica is behind
-	LagTime  time.Duration `json:"lag_time_ns"`     // replay lag in time, if known
+	LagTime  time.Duration `json:"lag_time_ns"`     // replay lag in time, if known; 0 once caught up
 }
 
 // PreparedXact is an open two-phase-commit transaction. Old ones are usually

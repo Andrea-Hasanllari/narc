@@ -65,3 +65,22 @@ func TestStandbyReportsItsOwnReplay(t *testing.T) {
 		}
 	}
 }
+
+// F87: a replica that had just caught up was flagged with the lag it used to have.
+func TestReplicaThatCaughtUpIsNotLagging(t *testing.T) {
+	p := &pgCollector{opts: DefaultOptions()}
+	for _, tc := range []struct {
+		name   string
+		behind int64
+		flags  int
+	}{
+		{"caught up", 0, 0},
+		{"still behind", 1, 1},
+	} {
+		r := &Report{Replicas: []ReplicaState{{App: "b", LagBytes: tc.behind, LagTime: lagNow(tc.behind, 35*time.Second)}}}
+		p.flag(r)
+		if len(r.Flags) != tc.flags {
+			t.Errorf("%s: flags %q, want %d", tc.name, r.Flags, tc.flags)
+		}
+	}
+}

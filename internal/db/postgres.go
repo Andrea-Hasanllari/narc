@@ -399,7 +399,7 @@ func (p *pgCollector) collectReplication(ctx context.Context, r *Report) error {
 			masked++
 			continue
 		}
-		rep.LagTime = time.Duration(lagTime * float64(time.Second))
+		rep.LagTime = lagNow(rep.LagBytes, time.Duration(lagTime*float64(time.Second)))
 		r.Replicas = append(r.Replicas, rep)
 	}
 	if masked > 0 {
@@ -413,6 +413,16 @@ func (p *pgCollector) collectReplication(ctx context.Context, r *Report) error {
 		r.NotChecked = append(r.NotChecked, refused("replication", err, ""))
 	}
 	return nil
+}
+
+// lagNow drops a lag the replica has already made up. replay_lag is the last one
+// PostgreSQL measured, and it stays on show for a while after the replica has
+// everything: one that had just caught up read "lagging 35s", 0 bytes behind (F87).
+func lagNow(behind int64, measured time.Duration) time.Duration {
+	if behind <= 0 {
+		return 0
+	}
+	return measured
 }
 
 // flagSession sets per-session anomaly flags.
