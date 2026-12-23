@@ -177,6 +177,9 @@ from source before it.
 - **A receiver that doesn't say what it has replayed is no longer judged by it.** A healthy
   `pg_receivewal` was flagged as lagging. Its lag is now what it has not received yet,
   and whether it saved or applied the rest is listed under "not checked".
+- **A gateway that ignores ping is not a dead one.** Without direct internet behind it (a
+  lab, a plant, a proxy) `narc doctor` called it CRITICAL. If it answers ARP it is there,
+  and what narc reports is what it could not reach beyond it.
 - **An IPv6-only host is not a broken one.** `narc doctor` read the IPv4 routes only and
   called such a host CRITICAL, "no default route". It now tests the IPv6 way out.
 - **A lost link is judged by what depends on it.** `narc nic`, and so `doctor`, called every

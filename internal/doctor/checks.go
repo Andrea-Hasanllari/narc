@@ -296,6 +296,9 @@ func checkGateway(ctx context.Context, r *Report, _ Options) {
 			f.gate = gateUnknown
 		default:
 			f.gate = gateSilent
+			if _, there := scan.AnsweredARP(r.Gateway, arpFresh); there {
+				f.gate = gateNoPing
+			}
 		}
 	} else {
 		r.skip("gateway check: %v", err)

@@ -28,6 +28,10 @@ var (
 
 const upstreamTimeout = 1500 * time.Millisecond
 
+// arpFresh is how old the gateway's last ARP answer may be to count. The kernel
+// asks again only every 15 to 45 seconds while an entry is in use.
+const arpFresh = 45 * time.Second
+
 // reach is one family's result.
 type reach struct {
 	tried bool          // the family was probed (for IPv6: the host has a route)
@@ -82,8 +86,9 @@ const (
 	gateUnknown gateState = iota // narc could not ask (no ICMP here)
 	gateUp
 	gateSilent
-	gateNo4  // no IPv4 default route at all; IPv6 has one
-	gateNone // a default with no next hop (`default dev wg0`, tun, PPP, on-link): nothing to ping
+	gateNoPing // it answered ARP, so it is there, but not the ping
+	gateNo4    // no IPv4 default route at all; IPv6 has one
+	gateNone   // a default with no next hop (`default dev wg0`, tun, PPP, on-link): nothing to ping
 )
 
 // upstreamFacts is everything judgeUpstream needs; gathering is kept apart so
@@ -114,6 +119,11 @@ func judgeUpstream(f upstreamFacts) (findings []Finding, oks []string, skips []s
 		if !f.v4.ok {
 			skips = append(skips, fmt.Sprintf("gateway %s: narc can't send ICMP here, so an unanswered probe means nothing (`narc caps`)", f.gateway))
 		}
+	case gateNoPing:
+		// Many routers ignore ping. Whatever is wrong is beyond this one, and
+		// it was CRITICAL "gateway is not answering" on every network without
+		// direct internet (F120).
+		oks = append(oks, fmt.Sprintf("gateway %s is there (it answers ARP) and ignores ping", f.gateway))
 	case gateSilent:
 		switch {
 		case f.v4.ok:
@@ -156,7 +166,9 @@ func judgeUpstream(f upstreamFacts) (findings []Finding, oks []string, skips []s
 		).WithDetail("%s did not answer on tcp/443 in %s", strings.Join(upstream4, ", "), upstreamTimeout))
 	case f.v4.tried:
 		title := "nothing beyond the gateway answers — the LAN is fine, the uplink is not"
-		if f.gate != gateUp {
+		if f.gate == gateNoPing {
+			title = "nothing beyond the gateway answers"
+		} else if f.gate != gateUp {
 			title = "nothing beyond this host's network answers"
 		}
 		sev, remedy := Warning, "check the router's WAN/uplink status, then the ISP; `narc path 1.1.1.1` shows where packets stop"

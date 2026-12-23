@@ -182,6 +182,10 @@ func TestJudgeUpstream(t *testing.T) {
 		{"gateway ignores ping, traffic flows", func(f *upstreamFacts) { f.gate, f.v4 = gateSilent, up }, nil, nil, "ignores ping"},
 		{"gateway down and nothing beyond", func(f *upstreamFacts) { f.gate, f.v4 = gateSilent, down },
 			[]string{"is not answering ICMP"}, []Severity{Critical}, ""},
+		{"gateway ignores ping but answers ARP, nothing beyond", func(f *upstreamFacts) { f.gate, f.v4 = gateNoPing, down },
+			[]string{"nothing beyond the gateway answers"}, []Severity{Warning}, "answers ARP"},
+		{"the same behind a proxy", func(f *upstreamFacts) { f.gate, f.v4, f.proxy = gateNoPing, down, "HTTPS_PROXY" },
+			[]string{"nothing beyond the gateway answers"}, []Severity{Info}, "answers ARP"},
 		// IPv6 leaves through another router: it does not vouch for this one.
 		{"IPv4 down, IPv6 up", func(f *upstreamFacts) { f.gate, f.v4, f.v6 = gateSilent, down, v6up },
 			[]string{"IPv4 is down at the gateway"}, []Severity{Warning}, ""},
