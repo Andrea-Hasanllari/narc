@@ -49,6 +49,9 @@ func TestRedactAddresses(t *testing.T) {
 		{"v6 loopback", "::1", "::1"},
 		{"v6 link-local", "fe80::1", "fe80::1"},
 		{"v6 unique-local", "fd00::5", "fd00::5"},
+		// Made from the MAC 00:00:5e:00:53:01, and holds all of it.
+		{"v6 link-local with a MAC inside", "fe80::200:5eff:fe00:5301", "fe80::200:5eff:fexx:xxxx"},
+		{"v6 unique-local with a MAC inside", "fd00::200:5eff:fe00:5301%a0", "fd00::200:5eff:fexx:xxxx%a0"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -167,7 +170,8 @@ func TestWriteProducesReadableArchive(t *testing.T) {
 		t.Fatal(err)
 	}
 	b.AddText("summary.md", "# hello\n")
-	b.Unknown("subnet inventory", "no sweep was run", "narc subnet <CIDR>")
+	b.Unknown("subnet inventory", "no sweep of 203.0.113.0/24 was run", "narc subnet <CIDR>")
+	b.Ran("db", "", 0, errors.New("postgres://u:hunter2@198.51.100.7/x from 00:00:5e:00:53:01"))
 
 	var buf bytes.Buffer
 	if err := b.Write(&buf); err != nil {
@@ -208,7 +212,16 @@ func TestWriteProducesReadableArchive(t *testing.T) {
 	if m.NarcVersion != "v1.2.3" {
 		t.Errorf("version = %q", m.NarcVersion)
 	}
-	if len(m.Unknowns) != 1 {
+	// The manifest leaves the site with the rest (F116).
+	for _, secret := range []string{"203.0.113", "198.51.100", "hunter2", "00:53:01"} {
+		if strings.Contains(found["narc-bundle/manifest.json"], secret) {
+			t.Errorf("the manifest still holds %q", secret)
+		}
+	}
+	if m.Unknowns[0].Fix != "narc subnet <CIDR>" {
+		t.Errorf("masking changed the fix: %q", m.Unknowns[0].Fix)
+	}
+	if len(m.Unknowns) != 2 {
 		t.Errorf("manifest lost the unknowns: %+v", m.Unknowns)
 	}
 	if !strings.Contains(m.Redaction, "masked") {

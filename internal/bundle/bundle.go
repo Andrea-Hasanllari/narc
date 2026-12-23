@@ -181,6 +181,9 @@ func (b *Builder) Ran(name, fileName string, took time.Duration, err error) {
 // listing the archive.
 func (b *Builder) Write(w io.Writer) error {
 	b.Manifest.Elapsed = time.Since(b.Manifest.CollectedAt)
+	if err := b.maskManifest(); err != nil {
+		return err
+	}
 	if b.redact {
 		b.Manifest.Redaction += fmt.Sprintf(" [masked %s, %s, %s]",
 			words.Count(b.counts.addrs, "address", "addresses"), words.Count(b.counts.macs, "MAC"),
@@ -214,6 +217,27 @@ func (b *Builder) Write(w io.Writer) error {
 		return err
 	}
 	return gz.Close()
+}
+
+// maskManifest gives the manifest the pass every other file had on its way in.
+// Its reasons and errors quote the same addresses. It runs before the counts are
+// written, so that they include it.
+func (b *Builder) maskManifest() error {
+	raw, err := json.Marshal(b.Manifest)
+	if err != nil {
+		return err
+	}
+	if b.redact {
+		raw = b.redactJSON(raw)
+	} else {
+		raw = b.redactCredentialsOnly(raw)
+	}
+	var masked Manifest
+	if err := json.Unmarshal(raw, &masked); err != nil {
+		return fmt.Errorf("masking the manifest: %w", err)
+	}
+	b.Manifest = masked
+	return nil
 }
 
 // ---- redaction ----------------------------------------------------------
@@ -283,8 +307,19 @@ func (b *Builder) redactString(s string) string {
 	})
 	s = ipv6Pattern.ReplaceAllStringFunc(s, func(m string) string {
 		ip := net.ParseIP(m)
-		if ip == nil || ip.To4() != nil || keepAddr(ip) {
+		if ip == nil || ip.To4() != nil {
 			return m // not an address, or an IPv4 one the next pass handles
+		}
+		if keepAddr(ip) {
+			if ip[11] != 0xff || ip[12] != 0xfe {
+				return m
+			}
+			// The host half was made from the MAC, and the pass above did not
+			// see it there. Same rule: the vendor stays, the device goes.
+			b.counts.macs++
+			h := strings.Split(ip.String(), ":")
+			h[len(h)-2], h[len(h)-1] = "fexx", "xxxx"
+			return strings.Join(h, ":")
 		}
 		b.counts.addrs++
 		// Two hextets is enough to tell destinations apart and to recognise a

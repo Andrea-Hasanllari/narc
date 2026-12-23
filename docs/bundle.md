@@ -47,7 +47,7 @@ identifies:
 | Kept | Masked |
 |---|---|
 | private, CGNAT and link-local addresses (they describe the fault and identify nothing outside the site) | public IPv4 → `35.190.x.x`, public IPv6 → `2001:db8:x` |
-| internal hostnames | the device half of every MAC — the OUI stays, because the vendor is diagnostic |
+| internal hostnames | the device half of every MAC, also inside an IPv6 address made from one — the OUI stays, because the vendor is diagnostic |
 | subnet masks, which are not addresses | — |
 
 Credentials are stripped **either way**: `--no-redact` is a decision about site

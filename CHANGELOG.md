@@ -120,6 +120,9 @@ from source before it.
   starts with `-` as an option, and `-oProxyCommand=…` runs a command on your own machine.
   `--ssh-timeout` now also ends an ssh whose proxy command hangs, and narc stops reading a
   host that sends more than 64 MB.
+- **`narc bundle` masks its manifest too.** Reasons and errors in `manifest.json` kept
+  public addresses while the file said `redacted: true`. An IPv6 address made from a MAC
+  loses the device half, like the MAC itself.
 
 ### Fixed
 
