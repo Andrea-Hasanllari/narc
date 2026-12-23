@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/go-sql-driver/mysql"
+
+	"github.com/Andrea-Hasanllari/narc/internal/words"
 )
 
 // myCollector reads MySQL/MariaDB's information_schema, performance_schema and
@@ -383,11 +385,11 @@ func (m *myCollector) flag(r *Report) {
 		r.Flags = append(r.Flags, fmt.Sprintf("%d idle-in-transaction", idle))
 	}
 	if long > 0 {
-		r.Flags = append(r.Flags, fmt.Sprintf("%d long-running quer%s", long, plural(long, "y", "ies")))
+		r.Flags = append(r.Flags, words.Count(long, "long-running query", "long-running queries"))
 	}
 	r.flagBlocking()
 	if len(r.Prepared) > 0 {
-		r.Flags = append(r.Flags, fmt.Sprintf("%d prepared XA xact%s", len(r.Prepared), plural(len(r.Prepared), "", "s")))
+		r.Flags = append(r.Flags, words.Count(len(r.Prepared), "prepared XA xact"))
 	}
 	for _, rep := range r.Replicas {
 		if rep.LagTime >= m.opts.ReplLagThreshold {

@@ -105,7 +105,7 @@ flags:
 	}
 
 	fmt.Printf("%s %s %s   %s\n", dTitle.Render("narc"), dDim.Render("· log ·"), dCyan.Render(cidr),
-		dDim.Render(count(len(hist), "sweep")+" stored"))
+		dDim.Render(words.Count(len(hist), "sweep")+" stored"))
 	fmt.Println()
 	for _, row := range out {
 		when := row.Time.Format("2006-01-02 15:04:05")
@@ -115,12 +115,12 @@ flags:
 			fmt.Printf("%s %s  %s\n", when, age, dYellow.Render("unreadable: "+row.Err))
 			continue
 		case row.First:
-			fmt.Printf("%s %s  %s  %s\n", when, age, dDim.Render(count(row.Hosts, "host")),
+			fmt.Printf("%s %s  %s  %s\n", when, age, dDim.Render(words.Count(row.Hosts, "host")),
 				dDim.Render("· oldest stored sweep, nothing to compare against"))
 			continue
 		}
 		fmt.Printf("%s %s  %s  %s\n", when, age,
-			dDim.Render(count(row.Hosts, "host")), changeBadge(row.New, row.Gone, row.Changed))
+			dDim.Render(words.Count(row.Hosts, "host")), changeBadge(row.New, row.Gone, row.Changed))
 		if *full {
 			for _, d := range row.Deltas {
 				printDelta(d, "      ")

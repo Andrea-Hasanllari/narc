@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/Andrea-Hasanllari/narc/internal/jsonout"
 	"net"
 	"os"
 	"path/filepath"
@@ -15,7 +14,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Andrea-Hasanllari/narc/internal/jsonout"
 	"github.com/Andrea-Hasanllari/narc/internal/scan"
+	"github.com/Andrea-Hasanllari/narc/internal/words"
 )
 
 // Snapshot is one stored sweep.
@@ -567,8 +568,8 @@ func Resolve(cidr, sel string) (Entry, error) {
 	// A bare integer is an index into the history.
 	if n, err := strconv.Atoi(sel); err == nil {
 		if n < 0 || n >= len(hist) {
-			return Entry{}, fmt.Errorf("%s has %d snapshot%s, so index %d doesn't exist (0 is the newest)",
-				cidr, len(hist), plural(len(hist)), n)
+			return Entry{}, fmt.Errorf("%s has %s, so index %d doesn't exist (0 is the newest)",
+				cidr, words.Count(len(hist), "snapshot"), n)
 		}
 		return hist[n], nil
 	}
@@ -608,13 +609,6 @@ func stampList(hist []Entry, max int) []string {
 		out = append(out, e.Time.Format("2006-01-02 15:04:05"))
 	}
 	return out
-}
-
-func plural(n int) string {
-	if n == 1 {
-		return ""
-	}
-	return "s"
 }
 
 // Delta is one host's difference between two snapshots.

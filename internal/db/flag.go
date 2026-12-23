@@ -1,6 +1,10 @@
 package db
 
-import "fmt"
+import (
+	"fmt"
+
+	"github.com/Andrea-Hasanllari/narc/internal/words"
+)
 
 // flag adds a red flag that has a remedy of its own. The others are about
 // sessions, and Remedy knows what to do with those.
@@ -31,8 +35,8 @@ func (r *Report) blockingFlag() string {
 			}
 		}
 	}
-	return fmt.Sprintf("%d blocking edge%s (%d session%s waiting)",
-		len(r.Blocking), plural(len(r.Blocking), "", "s"), waiting, plural(waiting, "", "s"))
+	return fmt.Sprintf("%s (%s waiting)",
+		words.Count(len(r.Blocking), "blocking edge"), words.Count(waiting, "session"))
 }
 
 // Blocks reports whether this flag is the lock queue: queries stopped right now,

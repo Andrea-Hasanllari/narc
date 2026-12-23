@@ -11,6 +11,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 
 	"github.com/Andrea-Hasanllari/narc/internal/doctor"
+	"github.com/Andrea-Hasanllari/narc/internal/words"
 )
 
 // ExitError carries a specific shell exit status up to main. `narc doctor` uses
@@ -191,10 +192,10 @@ func summaryLine(crit, warn, info int) string {
 		parts = append(parts, dRed.Render(fmt.Sprintf("%d critical", crit)))
 	}
 	if warn > 0 {
-		parts = append(parts, dWarning.Render(fmt.Sprintf("%d warning%s", warn, plural(warn))))
+		parts = append(parts, dWarning.Render(words.Count(warn, "warning")))
 	}
 	if info > 0 {
-		parts = append(parts, dInfo.Render(fmt.Sprintf("%d note%s", info, plural(info))))
+		parts = append(parts, dInfo.Render(words.Count(info, "note")))
 	}
 	lead := dRed.Render("⚠")
 	if crit == 0 && warn == 0 {
@@ -203,13 +204,6 @@ func summaryLine(crit, warn, info int) string {
 		lead = dWarning.Render("⚠")
 	}
 	return lead + " " + strings.Join(parts, dDim.Render("  ·  "))
-}
-
-func plural(n int) string {
-	if n == 1 {
-		return ""
-	}
-	return "s"
 }
 
 func severityBadge(s doctor.Severity) string {

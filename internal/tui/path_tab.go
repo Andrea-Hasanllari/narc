@@ -333,10 +333,10 @@ func (m *PathModel) render() string {
 		}
 		last, avg, worst := "—", "—", "—"
 		if s, ok := ph.hist.last(); ok && s.Up {
-			last = fmtRTT(s.RTT)
+			last = rttString(s.RTT, 0)
 		}
 		if ph.n > 0 {
-			avg, worst = fmtRTT(ph.sum/time.Duration(ph.n)), fmtRTT(ph.worst)
+			avg, worst = rttString(ph.sum/time.Duration(ph.n), 0), rttString(ph.worst, 0)
 		}
 		row := "  " + pad(fmt.Sprint(ttl), 3) + " " + pad(host, hostW) + " " + lossStr + " " +
 			pad(last, 9) + " " + pad(avg, 9) + " " + pad(worst, 9)
@@ -398,16 +398,6 @@ func (m *PathModel) render() string {
 	}
 	b.WriteString("\n" + cDim.Render("  e change target   m re-measure MTU"))
 	return b.String()
-}
-
-func fmtRTT(d time.Duration) string {
-	switch {
-	case d < time.Millisecond:
-		return fmt.Sprintf("%dµs", d.Microseconds())
-	case d < 10*time.Millisecond:
-		return fmt.Sprintf("%.1fms", float64(d)/float64(time.Millisecond))
-	}
-	return fmt.Sprintf("%.0fms", float64(d)/float64(time.Millisecond))
 }
 
 // hopCell is a hop's HOST cell: "name (address)" when it fits, else the

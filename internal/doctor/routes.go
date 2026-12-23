@@ -25,9 +25,6 @@ import (
 // real connection would, policy rules included. wg-quick and Tailscale route
 // through their own tables, which /proc/net/route does not show at all.
 
-// sysNet is where interface attributes are read; tests point it elsewhere.
-var sysNet = "/sys/class/net"
-
 // defRoute is one default route from the main table.
 type defRoute struct {
 	iface, gw string

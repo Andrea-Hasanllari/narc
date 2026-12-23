@@ -186,8 +186,6 @@ func open(ctx context.Context, engine Engine, conn string, opts Options) (Collec
 		return openMySQL(ctx, conn, opts)
 	case MSSQL:
 		return openMSSQL(ctx, conn, opts)
-	case Oracle:
-		return openStub(engine), nil
 	default:
 		return nil, fmt.Errorf("unsupported engine %q", engine)
 	}

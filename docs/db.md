@@ -7,7 +7,7 @@ transactions, and replication lag — as one report with a red-flag summary.
 **Read-only:** narc inspects, it never kills a session or cancels a query.
 
 Engines: **Postgres** (`pg`), **MySQL/MariaDB** (`mysql`), **MSSQL/SQL Server** (`mssql`).
-Oracle is stubbed. The connection string is driver-native; MySQL also accepts a
+Oracle is not supported. The connection string is driver-native; MySQL also accepts a
 bare DSN and MSSQL an ADO `key=value` string.
 
 ## Giving narc the connection string

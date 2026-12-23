@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/Andrea-Hasanllari/narc/internal/db"
+	"github.com/Andrea-Hasanllari/narc/internal/words"
 )
 
 // db panel columns
@@ -132,7 +133,7 @@ func (m *DBModel) dbFlagLine() string {
 		counts += fmt.Sprintf(" · %d blocking", n)
 	}
 	if n := m.report.MomentaryWaits; n > 0 {
-		counts += fmt.Sprintf(" · %d brief lock wait%s", n, plural(n))
+		counts += " · " + words.Count(n, "brief lock wait")
 	}
 	if n := len(m.report.Prepared); n > 0 {
 		counts += fmt.Sprintf(" · %d prepared", n)

@@ -31,14 +31,14 @@ check_build() { go build ./...; }
 check_darwin()  { GOOS=darwin go build ./...; }
 check_windows() { GOOS=windows go build ./...; }
 
-# A /proc read compiles on every OS and only fails at runtime, so the compiler
-# cannot catch it. Matching '"/proc' — a string literal that starts there —
+# A /proc or /sys read compiles on every OS and only fails at runtime, so the compiler
+# cannot catch it. Matching '"/proc/' and '"/sys/' — a string literal that starts there —
 # finds real path usage and ignores prose in comments. *_linux_test.go is exempt
 # for the reason *_linux.go is: Go never compiles it elsewhere.
 check_proc() {
   local bad
-  bad=$(go_files | grep -vE '_linux(_test)?\.go$' | xargs -r grep -n '"/proc')
-  [ -z "$bad" ] || { echo "$bad"; echo "/proc path outside a *_linux.go file — see PORTING.md"; return 1; }
+  bad=$(go_files | grep -vE '_linux(_test)?\.go$' | xargs -r grep -nE '"/(proc|sys)/' | grep -vE ':[0-9]+:[[:space:]]*//')
+  [ -z "$bad" ] || { echo "$bad"; echo "/proc or /sys path outside a *_linux.go file — see PORTING.md"; return 1; }
 }
 
 check_shell() {

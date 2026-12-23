@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/Andrea-Hasanllari/narc/internal/words"
 )
 
 // pgCollector reads PostgreSQL's statistics views over a single connection.
@@ -405,7 +407,7 @@ func (p *pgCollector) collectReplication(ctx context.Context, r *Report) error {
 	}
 	if masked > 0 {
 		r.NotChecked = append(r.NotChecked, Gap{
-			What: fmt.Sprintf("how far behind %d replica%s %s", masked, plural(masked, "", "s"), plural(masked, "is", "are")),
+			What: fmt.Sprintf("how far behind %s %s", words.Count(masked, "replica"), words.Noun(masked, "is", "are")),
 			Why:  "PostgreSQL hides it from " + p.user,
 			Fix:  p.grantMonitor(),
 		})
@@ -473,7 +475,7 @@ func (p *pgCollector) flag(r *Report) {
 		r.Flags = append(r.Flags, fmt.Sprintf("%d idle-in-transaction", idle))
 	}
 	if long > 0 {
-		r.Flags = append(r.Flags, fmt.Sprintf("%d long-running quer%s", long, plural(long, "y", "ies")))
+		r.Flags = append(r.Flags, words.Count(long, "long-running query", "long-running queries"))
 	}
 	r.flagBlocking()
 	var orphans int
@@ -483,7 +485,7 @@ func (p *pgCollector) flag(r *Report) {
 		}
 	}
 	if orphans > 0 {
-		r.Flags = append(r.Flags, fmt.Sprintf("%d stale prepared (2PC) xact%s", orphans, plural(orphans, "", "s")))
+		r.Flags = append(r.Flags, words.Count(orphans, "stale prepared (2PC) xact"))
 	}
 	for _, rep := range r.Replicas {
 		if rep.LagTime >= p.opts.ReplLagThreshold {
@@ -501,11 +503,4 @@ func repName(r ReplicaState) string {
 		return r.Client
 	}
 	return "(unknown)"
-}
-
-func plural(n int, one, many string) string {
-	if n == 1 {
-		return one
-	}
-	return many
 }

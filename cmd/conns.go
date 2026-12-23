@@ -17,6 +17,7 @@ import (
 
 	"github.com/Andrea-Hasanllari/narc/internal/conns"
 	"github.com/Andrea-Hasanllari/narc/internal/tui"
+	"github.com/Andrea-Hasanllari/narc/internal/words"
 )
 
 // Conns implements `narc conns`: a read-only socket/connection inspector that
@@ -174,7 +175,7 @@ func printConns(r *conns.Report, flaggedOnly, all bool) {
 			printConnsSummary(r)
 		}
 		if flaggedN > 0 {
-			fmt.Printf("\n%d flagged socket%s:\n", flaggedN, plural(flaggedN))
+			fmt.Printf("\n%s:\n", words.Count(flaggedN, "flagged socket"))
 			printSocketTable(r.Sockets, true)
 		}
 		printPressure(r)

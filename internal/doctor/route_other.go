@@ -23,3 +23,6 @@ func RouteSupport() (bool, string) {
 	return false, "no routing-table reader for " + runtime.GOOS +
 		" (Linux reads /proc/net/route — see PORTING.md)"
 }
+
+// sysNet is a Linux path; without it nothing is said about an interface.
+var sysNet = ""

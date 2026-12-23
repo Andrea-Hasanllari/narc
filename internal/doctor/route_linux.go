@@ -146,3 +146,6 @@ func parseOnLink4(data, iface string) []string {
 	}
 	return out
 }
+
+// sysNet is where interface attributes are read; tests point it elsewhere.
+var sysNet = "/sys/class/net"

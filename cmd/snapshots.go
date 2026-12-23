@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Andrea-Hasanllari/narc/internal/snapshot"
+	"github.com/Andrea-Hasanllari/narc/internal/words"
 )
 
 // Snapshots implements `narc snapshots`: see, bound, and delete what narc has
@@ -93,7 +94,7 @@ func snapshotsList(args []string) error {
 			age(time.Since(e.Time)), e.Hosts, bytesH(e.Size))
 	}
 	tw.Flush()
-	fmt.Printf("\n%s, %s\n", count(len(entries), "snapshot"), bytesH(total))
+	fmt.Printf("\n%s, %s\n", words.Count(len(entries), "snapshot"), bytesH(total))
 	return nil
 }
 
@@ -128,7 +129,7 @@ func snapshotsPrune(args []string) error {
 			fmt.Printf("would delete  %s  (%s, %s old)\n",
 				e.Path, bytesH(e.Size), age(time.Since(e.Time)))
 		}
-		fmt.Printf("\n%s, %s — re-run without --dry-run\n", count(len(doomed), "snapshot"), bytesH(freed))
+		fmt.Printf("\n%s, %s — re-run without --dry-run\n", words.Count(len(doomed), "snapshot"), bytesH(freed))
 		return nil
 	}
 
@@ -140,7 +141,7 @@ func snapshotsPrune(args []string) error {
 		fmt.Println("nothing to prune")
 		return nil
 	}
-	fmt.Printf("deleted %s, freed %s\n", count(removed, "snapshot"), bytesH(freed))
+	fmt.Printf("deleted %s, freed %s\n", words.Count(removed, "snapshot"), bytesH(freed))
 	return nil
 }
 
@@ -169,15 +170,8 @@ func snapshotsPurge(args []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("deleted %s, freed %s\n", count(removed, "file"), bytesH(freed))
+	fmt.Printf("deleted %s, freed %s\n", words.Count(removed, "file"), bytesH(freed))
 	return nil
-}
-
-// count renders "1 snapshot" / "4 snapshots" — "1 snapshots" reads like a bug
-// in the tool, which is not the impression a diagnostic wants to give. It
-// borrows doctor.go's plural suffix so there is one rule for both.
-func count(n int, noun string) string {
-	return fmt.Sprintf("%d %s%s", n, noun, plural(n))
 }
 
 // age renders a duration the way you read it off a listing: coarse, and never

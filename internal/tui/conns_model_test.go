@@ -21,14 +21,14 @@ func flagged(port int, flags ...string) conns.Socket {
 		State: "CLOSE_WAIT", Flags: flags}
 }
 
-func plain(port int) conns.Socket {
+func stripped(port int) conns.Socket {
 	return conns.Socket{Proto: "tcp", LocalAddr: "127.0.0.1", LocalPort: port,
 		State: "ESTABLISHED"}
 }
 
 func TestVisibleSocketsCachesAndReturnsSameResult(t *testing.T) {
 	m := NewConnsModel(nil, 0, 0)
-	m.report = report(plain(1), flagged(2, "close-wait-pileup"), plain(3))
+	m.report = report(stripped(1), flagged(2, "close-wait-pileup"), stripped(3))
 
 	first := m.visibleSockets()
 	if !m.visibleValid {
@@ -46,7 +46,7 @@ func TestVisibleSocketsCachesAndReturnsSameResult(t *testing.T) {
 
 func TestVisibleSocketsInvalidatedByNewReport(t *testing.T) {
 	m := NewConnsModel(nil, 0, 0)
-	m.report = report(plain(1))
+	m.report = report(stripped(1))
 	if n := m.visibleCount(); n != 1 {
 		t.Fatalf("visibleCount = %d, want 1", n)
 	}
@@ -54,7 +54,7 @@ func TestVisibleSocketsInvalidatedByNewReport(t *testing.T) {
 	// A refresh arriving through the real Update path must be reflected. This is
 	// the invalidation that matters most: a stale cache here would freeze the
 	// panel's contents while it kept claiming to be live.
-	m.Update(connsReportMsg{report: report(plain(1), plain(2), plain(3))})
+	m.Update(connsReportMsg{report: report(stripped(1), stripped(2), stripped(3))})
 	if n := m.visibleCount(); n != 3 {
 		t.Errorf("visibleCount after a new report = %d, want 3 (stale cache)", n)
 	}
@@ -62,7 +62,7 @@ func TestVisibleSocketsInvalidatedByNewReport(t *testing.T) {
 
 func TestVisibleSocketsInvalidatedByFlaggedToggle(t *testing.T) {
 	m := NewConnsModel(nil, 0, 0)
-	m.report = report(plain(1), flagged(2, "close-wait-pileup"), plain(3))
+	m.report = report(stripped(1), flagged(2, "close-wait-pileup"), stripped(3))
 
 	if n := m.visibleCount(); n != 3 {
 		t.Fatalf("visibleCount = %d, want 3", n)
@@ -82,7 +82,7 @@ func TestSetFlaggedOnlyInvalidates(t *testing.T) {
 	// SetFlaggedOnly is called before Init in the normal flow, but nothing
 	// guarantees that forever, so it invalidates too.
 	m := NewConnsModel(nil, 0, 0)
-	m.report = report(plain(1), flagged(2, "x"))
+	m.report = report(stripped(1), flagged(2, "x"))
 	_ = m.visibleSockets()
 	m.SetFlaggedOnly(true)
 	if n := m.visibleCount(); n != 1 {
@@ -104,7 +104,7 @@ func TestVisibleSocketsEmptyResultIsCached(t *testing.T) {
 	// An empty list is a legitimate answer, which is why validity is a separate
 	// flag rather than a nil check on the slice.
 	m := NewConnsModel(nil, 0, 0)
-	m.report = report(plain(1))
+	m.report = report(stripped(1))
 	m.SetFlaggedOnly(true)
 	if n := m.visibleCount(); n != 0 {
 		t.Fatalf("visibleCount = %d, want 0", n)
@@ -119,7 +119,7 @@ func TestVisibleSocketsEmptyResultIsCached(t *testing.T) {
 // the cursor and once to draw.
 func TestKeypressDoesNotRebuild(t *testing.T) {
 	m := NewConnsModel(nil, 0, 0)
-	m.report = report(plain(1), plain(2), plain(3), plain(4))
+	m.report = report(stripped(1), stripped(2), stripped(3), stripped(4))
 	before := m.visibleSockets()
 
 	for i := 0; i < 3; i++ {

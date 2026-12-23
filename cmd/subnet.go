@@ -21,6 +21,7 @@ import (
 	"github.com/Andrea-Hasanllari/narc/internal/scan"
 	"github.com/Andrea-Hasanllari/narc/internal/snapshot"
 	"github.com/Andrea-Hasanllari/narc/internal/tui"
+	"github.com/Andrea-Hasanllari/narc/internal/words"
 )
 
 // Subnet implements `narc subnet <CIDR>`: a live L2/L3 sweep dashboard.
@@ -267,8 +268,8 @@ func runBatch(cidr string, opts scan.Options, deadline time.Duration, record, as
 	if code == 0 {
 		return nil
 	}
-	fmt.Fprintf(os.Stderr, "narc: %s — output is partial (%d host%s found so far)\n",
-		reason, len(hosts), plural(len(hosts)))
+	fmt.Fprintf(os.Stderr, "narc: %s — output is partial (%s found so far)\n",
+		reason, words.Count(len(hosts), "host"))
 	return ExitError{Code: code}
 }
 
@@ -318,7 +319,7 @@ func printSweep(cidr string, hosts []scan.Host, prev *snapshot.Snapshot, partial
 	}
 	tw.Flush()
 
-	summary := fmt.Sprintf("%d host%s on %s", len(hosts), plural(len(hosts)), cidr)
+	summary := fmt.Sprintf("%s on %s", words.Count(len(hosts), "host"), cidr)
 	if prev == nil {
 		summary += " · no earlier sweep recorded to compare with"
 	}

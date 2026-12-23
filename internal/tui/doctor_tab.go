@@ -2,20 +2,21 @@ package tui
 
 import (
 	"context"
-	"github.com/charmbracelet/x/ansi"
-
 	"fmt"
-	"github.com/Andrea-Hasanllari/narc/internal/conns"
-	"github.com/Andrea-Hasanllari/narc/internal/scan"
-	"github.com/charmbracelet/lipgloss"
 	"net"
 	"sort"
 	"strings"
 	"time"
 
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/Andrea-Hasanllari/narc/internal/conns"
 	"github.com/Andrea-Hasanllari/narc/internal/doctor"
 	"github.com/Andrea-Hasanllari/narc/internal/path"
-	tea "github.com/charmbracelet/bubbletea"
+	"github.com/Andrea-Hasanllari/narc/internal/scan"
+	"github.com/Andrea-Hasanllari/narc/internal/words"
 )
 
 // DoctorModel is the app's home tab: `narc doctor`, re-run on a timer, with a
@@ -506,7 +507,7 @@ func topN(m map[string]int, n int) []kn {
 
 func (m *DoctorModel) eventLines(w int) []string {
 	if len(m.events) == 0 {
-		return []string{cDim.Render(fmt.Sprintf("nothing yet in %d run%s.", m.runs, plural(m.runs))),
+		return []string{cDim.Render(fmt.Sprintf("nothing yet in %s.", words.Count(m.runs, "run"))),
 			cDim.Render("leave this open: a fault that comes and goes"),
 			cDim.Render("leaves a line here when it appears and clears.")}
 	}
@@ -525,13 +526,6 @@ func (m *DoctorModel) eventLines(w int) []string {
 		out = append(out, when+st.Render("appeared ")+e.f.Title)
 	}
 	return out
-}
-
-func plural(n int) string {
-	if n == 1 {
-		return ""
-	}
-	return "s"
 }
 
 // wrapText breaks s at spaces into lines of at most w cells.

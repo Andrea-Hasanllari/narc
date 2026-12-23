@@ -9,6 +9,8 @@ import (
 	"time"
 
 	_ "github.com/microsoft/go-mssqldb"
+
+	"github.com/Andrea-Hasanllari/narc/internal/words"
 )
 
 // msCollector reads SQL Server's dynamic management views (DMVs) over a single
@@ -310,7 +312,7 @@ func (m *msCollector) flag(r *Report) {
 		r.Flags = append(r.Flags, fmt.Sprintf("%d idle-in-transaction", idle))
 	}
 	if long > 0 {
-		r.Flags = append(r.Flags, fmt.Sprintf("%d long-running quer%s", long, plural(long, "y", "ies")))
+		r.Flags = append(r.Flags, words.Count(long, "long-running query", "long-running queries"))
 	}
 	r.flagBlocking()
 	var orphans int
@@ -320,7 +322,7 @@ func (m *msCollector) flag(r *Report) {
 		}
 	}
 	if orphans > 0 {
-		r.Flags = append(r.Flags, fmt.Sprintf("%d in-doubt distributed xact%s", orphans, plural(orphans, "", "s")))
+		r.Flags = append(r.Flags, words.Count(orphans, "in-doubt distributed xact"))
 	}
 	for _, rep := range r.Replicas {
 		if rep.LagTime >= m.opts.ReplLagThreshold {

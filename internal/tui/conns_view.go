@@ -11,6 +11,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/Andrea-Hasanllari/narc/internal/conns"
+	"github.com/Andrea-Hasanllari/narc/internal/words"
 )
 
 // conns panel column widths
@@ -157,7 +158,7 @@ func (m *ConnsModel) connsFlags() string {
 		// can still carry one (a zero window, a stuck queue). Saying "no red
 		// flags" beside "2 flagged" contradicted itself.
 		if flagged > 0 {
-			return cYellow.Render(fmt.Sprintf("⚠ %d socket%s flagged", flagged, plural(flagged))) + cDim.Render(" (a shows only those)") + "   " + countStr
+			return cYellow.Render("⚠ "+words.Count(flagged, "socket")+" flagged") + cDim.Render(" (a shows only those)") + "   " + countStr
 		}
 		return cGreen.Render("✓ no red flags") + "   " + countStr
 	}

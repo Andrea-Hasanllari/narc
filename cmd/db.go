@@ -15,6 +15,7 @@ import (
 
 	"github.com/Andrea-Hasanllari/narc/internal/db"
 	"github.com/Andrea-Hasanllari/narc/internal/tui"
+	"github.com/Andrea-Hasanllari/narc/internal/words"
 )
 
 // DB implements `narc db <engine> <conn>`: a read-only database-health one-shot.
@@ -220,7 +221,7 @@ func printReport(r *db.Report, all bool) {
 	case len(r.Flags) == 0 && flagged > 0:
 		// "no red flags" above a flagged session contradicted itself, as it
 		// did in conns (7afca71).
-		fmt.Printf("\n⚠ no server-wide problem, but %d session%s flagged — listed below\n", flagged, plural(flagged))
+		fmt.Printf("\n⚠ no server-wide problem, but %s flagged — listed below\n", words.Count(flagged, "session"))
 	case len(r.Flags) == 0 && r.Blind():
 		fmt.Println("\n? no verdict: the server hides other users' sessions from this one")
 	case len(r.Flags) == 0:
@@ -230,12 +231,12 @@ func printReport(r *db.Report, all bool) {
 	}
 
 	if n := r.MomentaryWaits; n > 0 {
-		fmt.Printf("  %d session%s waiting on a lock, none for as long as a second: a busy database, not a blocked one\n", n, plural(n))
+		fmt.Printf("  %s waiting on a lock, none for as long as a second: a busy database, not a blocked one\n", words.Count(n, "session"))
 	}
 	if len(rows) == 0 {
 		// An empty table under "no red flags" says nothing twice (BUG-09).
 		if n := len(r.Sessions); n > 0 && !all && !r.Blind() {
-			fmt.Printf("  %d session%s, none flagged · --all lists them\n", n, plural(n))
+			fmt.Printf("  %s, none flagged · --all lists them\n", words.Count(n, "session"))
 		}
 	} else {
 		tw := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)

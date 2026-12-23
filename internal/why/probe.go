@@ -22,6 +22,7 @@ import (
 	"github.com/Andrea-Hasanllari/narc/internal/plain"
 	"github.com/Andrea-Hasanllari/narc/internal/platform"
 	"github.com/Andrea-Hasanllari/narc/internal/scan"
+	"github.com/Andrea-Hasanllari/narc/internal/words"
 )
 
 // walk carries the state of one traversal.
@@ -1057,6 +1058,11 @@ func (w *walk) probeDep(ctx context.Context, ip string, det *hostdetail.Report) 
 	}
 	l.Subject = string(engine) + " @ " + w.target.Host
 
+	if engine == db.Oracle {
+		l.Status = Skipped
+		l.Detail = "narc can't look inside an Oracle database"
+		return l
+	}
 	if w.opts.DSN == "" {
 		l.Status = Skipped
 		l.Detail = "set $NARC_DSN (or --dsn-file) to include database health in the verdict"
@@ -1157,8 +1163,8 @@ func (w *walk) probeDep(ctx context.Context, ip string, det *hostdetail.Report) 
 			l.Finding.Remedy = fmt.Sprintf("session %d is the root — inspect it before killing it: narc db %s --watch", root, engine)
 		}
 		l.Verdict = fmt.Sprintf("the network is fine and %s is accepting connections. "+
-			"the database is blocked: pid %d is holding up %d session%s.",
-			w.target.String(), root, holding, plural(holding))
+			"the database is blocked: pid %d is holding up %s.",
+			w.target.String(), root, words.Count(holding, "session"))
 		if cyclic {
 			l.Finding.Remedy = fmt.Sprintf("sessions are blocking each other in a cycle (%d is one of them) — "+
 				"this is a deadlock the engine hasn't broken; inspect before killing: narc db %s --watch", root, engine)
@@ -1405,7 +1411,7 @@ func (w *walk) probeSelf(ctx context.Context, resolved <-chan string, dumped fun
 		l.Status, l.Detail = OK, "no open sockets from this host to the target"
 		return l
 	}
-	l.Detail = fmt.Sprintf("%d socket%s — %s", total, plural(total), statesCSV(byState))
+	l.Detail = words.Count(total, "socket") + " — " + statesCSV(byState)
 	if who := topProc(procs); who != "" {
 		l.Detail += " · mostly " + who
 	}
@@ -1477,13 +1483,6 @@ func restartHint(procs map[string]int) string {
 		return "restart " + who
 	}
 	return "restart the process holding them (`narc conns --flagged` names it)"
-}
-
-func plural(n int) string {
-	if n == 1 {
-		return ""
-	}
-	return "s"
 }
 
 // conventionalTLSPort is a port that speaks TLS from the first byte by
