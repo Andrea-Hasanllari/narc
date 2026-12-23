@@ -116,6 +116,10 @@ from source before it.
   showed it, in `--json` too, and then said the name does not resolve. User and password
   are now dropped. A database URL that can't be read, because of a `/` or a bare `%` in
   the password, is refused without quoting it, in `narc db` and `doctor`.
+- **`narc baseline save --host` takes a host and nothing else.** ssh read a value that
+  starts with `-` as an option, and `-oProxyCommand=…` runs a command on your own machine.
+  `--ssh-timeout` now also ends an ssh whose proxy command hangs, and narc stops reading a
+  host that sends more than 64 MB.
 
 ### Fixed
 

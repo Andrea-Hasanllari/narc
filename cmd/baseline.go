@@ -106,6 +106,12 @@ func baselineSave(args []string) error {
 			*host, *sweep)
 	}
 
+	if *host != "" {
+		if err := remote.Target(*host).Check(); err != nil {
+			return UsageError{err}
+		}
+	}
+
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 

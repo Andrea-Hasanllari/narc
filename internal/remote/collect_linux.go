@@ -15,6 +15,7 @@ package remote
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os/exec"
 	"strings"
@@ -59,6 +60,9 @@ printf '%%sD\n' "$N"
 
 // Collect runs the remote side once and parses what came back.
 func Collect(ctx context.Context, t Target, o Options) (*Collection, error) {
+	if err := t.Check(); err != nil {
+		return nil, err
+	}
 	if o.Timeout <= 0 {
 		o.Timeout = DefaultOptions().Timeout
 	}
@@ -81,19 +85,22 @@ func Collect(ctx context.Context, t Target, o Options) (*Collection, error) {
 		"-o", "BatchMode=yes",
 		"-o", "ConnectTimeout=10",
 	}, o.SSHArgs...)
-	args = append(args, string(t), "sh")
+	args = append(args, "--", string(t), "sh")
 
 	cmd := exec.CommandContext(ctx, o.Command, args...)
 	cmd.Stdin = strings.NewReader(fmt.Sprintf(script, nonce))
-	var out, errb bytes.Buffer
+	out, errb := cappedBuffer{max: maxOutput}, cappedBuffer{max: maxStderr}
 	cmd.Stdout = &out
 	cmd.Stderr = &errb
+	// Killing ssh doesn't close the pipes when a ProxyCommand it started still
+	// holds them, and Run waits for the pipes.
+	cmd.WaitDelay = time.Second
 
 	start := time.Now()
 	runErr := cmd.Run()
 	elapsed := time.Since(start)
 
-	c, parseErr := Parse(out.Bytes(), nonce)
+	c, parseErr := Parse(out.buf.Bytes(), nonce)
 	if c != nil {
 		c.Target, c.Elapsed = t, elapsed
 	}
@@ -101,13 +108,46 @@ func Collect(ctx context.Context, t Target, o Options) (*Collection, error) {
 	// A non-zero exit with a usable collection is normal: the remote shell
 	// reports the last emit's status. Only fail when nothing came back.
 	if parseErr != nil || c == nil || len(c.Files) == 0 {
+		if out.full {
+			return nil, fmt.Errorf("ssh %s: sent more than %d MB, so narc stopped reading", t, maxOutput>>20)
+		}
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return nil, fmt.Errorf("ssh %s: not finished within %s%s", t, o.Timeout, stderrHint(errb.buf.String()))
+		}
 		if runErr != nil {
-			return nil, fmt.Errorf("ssh %s: %w%s", t, runErr, stderrHint(errb.String()))
+			return nil, fmt.Errorf("ssh %s: %w%s", t, runErr, stderrHint(errb.buf.String()))
 		}
 		if parseErr != nil {
 			return nil, fmt.Errorf("ssh %s: %w", t, parseErr)
 		}
-		return nil, fmt.Errorf("ssh %s: connected but returned nothing readable%s", t, stderrHint(errb.String()))
+		return nil, fmt.Errorf("ssh %s: connected but returned nothing readable%s", t, stderrHint(errb.buf.String()))
 	}
 	return c, nil
+}
+
+// What one host may send. A socket table of 100,000 connections is about 15 MB.
+const (
+	maxOutput = 64 << 20
+	maxStderr = 64 << 10
+)
+
+// cappedBuffer keeps the first max bytes and refuses the rest, which ends the
+// copy: the host being read is the one that may be broken. The buffer is not
+// embedded, because its ReadFrom would come along and io.Copy prefers that one,
+// which has no limit.
+type cappedBuffer struct {
+	buf  bytes.Buffer
+	max  int
+	full bool
+}
+
+var errFull = errors.New("output limit reached")
+
+func (b *cappedBuffer) Write(p []byte) (int, error) {
+	if room := b.max - b.buf.Len(); len(p) > room {
+		b.full = true
+		n, _ := b.buf.Write(p[:room])
+		return n, errFull
+	}
+	return b.buf.Write(p)
 }

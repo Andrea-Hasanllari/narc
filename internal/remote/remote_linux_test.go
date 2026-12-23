@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 const nonce = "narcTESTNONCE"
@@ -317,6 +318,61 @@ func TestCollectFailsLoudlyWhenSSHFails(t *testing.T) {
 	if !strings.Contains(err.Error(), "Could not resolve hostname") {
 		t.Errorf("error should carry ssh's stderr: %v", err)
 	}
+}
+
+// ssh reads a host that starts with "-" as an option, and one of its options
+// runs a command here (F103).
+func TestCollectRefusesAnOptionAsHost(t *testing.T) {
+	ran := filepath.Join(t.TempDir(), "ran")
+	o := stubSSH(t, "touch "+ran)
+	if _, err := Collect(context.Background(), Target("-oProxyCommand=touch x"), o); err == nil {
+		t.Error("an ssh option was accepted as a host")
+	}
+	if _, err := os.Stat(ran); err == nil {
+		t.Error("ssh was started")
+	}
+}
+
+func TestCollectEndsTheOptionsBeforeTheHost(t *testing.T) {
+	args := filepath.Join(t.TempDir(), "args")
+	_, _ = Collect(context.Background(), Target("host"), stubSSH(t, `echo "$@" >`+args))
+	got, err := os.ReadFile(args)
+	if err != nil || !strings.HasSuffix(strings.TrimSpace(string(got)), "-- host sh") {
+		t.Errorf("ssh was called with %q (%v)", got, err)
+	}
+}
+
+// A ProxyCommand outlives the ssh that started it and keeps its pipes open.
+func TestCollectKeepsItsTimeoutWhenAChildHoldsThePipes(t *testing.T) {
+	o := stubSSH(t, "sleep 20 & sleep 20")
+	o.Timeout = 200 * time.Millisecond
+	start := time.Now()
+	_, err := Collect(context.Background(), Target("host"), o)
+	if err == nil || !strings.Contains(err.Error(), "200ms") {
+		t.Errorf("err = %v, want one that names the timeout", err)
+	}
+	if took := time.Since(start); took > 10*time.Second {
+		t.Errorf("took %s", took)
+	}
+}
+
+func TestCollectStopsReadingAHostThatNeverStopsSending(t *testing.T) {
+	_, err := Collect(context.Background(), Target("host"), stubSSH(t, "exec cat /dev/zero"))
+	if err == nil || !strings.Contains(err.Error(), "64 MB") {
+		t.Errorf("err = %v, want one that names the limit", err)
+	}
+}
+
+// stubSSH stands in for ssh with a shell script.
+func stubSSH(t *testing.T, script string) Options {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "ssh")
+	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+script+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	o := DefaultOptions()
+	o.Command = path
+	return o
 }
 
 func FuzzParse(f *testing.F) {

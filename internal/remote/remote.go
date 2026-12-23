@@ -51,6 +51,15 @@ func (t Target) Host() string {
 	return s
 }
 
+// Check refuses what ssh would not read as a host. "-oProxyCommand=…" runs a
+// command on this machine, and a list of hosts can come from anywhere (F103).
+func (t Target) Check() error {
+	if t == "" || strings.HasPrefix(string(t), "-") {
+		return fmt.Errorf("%q is not a host: want user@host, or a name from ~/.ssh/config", string(t))
+	}
+	return nil
+}
+
 // Options tunes a remote collection.
 type Options struct {
 	// Timeout bounds the whole exchange.
