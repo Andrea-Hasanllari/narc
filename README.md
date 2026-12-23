@@ -138,10 +138,6 @@ something take `--json`.
 
 ## Install
 
-> **No release has been tagged yet**, so the installer and `go install …@latest`
-> below have nothing to fetch. Until then, [build from source](#build-from-source)
-> — one command — and copy `./narc` onto your `PATH`.
-
 ```bash
 curl -sSfL https://raw.githubusercontent.com/Andrea-Hasanllari/narc/main/install.sh | sh
 ```

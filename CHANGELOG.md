@@ -12,6 +12,11 @@ may still change; anything that would break a script is called out explicitly.
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-23
+
+The first release. "Fixed" and "can break a script" below compare with builds made
+from source before it.
+
 ### Added
 
 - **`narc` on its own is a live console** (`narc ui`): Doctor, Hosts, Conns,
@@ -225,4 +230,5 @@ one that admits a gap:
   blocking and long queries were last checked on SQL Server 2022 in June 2026.
 - Linux only, by decision. See [PORTING.md](PORTING.md).
 
-[Unreleased]: https://github.com/Andrea-Hasanllari/narc/commits/main
+[Unreleased]: https://github.com/Andrea-Hasanllari/narc/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/Andrea-Hasanllari/narc/releases/tag/v0.1.0
