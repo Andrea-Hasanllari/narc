@@ -177,6 +177,8 @@ from source before it.
 - **A receiver that doesn't say what it has replayed is no longer judged by it.** A healthy
   `pg_receivewal` was flagged as lagging. Its lag is now what it has not received yet,
   and whether it saved or applied the rest is listed under "not checked".
+- **`m` in the Path tab no longer adds a second walk every second.** It did when pressed
+  between two rounds, and each press could add one more.
 - **`r` in a host's detail no longer leaves a ping running.** Each press started one more
   that went on until narc ended, also after the view was closed.
 - **A machine without free file descriptors is not a broken network.** `doctor` said that no

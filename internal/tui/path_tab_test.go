@@ -122,3 +122,26 @@ func TestPathLooksTheNameUpOutsideUpdate(t *testing.T) {
 		t.Errorf("a failed lookup:\n%s", v)
 	}
 }
+
+// F140: with `m` between two rounds, the tick already on its way started a
+// second chain of rounds next to the first.
+func TestMeasuringAgainDoesNotDoubleTheRounds(t *testing.T) {
+	m := NewPathModel()
+	m.Start("192.0.2.1")
+	defer m.Close()
+	m.Update(pathResolvedMsg{gen: m.gen, ip: "192.0.2.1"})
+	done := pathRoundMsg{gen: m.gen, r: &path.Report{}}
+
+	_, tick := m.Update(done)
+	pending := tick() // sent, and not read yet
+	if _, round := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("m")}); round == nil {
+		t.Fatal("m did not start a round")
+	}
+	_, tick = m.Update(done) // it ends before the pending tick is read
+	if _, round := m.Update(pending); round != nil {
+		t.Error("the old tick starts a round of its own")
+	}
+	if _, round := m.Update(tick()); round == nil {
+		t.Error("the rounds have stopped")
+	}
+}

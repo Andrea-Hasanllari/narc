@@ -31,6 +31,7 @@ type PathModel struct {
 	cancel context.CancelFunc
 	gen    int // bumped on every new target, so a late round for the old one is dropped
 
+	begun   int // rounds started; rounds counts the finished ones
 	rounds  int
 	running bool
 	hops    map[int]*pathHop
@@ -61,7 +62,10 @@ type pathResolvedMsg struct {
 	ip  string
 	err error
 }
-type pathNextMsg struct{ gen int }
+
+// pathNextMsg asks for the next round. after is the number of rounds started
+// when it was sent: if another one began since, it is out of date.
+type pathNextMsg struct{ gen, after int }
 
 func NewPathModel() *PathModel {
 	return &PathModel{editing: true, input: "1.1.1.1"}
@@ -118,6 +122,7 @@ func resolveTarget(ctx context.Context, target string) (string, error) {
 // probe; the rest are hops only, which is what changes from second to second.
 func (m *PathModel) round(full bool) tea.Cmd {
 	m.running = true
+	m.begun++
 	ctx, gen, target, ip := m.ctx, m.gen, m.target, m.ip
 	return func() tea.Msg {
 		o := path.DefaultOptions()
@@ -148,10 +153,10 @@ func (m *PathModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.running = false
 		m.absorb(msg.r, msg.full)
-		gen := m.gen
-		return m, tea.Tick(time.Second, func(time.Time) tea.Msg { return pathNextMsg{gen} })
+		next := pathNextMsg{m.gen, m.begun}
+		return m, tea.Tick(time.Second, func(time.Time) tea.Msg { return next })
 	case pathNextMsg:
-		if msg.gen == m.gen && !m.running && m.ctx != nil && m.ctx.Err() == nil {
+		if msg.gen == m.gen && msg.after == m.begun && !m.running && m.ctx != nil && m.ctx.Err() == nil {
 			return m, m.round(false)
 		}
 	case tea.KeyMsg:
