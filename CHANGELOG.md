@@ -89,7 +89,8 @@ may still change; anything that would break a script is called out explicitly.
   peer: `conns` and `doctor` name the local listener and say whether its accept
   queue is full, instead of "check route + firewall".
 - **`narc caps`** — what this build can do on this host, and what each gap costs.
-- Shell completions (bash, zsh, fish), a man page, and an install script.
+- Shell completions (bash, zsh, fish), a man page, and an install script that
+  refuses a download it cannot verify.
 
 ### Security
 

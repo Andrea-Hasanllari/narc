@@ -59,22 +59,20 @@ say "narc $VERSION ($arch)"
 fetch "$base/$tarball" "$tmp/$tarball" || die "download failed: $base/$tarball"
 
 # ---- verify before trusting ----------------------------------------------
-if fetch "$base/SHA256SUMS" "$tmp/SHA256SUMS" 2>/dev/null; then
-  if have sha256sum; then
-    ( cd "$tmp" && sha256sum -c SHA256SUMS --ignore-missing >/dev/null 2>&1 ) \
-      || die "checksum mismatch — do not use this download"
-    say "  checksum ok"
-  elif have shasum; then
-    want=$(sed -n "s/^\([0-9a-f]*\)[[:space:]]*[*]*$tarball\$/\1/p" "$tmp/SHA256SUMS" | head -1)
-    got=$(shasum -a 256 "$tmp/$tarball" | cut -d' ' -f1)
-    [ -n "$want" ] && [ "$want" = "$got" ] || die "checksum mismatch — do not use this download"
-    say "  checksum ok"
-  else
-    say "  ! no sha256sum/shasum available, checksum NOT verified"
-  fi
-else
-  say "  ! SHA256SUMS not published for $VERSION, checksum NOT verified"
-fi
+# The two sums are compared here rather than by "sha256sum -c": BusyBox (Alpine)
+# has no --ignore-missing, and its usage error looked like a bad download. What
+# can't be verified isn't installed.
+fetch "$base/SHA256SUMS" "$tmp/SHA256SUMS" || die "could not download SHA256SUMS for $VERSION, so nothing was installed"
+want=$(while read -r sum name; do
+  if [ "${name#\*}" = "$tarball" ]; then printf '%s' "$sum"; fi
+done <"$tmp/SHA256SUMS")
+[ -n "$want" ] || die "SHA256SUMS for $VERSION does not list $tarball, so nothing was installed"
+
+if have sha256sum; then got=$(sha256sum "$tmp/$tarball")
+elif have shasum; then got=$(shasum -a 256 "$tmp/$tarball")
+else die "need sha256sum or shasum to verify the download"; fi
+[ "${got%% *}" = "$want" ] || die "checksum mismatch — do not use this download"
+say "  checksum ok"
 
 tar -xzf "$tmp/$tarball" -C "$tmp" || die "could not unpack $tarball"
 [ -f "$tmp/narc" ] || die "archive did not contain a narc binary"
