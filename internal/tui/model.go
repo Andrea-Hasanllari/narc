@@ -3,6 +3,7 @@ package tui
 
 import (
 	"context"
+	"maps"
 	"net"
 	"sort"
 	"strconv"
@@ -63,6 +64,7 @@ type Model struct {
 	hosts []scan.Host
 	byIP  map[string]int
 
+	sweep    *scan.Scanner // the sweep results comes from
 	results  <-chan scan.Host
 	cancel   context.CancelFunc
 	swept    []net.IP // the addresses this sweep covers
@@ -148,6 +150,7 @@ func NewModel(cidr string, opts scan.Options) (*Model, error) {
 func (m *Model) startScan(sc *scan.Scanner) {
 	ctx, cancel := context.WithCancel(context.Background())
 	m.cancel = cancel
+	m.sweep = sc
 	m.results = sc.Run(ctx)
 	m.swept = sc.IPs
 	m.total = len(sc.IPs)
@@ -274,6 +277,15 @@ func (m *Model) finishScan() {
 	scan.Finalize(m.hosts)
 	scan.MarkGateway(m.hosts, m.gateway)
 	m.diff = snapshot.Diff(m.prev, m.hosts)
+	// A sweep this machine could not finish is no evidence that a host left, and
+	// recording it would make the next one report the missing hosts as new.
+	var incomplete error
+	if m.sweep != nil {
+		incomplete = m.sweep.Err()
+	}
+	if incomplete != nil {
+		maps.DeleteFunc(m.diff, func(_ string, ch snapshot.Change) bool { return ch == snapshot.Gone })
+	}
 	// surface GONE hosts as rows so they're visible, not silently missing.
 	for ip, ch := range m.diff {
 		if ch == snapshot.Gone {
@@ -283,7 +295,10 @@ func (m *Model) finishScan() {
 			}
 		}
 	}
-	if !m.noSnapshot {
+	switch {
+	case incomplete != nil:
+		m.snapErr = incomplete
+	case !m.noSnapshot:
 		// Reported in the header rather than discarded: a full disk used to
 		// mean no snapshot, no diff next time, and no way to know why.
 		m.snapErr = snapshot.Save(m.cidr, aliveOnly(m.hosts))

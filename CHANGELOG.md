@@ -177,6 +177,12 @@ from source before it.
 - **A receiver that doesn't say what it has replayed is no longer judged by it.** A healthy
   `pg_receivewal` was flagged as lagging. Its lag is now what it has not received yet,
   and whether it saved or applied the rest is listed under "not checked".
+- **A sweep that could not look no longer reports an empty network.** With few file
+  descriptors allowed, common in containers, `narc subnet` found nobody and exited 0. It
+  now fits the sweep into the limit. If probes still can't be sent it says so, exits 69
+  and records nothing; `baseline save --sweep` and `drift` stop with the same message. A
+  partial sweep no longer lists hosts as gone. `-c 0` hung and `-c -1` crashed: both are
+  mistakes in the command line now, exit 64.
 - **`narc conns` exits by what it found**, like `doctor`: 0, 1, or 2 for a socket leak, a
   peer that can't be reached or one that has gone away. **Can break a script:** it used to
   exit 0 over any red flag, `--json` included.

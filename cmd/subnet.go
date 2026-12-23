@@ -91,6 +91,9 @@ flags:
 		return usagef("missing CIDR/IP argument")
 	}
 	cidr := positional[0]
+	if *concurrency < 1 {
+		return usagef("-c %d: need at least 1 host at a time", *concurrency)
+	}
 
 	opts := scan.DefaultOptions()
 	opts.Concurrency = *concurrency
@@ -210,6 +213,8 @@ func runBatch(cidr string, opts scan.Options, deadline time.Duration, record, as
 		reason, code = "interrupted", 130
 	case ctx.Err() != nil:
 		reason, code = "deadline reached", 124
+	case sc.Err() != nil:
+		reason, code = sc.Err().Error(), ExitFailed
 	}
 	// Now hand signals back to the runtime, so a second Ctrl-C from someone who
 	// has decided they want out really does kill narc.
@@ -252,7 +257,7 @@ func runBatch(cidr string, opts scan.Options, deadline time.Duration, record, as
 			return err
 		}
 	} else {
-		printSweep(cidr, hosts, prev)
+		printSweep(cidr, hosts, prev, code != 0)
 	}
 
 	if code == 0 {
@@ -265,8 +270,8 @@ func runBatch(cidr string, opts scan.Options, deadline time.Duration, record, as
 
 // printSweep is the sweep as plain text, for a pipe or a file: one host per
 // line, tab-aligned, no colour, with what changed since the previous recorded
-// sweep in the last column.
-func printSweep(cidr string, hosts []scan.Host, prev *snapshot.Snapshot) {
+// sweep in the last column. A partial sweep doesn't know who is gone.
+func printSweep(cidr string, hosts []scan.Host, prev *snapshot.Snapshot, partial bool) {
 	sort.Slice(hosts, func(i, j int) bool { return ipBefore(hosts[i].IP, hosts[j].IP) })
 	diff := snapshot.Diff(prev, hosts)
 
@@ -299,7 +304,7 @@ func printSweep(cidr string, hosts []scan.Host, prev *snapshot.Snapshot) {
 	// carry the flag, so it gets one.
 	var gone []string
 	for ip, ch := range diff {
-		if ch == snapshot.Gone {
+		if ch == snapshot.Gone && !partial {
 			gone = append(gone, ip)
 		}
 	}

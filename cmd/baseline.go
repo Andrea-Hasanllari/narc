@@ -249,6 +249,9 @@ func sweepHosts(ctx context.Context, cidr string) ([]scan.Host, error) {
 	for h := range sc.Run(ctx) {
 		hosts = append(hosts, h)
 	}
+	if err := sc.Err(); err != nil {
+		return nil, err
+	}
 	// Finalize fills MACs from the ARP table the sweep itself populated and
 	// flags multi-ip hosts; it mutates in place rather than returning.
 	scan.Finalize(hosts)

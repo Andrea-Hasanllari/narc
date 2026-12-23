@@ -23,7 +23,7 @@ func TestProbeHostSkipsICMPWhenPingDisabled(t *testing.T) {
 	o.Timeout = 2 * time.Second
 
 	start := time.Now()
-	h := probeHost(context.Background(), "192.0.2.1", o)
+	h := probeHost(context.Background(), "192.0.2.1", o, make(chan struct{}, 8), &unsentProbes{})
 	elapsed := time.Since(start)
 
 	if h.ICMP {

@@ -48,7 +48,7 @@ adding the matching `_<goos>.go` files below — nothing else.
 ```
 internal/scan/neigh_linux.go       neighborTable() Neighbors() NeighborSupport()   ARP / IP→MAC
 internal/scan/arponly_linux.go     confirmedNeighbors()                            ARP entries the kernel confirmed
-internal/scan/{neigh,arponly}_other.go   ← stubs for !linux
+internal/scan/{neigh,arponly,nofile}_other.go   ← stubs for !linux
 
 internal/platform/icmp_linux.go    icmpSupport()                                    can this user open ping sockets
 internal/platform/icmp_other.go    ← stub

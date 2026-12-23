@@ -5,16 +5,19 @@ package scan
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"sort"
 	"strconv"
 	"sync"
+	"syscall"
 	"time"
 
 	probing "github.com/prometheus-community/pro-bing"
 
 	"github.com/Andrea-Hasanllari/narc/internal/oui"
+	"github.com/Andrea-Hasanllari/narc/internal/words"
 )
 
 // DefaultPorts is the "is anything listening" probe set: ssh, http(s), smb,
@@ -268,6 +271,59 @@ func dupIP(ip net.IP) net.IP {
 type Scanner struct {
 	IPs  []net.IP
 	Opts Options
+
+	unsent unsentProbes
+}
+
+// Err says why the sweep is not an answer, once Run's channel is closed: this
+// machine could not send every probe, so a host that is missing may be there.
+func (s *Scanner) Err() error { return s.unsent.err() }
+
+// unsentProbes counts what went wrong on this side. "No answer" and "could not
+// ask" used to be the same empty table: with too few file descriptors, a full
+// network was reported as an empty one, exit 0 (F105).
+type unsentProbes struct {
+	mu    sync.Mutex
+	n     int
+	first error
+}
+
+func (u *unsentProbes) note(err error) {
+	for _, local := range []error{syscall.EMFILE, syscall.ENFILE, syscall.ENOBUFS, syscall.ENOMEM, syscall.EADDRNOTAVAIL} {
+		if errors.Is(err, local) {
+			u.mu.Lock()
+			defer u.mu.Unlock()
+			if u.n++; u.first == nil {
+				u.first = local
+			}
+			return
+		}
+	}
+}
+
+func (u *unsentProbes) err() error {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.n == 0 {
+		return nil
+	}
+	return fmt.Errorf("%s could not be sent from this machine (%w), so hosts may be missing — lower -c, or raise the limit: ulimit -n 4096",
+		words.Count(u.n, "probe"), u.first)
+}
+
+// What one host needs besides its port probes (a ping, three name lookups), and
+// what the rest of narc keeps open.
+const (
+	filesPerHost = 6
+	filesForNarc = 32
+)
+
+// budget fits a sweep into limit open files: how many hosts at a time, and how
+// many port probes at a time over all of them.
+func budget(concurrency, limit int) (hosts, dials int) {
+	free := max(limit-filesForNarc, 2*filesPerHost)
+	hosts = min(max(concurrency, 1), free/(2*filesPerHost))
+	return hosts, free - hosts*filesPerHost
 }
 
 // New builds a Scanner for a CIDR/IP with the given options. It fails fast on a
@@ -286,7 +342,8 @@ func (s *Scanner) Run(ctx context.Context) <-chan Host {
 	out := make(chan Host)
 	go func() {
 		defer close(out)
-		sem := make(chan struct{}, s.Opts.Concurrency)
+		hosts, dials := budget(s.Opts.Concurrency, openFileLimit())
+		sem, slots := make(chan struct{}, hosts), make(chan struct{}, dials)
 		var wg sync.WaitGroup
 		for _, ip := range s.IPs {
 			select {
@@ -299,7 +356,7 @@ func (s *Scanner) Run(ctx context.Context) <-chan Host {
 			go func(ip net.IP) {
 				defer wg.Done()
 				defer func() { <-sem }()
-				h := probeHost(ctx, ip.String(), s.Opts)
+				h := probeHost(ctx, ip.String(), s.Opts, slots, &s.unsent)
 				select {
 				case out <- h:
 				case <-ctx.Done():
@@ -311,7 +368,9 @@ func (s *Scanner) Run(ctx context.Context) <-chan Host {
 	return out
 }
 
-func probeHost(ctx context.Context, ip string, o Options) Host {
+// probeHost asks one address everything. Each port probe takes a slot, because
+// that is what runs out first; what this machine could not send goes to unsent.
+func probeHost(ctx context.Context, ip string, o Options, slots chan struct{}, unsent *unsentProbes) Host {
 	h := Host{IP: ip, Loss: 100}
 
 	// ICMP and the TCP port sweep are independent, so run them concurrently: a
@@ -329,13 +388,15 @@ func probeHost(ctx context.Context, ip string, o Options) Host {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			icmpOK, rtt, loss = pingHost(ctx, ip, o)
+			var err error
+			icmpOK, rtt, loss, err = pingHost(ctx, ip, o)
+			unsent.note(err)
 		}()
 	}
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		ports = tcpProbe(ctx, ip, o.Ports, o.Timeout)
+		ports = tcpProbe(ctx, ip, o.Ports, o.Timeout, slots, unsent)
 	}()
 	wg.Wait()
 
@@ -372,10 +433,10 @@ func CanSendICMP(privileged bool) error {
 	return p.Run()
 }
 
-func pingHost(ctx context.Context, ip string, o Options) (bool, time.Duration, float64) {
+func pingHost(ctx context.Context, ip string, o Options) (alive bool, rtt time.Duration, loss float64, err error) {
 	p, err := probing.NewPinger(ip)
 	if err != nil {
-		return false, 0, 100
+		return false, 0, 100, err
 	}
 	count := o.PingCount
 	if count < 1 {
@@ -391,16 +452,16 @@ func pingHost(ctx context.Context, ip string, o Options) (bool, time.Duration, f
 	p.SetPrivileged(o.Privileged)
 	// RunWithContext so cancelling a sweep (q) also stops in-flight pings.
 	if err := p.RunWithContext(ctx); err != nil {
-		return false, 0, 100
+		return false, 0, 100, err
 	}
 	st := p.Statistics()
 	if st.PacketsRecv > 0 {
-		return true, st.AvgRtt, st.PacketLoss
+		return true, st.AvgRtt, st.PacketLoss, nil
 	}
-	return false, 0, 100
+	return false, 0, 100, nil
 }
 
-func tcpProbe(ctx context.Context, ip string, ports []int, timeout time.Duration) []int {
+func tcpProbe(ctx context.Context, ip string, ports []int, timeout time.Duration, slots chan struct{}, unsent *unsentProbes) []int {
 	var (
 		open []int
 		mu   sync.Mutex
@@ -411,13 +472,21 @@ func tcpProbe(ctx context.Context, ip string, ports []int, timeout time.Duration
 		wg.Add(1)
 		go func(p int) {
 			defer wg.Done()
+			select {
+			case slots <- struct{}{}:
+				defer func() { <-slots }()
+			case <-ctx.Done():
+				return
+			}
 			c, err := d.DialContext(ctx, "tcp", net.JoinHostPort(ip, strconv.Itoa(p)))
 			if err == nil {
 				_ = c.Close()
 				mu.Lock()
 				open = append(open, p)
 				mu.Unlock()
+				return
 			}
+			unsent.note(err)
 		}(p)
 	}
 	wg.Wait()

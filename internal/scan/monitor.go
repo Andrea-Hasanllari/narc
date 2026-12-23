@@ -55,7 +55,7 @@ func (mo *Monitor) round(ctx context.Context, out chan<- Sample) {
 		wg.Add(1)
 		go func(ip string) {
 			defer wg.Done()
-			recv, rtt, _ := pingHost(ctx, ip, o)
+			recv, rtt, _, _ := pingHost(ctx, ip, o)
 			select {
 			case out <- Sample{IP: ip, Up: recv, RTT: rtt, Time: time.Now()}:
 			case <-ctx.Done():
