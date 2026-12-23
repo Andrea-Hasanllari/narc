@@ -269,9 +269,12 @@ func (m *myCollector) collectReplication(ctx context.Context, r *Report) {
 			"GRANT REPLICATION CLIENT ON *.* TO "+m.account(ctx)+";"))
 		return
 	}
-	if !ok {
-		return
+	if ok {
+		r.addMySQLReplica(row)
 	}
+}
+
+func (r *Report) addMySQLReplica(row map[string]string) {
 	rep := ReplicaState{
 		App:   "source " + firstNonEmpty(row["Source_Host"], row["Master_Host"]),
 		State: replIOSQL(row),
@@ -282,6 +285,20 @@ func (m *myCollector) collectReplication(ctx context.Context, r *Report) {
 		}
 	}
 	r.Replicas = append(r.Replicas, rep)
+	if rep.State != "streaming" {
+		r.Flags = append(r.Flags, stoppedReplication(rep, row))
+	}
+}
+
+// stoppedReplication says that this replica gets or applies nothing new. The
+// server gives no lag for one that stands still, and that read as no lag at all.
+func stoppedReplication(rep ReplicaState, row map[string]string) string {
+	s := fmt.Sprintf("replication from %s is not running (%s)", rep.App, rep.State)
+	why := firstNonEmpty(row["Last_SQL_Error"], row["Last_IO_Error"])
+	if why != "" {
+		s += ": " + truncQuery(why, 400)
+	}
+	return s
 }
 
 // replicaStatus runs SHOW REPLICA STATUS (falling back to the legacy spelling)

@@ -125,6 +125,9 @@ may still change; anything that would break a script is called out explicitly.
 - **A replica that has caught up is no longer flagged as lagging.** PostgreSQL goes on
   showing the last lag it measured, so one that had just recovered read `lagging 35s`
   with 0 bytes to go, and `narc db` exited 1.
+- **MySQL replication that has stopped is flagged.** The server gives no lag for a replica
+  that stands still, so one stopped by an error read "no red flags", exit 0. `narc db`
+  now quotes the server's error. **Can break a script:** it exits 1 there.
 - **A receiver that doesn't say what it has replayed is no longer judged by it.** A healthy
   `pg_receivewal` was flagged as lagging. Its lag is now what it has not received yet,
   and whether it saved or applied the rest is listed under "not checked".
