@@ -1,6 +1,8 @@
 package why
 
 import (
+	"context"
+	"net"
 	"strings"
 	"testing"
 	"time"
@@ -461,6 +463,8 @@ func TestExitCode(t *testing.T) {
 	}{
 		{name: "healthy", layers: []Layer{{Status: OK}, {Status: NA}}, want: 0},
 		{name: "skipped is not a failure", layers: []Layer{{Status: OK}, {Status: Skipped}}, want: 0},
+		{name: "nobody knows whether it is reachable", layers: []Layer{{Name: LayerL3, Status: Skipped}, {Name: LayerL4, Status: Unreached}}, want: 69},
+		{name: "not known, and broken", layers: []Layer{{Name: LayerL3, Status: Skipped}, {Name: LayerL4, Status: Broken}}, want: 2},
 		{name: "degraded", layers: []Layer{{Status: OK}, {Status: Degraded}}, want: 1},
 		{name: "broken", layers: []Layer{{Status: Degraded}, {Status: Broken}}, want: 2},
 	}
@@ -779,5 +783,41 @@ func TestTLSRowSaysAnIndustrialPortWasNotAsked(t *testing.T) {
 	w := &walk{report: &Report{}, target: Target{Host: "192.0.2.1", IsAddr: true}, port: 44818}
 	if l := w.probeTLS(&hostdetail.Report{}); l.Status != NA || !strings.Contains(l.Detail, "not asked") {
 		t.Errorf("got %+v", l)
+	}
+}
+
+// F117: silence from a probe that --timeout cut off was "the network", exit 2.
+func TestSilenceAfterTheTimeRanOutIsNoVerdict(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		ev     evidence
+		l3, l4 Status
+	}{
+		{"nothing yet", evidence{icmpAvailable: true, cut: true}, Skipped, Skipped},
+		{"ping answered", evidence{icmpAvailable: true, icmpOK: true, cut: true}, OK, Skipped},
+		{"no port named, nothing yet", evidence{icmpAvailable: true, portScanned: true, cut: true}, Skipped, Unreached},
+		{"no port named, ping answered", evidence{icmpAvailable: true, icmpOK: true, portScanned: true, cut: true}, OK, Skipped},
+	} {
+		l3, l4 := classify(tc.ev, 443)
+		if l3.Status != tc.l3 || l4.Status != tc.l4 {
+			t.Errorf("%s: L3 %v, L4 %v", tc.name, l3.Status, l4.Status)
+		}
+	}
+}
+
+func TestAWalkWithoutTimeDecidesNothing(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0") // accepts, and never says a word
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	o := DefaultOptions()
+	o.NoSelf, o.NoPath = true, true
+	for _, timeout := range []time.Duration{time.Nanosecond, 1700 * time.Millisecond} {
+		o.Timeout = timeout
+		r := Run(context.Background(), Target{Host: "127.0.0.1", Port: ln.Addr().(*net.TCPAddr).Port, IsAddr: true}, o)
+		if r.ExitCode() != 69 || r.Culprit != "" || !strings.Contains(r.Verdict, "--timeout") {
+			t.Errorf("%s: exit %d, culprit %q, %q", timeout, r.ExitCode(), r.Culprit, r.Verdict)
+		}
 	}
 }

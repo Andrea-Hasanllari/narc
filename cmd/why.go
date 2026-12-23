@@ -52,7 +52,7 @@ different service.
 Set $NARC_DSN (or --dsn-file) to fold the target database's own health into the
 verdict. narc refuses to use it if it points somewhere other than the target.
 
-exit status: 0 healthy · 1 degraded · 2 broken
+exit status: 0 healthy · 1 degraded · 2 broken · 69 narc could not tell
 
 To catch a fault that comes and goes, --every re-walks on an interval and
 prints only when the answer changes — the exit status, the culprit or a
@@ -180,6 +180,8 @@ func printWhy(r *why.Report) {
 		lead, style = dRed.Render("✗"), dRed
 	case r.ExitCode() == 1:
 		lead, style = dYellow.Render("⚠"), dYellow
+	case r.ExitCode() != 0:
+		lead, style = dYellow.Render("?"), dYellow
 	}
 	printWrapped(lead+" "+dDim.Render("verdict:")+" ", 11, r.Verdict, style.Inherit(wVerdict))
 }

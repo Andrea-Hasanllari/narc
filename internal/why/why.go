@@ -132,6 +132,9 @@ type Report struct {
 	// or password. A caller that walks again and again passes it back in Options,
 	// as doctor's does: repeating a wrong password locks accounts (F77).
 	LoginRefused *doctor.Finding `json:"-"`
+
+	// ranOut is set when --timeout ended the walk before it had an answer.
+	ranOut bool
 }
 
 // Options tunes a walk.
@@ -299,8 +302,12 @@ func Run(ctx context.Context, t Target, opts Options) *Report {
 	return r
 }
 
-// ExitCode maps a report to a shell status: 0 healthy, 1 degraded, 2 broken —
-// the same contract as `narc doctor`, so both are usable from cron and CI.
+// exitUnknown is cmd.ExitFailed: narc could not do the job.
+const exitUnknown = 69
+
+// ExitCode maps a report to a shell status: 0 healthy, 1 degraded, 2 broken,
+// 69 not determined — the same contract as `narc doctor`, so both are usable
+// from cron and CI.
 func (r *Report) ExitCode() int {
 	code := 0
 	for _, l := range r.Layers {
@@ -311,7 +318,22 @@ func (r *Report) ExitCode() int {
 			code = 1
 		}
 	}
+	if code == 0 && r.undecided() {
+		return exitUnknown
+	}
 	return code
+}
+
+// undecided is true when narc never found out whether the target can be
+// reached, or ran out of time before the end. Nothing broken was seen then,
+// and nothing healthy either (F117).
+func (r *Report) undecided() bool {
+	for _, name := range []string{LayerDNS, LayerL3, LayerL4} {
+		if l := r.layer(name); l != nil && l.Status == Skipped {
+			return true
+		}
+	}
+	return r.ranOut
 }
 
 // layer returns the named layer, or nil.
@@ -361,6 +383,14 @@ func verdict(r *Report) (culprit, sentence string) {
 	if len(degraded) > 0 {
 		return "", fmt.Sprintf("nothing between here and %s is down, but %s needs attention.",
 			r.Target, strings.Join(degraded, " and "))
+	}
+	if r.undecided() {
+		why := "nothing here is a sign of a fault, or of health"
+		if r.ranOut {
+			why = "its time ran out, so raise --timeout"
+		}
+		return "", fmt.Sprintf("narc can't tell whether %s works: it could not check %s. %s.",
+			r.Target, strings.Join(unreachableLayers(r), ", "), why)
 	}
 	if unknown := unreachableLayers(r); len(unknown) > 0 {
 		return "", fmt.Sprintf("everything narc could check between here and %s is healthy — but it could not check %s.",
@@ -420,7 +450,7 @@ func (r *Report) Answer() string {
 }
 
 // Summary is the answer in a few words: "healthy", "degraded at TLS",
-// "broken at L4".
+// "broken at L4", "not determined".
 func (r *Report) Summary() string {
 	switch r.ExitCode() {
 	case 0:
@@ -432,6 +462,8 @@ func (r *Report) Summary() string {
 			}
 		}
 		return "degraded"
+	case exitUnknown:
+		return "not determined"
 	default:
 		if r.Culprit != "" {
 			return "broken at " + r.Culprit

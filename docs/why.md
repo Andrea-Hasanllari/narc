@@ -185,7 +185,9 @@ accounts get locked. Start the watch again once the login is fixed.
 | `--exec` | — | with `--every`: run a command on each change |
 
 Exit status: **0** healthy · **1** degraded · **2** broken — same contract as
-`doctor`, so both work from cron and CI.
+`doctor`, so both work from cron and CI. **69** means that narc could not tell:
+it has no way to send ICMP and no port answered, or `--timeout` ended the walk
+before it had an answer.
 
 ```bash
 narc why db-prod:5432 --json | jq -r '.culprit'   # DEP

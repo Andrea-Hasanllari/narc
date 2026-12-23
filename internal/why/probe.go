@@ -131,6 +131,7 @@ func (w *walk) run(ctx context.Context) {
 	ev := w.gather(ctx, ip)
 	if w.alt != "" {
 		alt := <-altCh
+		cut := ev.cut || alt.cut // then silence is no verdict on either family
 		altOK := alt.answered
 		primaryOK := reached(ev, w.target.Port)
 		switch {
@@ -142,7 +143,7 @@ func (w *walk) run(ctx context.Context) {
 			w.report.IP = ip
 			ev = w.gather(ctx, ip)
 			defer func() { w.refusedFamilyNote(refused, ip) }()
-		case !primaryOK && altOK:
+		case !cut && !primaryOK && altOK:
 			// The preferred family is the broken one. Walk the one that works,
 			// so TLS and APP still get judged, and lead with the stall.
 			broken := ip
@@ -150,7 +151,7 @@ func (w *walk) run(ctx context.Context) {
 			w.report.IP = ip
 			ev = w.gather(ctx, ip)
 			defer func() { w.familyFinding(broken, ip, true) }()
-		case primaryOK && !altOK:
+		case !cut && primaryOK && !altOK:
 			defer func() { w.familyFinding(w.alt, ip, false) }()
 		}
 	}
@@ -162,7 +163,9 @@ func (w *walk) run(ctx context.Context) {
 		// Say the blackhole check did not run rather than let a clean row imply
 		// it passed.
 		why := "no ICMP socket"
-		if errors.Is(ev.mtuErr, path.ErrNoEcho) {
+		if expired(ctx) {
+			why = "out of time"
+		} else if errors.Is(ev.mtuErr, path.ErrNoEcho) {
 			why = "no echo reply"
 		}
 		l3.Detail += " · path MTU not checked (" + why + ")"
@@ -179,9 +182,10 @@ func (w *walk) run(ctx context.Context) {
 			w.addLastHop(ctx, ip, &l3)
 		}
 	}
+	w.report.ranOut = ev.cut
 	w.add(l3)
 	w.add(l4)
-	if l3.Status == Broken || l4.Status == Broken || l4.Status == Unreached {
+	if l3.Status == Broken || l4.Status == Broken || l4.Status == Unreached || l4.Status == Skipped {
 		w.unreachedFrom(LayerTLS)
 		return
 	}
@@ -218,6 +222,12 @@ func (w *walk) run(ctx context.Context) {
 	// well as the address: the name goes out as SNI and is what the certificate
 	// is verified against, and the address is where the packets go, so TLS is
 	// judged on the same path L3 and L4 just measured.
+	if expired(ctx) {
+		w.add(w.outOfTime(LayerTLS, "not asked yet"))
+		w.add(w.outOfTime(LayerApp, "not asked yet"))
+		w.add(Layer{Name: LayerDep, Status: Unreached, Detail: notPast})
+		return
+	}
 	w.start(LayerTLS)
 	handshake := ev.tcpElapsed
 	if handshake == 0 {
@@ -231,6 +241,10 @@ func (w *walk) run(ctx context.Context) {
 		Deep:       w.opts.Deep,
 	})
 	tlsLayer := w.probeTLS(det)
+	cut := expired(ctx)
+	if cut && len(det.Certs) == 0 && !hostdetail.IsOT(w.port) {
+		tlsLayer = w.outOfTime(LayerTLS, "no certificate had been read")
+	}
 	w.add(tlsLayer)
 	if tlsUnread(det, w.port) && conventionalTLSPort(w.port) {
 		// The service could not be asked anything: a plain-text probe of a
@@ -238,11 +252,14 @@ func (w *walk) run(ctx context.Context) {
 		// a 400 that used to read as a healthy APP row.
 		w.add(Layer{Name: LayerApp, Status: Skipped, Subject: "—",
 			Detail: "not asked — the TLS handshake did not finish"})
-		w.add(Layer{Name: LayerDep, Status: Unreached})
+		w.add(Layer{Name: LayerDep, Status: Unreached, Detail: notPast})
 		return
 	}
 	w.start(LayerApp)
 	appLayer := w.probeApp(det)
+	if cut && (len(det.Services) == 0 || det.Services[0].Banner == "") {
+		appLayer = w.outOfTime(LayerApp, "nothing had identified the service")
+	}
 	// One real request, timed, when the port speaks HTTP and TLS has not
 	// already failed: the split between network and server is the answer to
 	// "it's slow" (F21).
@@ -303,7 +320,7 @@ func (w *walk) addLastHop(ctx context.Context, ip string, l *Layer) {
 	o.ProbeTimeout = 500 * time.Millisecond
 	o.MaxSilent = 3
 	hops, err := path.Trace(ctx, ip, o)
-	if err != nil || len(hops) == 0 {
+	if err != nil || len(hops) == 0 || expired(ctx) { // half a walk ends at the wrong hop
 		return
 	}
 	r := &path.Report{Hops: hops}
@@ -336,6 +353,10 @@ func (w *walk) addLastHop(ctx context.Context, ip string, l *Layer) {
 // unreachedFrom marks every layer from name onward as never probed, so a broken
 // early layer doesn't leave later rows silently missing.
 func (w *walk) unreachedFrom(name string) {
+	detail := ""
+	if w.report.undecided() && w.report.ExitCode() != 2 {
+		detail = notPast // nothing broke, so the usual words would be untrue
+	}
 	order := []string{LayerDNS, LayerL3, LayerL4, LayerTLS, LayerApp, LayerDep}
 	start := 0
 	for i, n := range order {
@@ -346,7 +367,7 @@ func (w *walk) unreachedFrom(name string) {
 	}
 	for _, n := range order[start:] {
 		if w.report.layer(n) == nil {
-			w.add(Layer{Name: n, Status: Unreached})
+			w.add(Layer{Name: n, Status: Unreached, Detail: detail})
 		}
 	}
 }
@@ -365,6 +386,10 @@ func (w *walk) probeDNS(ctx context.Context) (string, bool) {
 	t0 := time.Now()
 	addrs, err := net.DefaultResolver.LookupHost(cctx, w.target.Host)
 	w.dnsTime = time.Since(t0)
+	if err != nil && expired(ctx) {
+		w.add(w.outOfTime(LayerDNS, "the lookup had not finished"))
+		return "", false
+	}
 	if err != nil || len(addrs) == 0 {
 		f := doctor.NewFinding(doctor.Critical, "dns",
 			fmt.Sprintf("%s does not resolve", w.target.Host),
@@ -385,6 +410,21 @@ func (w *walk) probeDNS(ctx context.Context) (string, bool) {
 	return pick, true
 }
 
+// expired is true once the time for the whole walk is over. The deadline is
+// compared as well: a dialer keeps its own clock, and gives up a moment before
+// ctx.Err() says why.
+func expired(ctx context.Context) bool {
+	end, ok := ctx.Deadline()
+	return ctx.Err() != nil || (ok && !time.Now().Before(end))
+}
+
+// outOfTime is the layer that --timeout cut off. Silence from a probe that was
+// not given its time says nothing about the network (F117).
+func (w *walk) outOfTime(name, what string) Layer {
+	w.report.ranOut = true
+	return Layer{Name: name, Subject: "—", Status: Skipped, Detail: what + " when narc's time ran out"}
+}
+
 // ---- L3 / L4 ---------------------------------------------------------------
 
 // evidence is everything measured about getting to the target, before any of it
@@ -402,6 +442,7 @@ type evidence struct {
 	tcpErr      error
 	openPorts   []int // when no port was named: which of the common set answered
 	portScanned bool
+	cut         bool // the walk's time ran out before the port had its full wait
 
 	// mtu is the path-MTU measurement. It is the only evidence here that a
 	// successful handshake cannot vouch for: a blackholed path completes the
@@ -432,9 +473,11 @@ func (w *walk) gather(ctx context.Context, ip string) evidence {
 		if w.target.Port == 0 {
 			ev.openPorts = commonPorts(ctx, ip)
 			ev.portScanned = true
+			ev.cut = expired(ctx)
 			return
 		}
 		ev.tcpOpen, ev.tcpRefused, ev.tcpElapsed, ev.tcpErr = dialTCP(ctx, ip, w.target.Port)
+		ev.cut = !ev.tcpOpen && !ev.tcpRefused && expired(ctx)
 	}()
 
 	if !w.opts.NoPath {
@@ -509,6 +552,10 @@ func commonPorts(ctx context.Context, ip string) []int {
 	return open
 }
 
+const notPast = "not reached — narc could not check the layers before it"
+
+const cutDetail = "no answer yet when narc's time ran out"
+
 // classify turns evidence into the L3 and L4 rows. This is the diagnostic core,
 // and the whole reason `why` can claim to name a layer:
 //
@@ -537,6 +584,8 @@ func classify(ev evidence, port int) (l3, l4 Layer) {
 			l3.Status, l3.Detail = OK, rttDetail()
 		case len(ev.openPorts) > 0:
 			l3.Status, l3.Detail = OK, "no ICMP reply, but TCP got through — pings are filtered, the host is not"
+		case ev.cut:
+			l3.Status, l3.Detail = Skipped, cutDetail
 		case !ev.icmpAvailable:
 			l3.Status = Skipped
 			l3.Detail = "narc can't send ICMP here and no common port answered, so silence proves nothing (`narc caps`)"
@@ -548,6 +597,13 @@ func classify(ev evidence, port int) (l3, l4 Layer) {
 		}
 		if l3.Status == Broken || l3.Status == Skipped {
 			l4.Status = Unreached
+			if l3.Status == Skipped {
+				l4.Detail = notPast
+			}
+			return l3, l4
+		}
+		if len(ev.openPorts) == 0 && ev.cut {
+			l4.Status, l4.Detail = Skipped, cutDetail
 			return l3, l4
 		}
 		if len(ev.openPorts) == 0 {
@@ -557,6 +613,9 @@ func classify(ev evidence, port int) (l3, l4 Layer) {
 		}
 		l4.Status = OK
 		l4.Detail = "open: " + intsCSV(ev.openPorts)
+		if ev.cut {
+			l4.Detail += " · narc's time ran out before it had tried every common port"
+		}
 		return l3, l4
 	}
 
@@ -585,6 +644,15 @@ func classify(ev evidence, port int) (l3, l4 Layer) {
 		l4.Verdict = fmt.Sprintf("the host is up and answering, but nothing is listening on %s. "+
 			"this is the service, not the network and not a firewall — a firewall would have dropped the packet, "+
 			"and this one was refused.", portSubject(port))
+
+	case ev.cut:
+		// Before every reading of silence below: the port was not given the
+		// time in which silence means something.
+		l3.Status, l3.Detail = Skipped, cutDetail
+		if ev.icmpOK {
+			l3.Status, l3.Detail = OK, rttDetail()
+		}
+		l4.Status, l4.Detail = Skipped, cutDetail
 
 	case ev.icmpOK:
 		l3.Status, l3.Detail = OK, rttDetail()
@@ -969,6 +1037,9 @@ func (w *walk) probeDep(ctx context.Context, ip string, det *hostdetail.Report) 
 		return l
 	}
 	c, err := db.Open(ctx, engine, w.opts.DSN, db.DefaultOptions())
+	if err != nil && expired(ctx) {
+		return w.outOfTime(LayerDep, "the database had not answered the login")
+	}
 	if err != nil {
 		f := doctor.NewFinding(doctor.Critical, "database",
 			"the port accepts TCP but the database refuses the connection",

@@ -105,6 +105,7 @@ func reached(ev evidence, port int) bool {
 type reach struct {
 	answered bool // the port answered (open or refused), or a ping did
 	open     bool // the port accepted the connection
+	cut      bool // no answer, and it did not get its full wait
 }
 
 // reaches asks the same question of the other family's address, as cheaply as
@@ -114,10 +115,10 @@ func (w *walk) reaches(ctx context.Context, ip string) reach {
 		cctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 		defer cancel()
 		open, refused, _, _ := dialTCP(cctx, ip, w.target.Port)
-		return reach{answered: open || refused, open: open}
+		return reach{answered: open || refused, open: open, cut: !open && !refused && expired(ctx)}
 	}
 	ok, _, _ := pingOnce(ctx, ip)
-	return reach{answered: ok}
+	return reach{answered: ok, cut: !ok && expired(ctx)}
 }
 
 // refusedFamilyNote says that the preferred family refused and the walk

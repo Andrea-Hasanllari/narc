@@ -177,6 +177,10 @@ from source before it.
 - **A receiver that doesn't say what it has replayed is no longer judged by it.** A healthy
   `pg_receivewal` was flagged as lagging. Its lag is now what it has not received yet,
   and whether it saved or applied the rest is listed under "not checked".
+- **`narc why` says when it can't tell, and exits 69.** Without a way to send ICMP and with
+  no port answering, it said "healthy" and exited 0. When `--timeout` ended the walk
+  before a probe had its full wait, it blamed the network, or one address family, and
+  exited 1 or 2. The rows now say that the time ran out.
 - **The console shows a result only under the host it belongs to.** Leaving a host's detail
   or a `why` walk early and opening the next could show the first one's services,
   certificates or verdict there.

@@ -191,6 +191,8 @@ func (m *WhyModel) render() string {
 			st, mark = cRed, "✗"
 		case m.report.ExitCode() == 1:
 			st, mark = cYellow, "⚠"
+		case m.report.ExitCode() != 0:
+			st, mark = cYellow, "?"
 		}
 		for i, line := range wrapText(m.report.Verdict, m.width-14) {
 			lead := "            "
