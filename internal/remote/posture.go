@@ -23,4 +23,6 @@ type Posture struct {
 	// Limits are the things this collection could not determine, phrased for a
 	// reader. They end up in the baseline and in `narc compare`'s output.
 	Limits []string
+	// Unread is baseline.Baseline's field of that name.
+	Unread []string
 }

@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -168,14 +169,26 @@ flags:
 	// answer, because on a static network the thing that changed is usually the
 	// thing that broke.
 	t0 = time.Now()
-	if base, err := baseline.Load(baseline.DefaultName); err != nil {
+	if base, err := baseline.Load(baseline.DefaultName); err != nil && !errors.Is(err, baseline.ErrNone) {
+		b.Unknown("what changed since this machine was known good", err.Error(),
+			"narc baseline save --force   (replaces it, once the machine is known to work)")
+	} else if err != nil {
 		b.Unknown("what changed since this machine was known good",
 			"no baseline is stored on this host, so narc can only describe the present",
 			"narc baseline save   (run it while the machine is working, not during the outage)")
 	} else {
 		// No sweep here, for the same reason bundle never sweeps. Host-level
 		// drift is recorded as unchecked inside the report.
-		drep := base.Compare(links, sockets, nil)
+		now := baseline.Capture(base.Name, "", base.Host, "", links, sockets, "", nil)
+		if links == nil {
+			now.Unread = append(now.Unread, baseline.PartLinks)
+			now.Limits = append(now.Limits, "the interfaces were not collected in this run")
+		}
+		if sockets == nil {
+			now.Unread = append(now.Unread, "tcp", "tcp6", "udp", "udp6")
+			now.Limits = append(now.Limits, "the sockets were not collected in this run")
+		}
+		drep := base.CompareCaptured(now)
 		err := b.AddJSON("drift.json", drep)
 		b.Ran("drift", "drift.json", time.Since(t0), err)
 		if err == nil {
@@ -301,7 +314,10 @@ func driftSection(r *baseline.Report, b *baseline.Baseline) bundle.Section {
 	s.Lead = fmt.Sprintf("Compared against baseline %q, taken %s%s. %s.",
 		r.Baseline, r.Age, noteSuffix(b), words.Count(len(r.Changes), "difference"))
 	if len(r.Changes) == 0 {
-		s.Lead += " Nothing about this machine's posture has changed since it was known good."
+		s.Lead += " Nothing has changed in what narc compared."
+		if len(r.Unchecked) > 0 {
+			s.Lead += fmt.Sprintf(" Not compared: %s.", strings.Join(r.Unchecked, "; "))
+		}
 	}
 	for _, c := range r.Changes {
 		s.Items = append(s.Items, bundle.Item{

@@ -5,9 +5,11 @@ package remote
 import (
 	"io/fs"
 	"net"
+	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/Andrea-Hasanllari/narc/internal/baseline"
 	"github.com/Andrea-Hasanllari/narc/internal/conns"
 	"github.com/Andrea-Hasanllari/narc/internal/doctor"
 	"github.com/Andrea-Hasanllari/narc/internal/nic"
@@ -29,6 +31,7 @@ func (c *Collection) BuildPosture() (*Posture, error) {
 		}
 	}
 	if len(p.Links) == 0 {
+		p.Unread = append(p.Unread, baseline.PartLinks)
 		p.Limits = append(p.Limits,
 			"no interfaces were readable under /sys/class/net — physical-layer facts are missing from this posture")
 	}
@@ -47,16 +50,25 @@ func (c *Collection) BuildPosture() (*Posture, error) {
 	for _, t := range tables {
 		b, ok := c.File(t.path)
 		if !ok {
+			// Not there at all means a kernel without IPv6, say. There and not
+			// readable means listeners that narc does not know about.
+			if slices.Contains(c.Unreadable, t.path) {
+				p.Unread = append(p.Unread, t.proto)
+				p.Limits = append(p.Limits, t.path+" could not be read, so "+t.proto+" listeners are missing")
+			}
 			continue
 		}
 		gotAny = true
 		socks, err := conns.ParseProcNetRows(strings.NewReader(string(b)), t.proto, t.udp)
 		if err != nil {
+			p.Unread = append(p.Unread, t.proto)
+			p.Limits = append(p.Limits, t.path+" could not be parsed, so "+t.proto+" listeners are missing: "+err.Error())
 			continue
 		}
 		p.Listeners = append(p.Listeners, socks...)
 	}
 	if !gotAny {
+		p.Unread = append(p.Unread, "tcp", "tcp6", "udp", "udp6")
 		p.Limits = append(p.Limits, "no socket tables were readable under /proc/net — the listener list is empty, not empty-because-nothing-listens")
 	} else {
 		p.Limits = append(p.Limits,

@@ -120,6 +120,7 @@ func baselineSave(args []string) error {
 		listeners []conns.Socket
 		hostname  string
 		limits    []string
+		unread    []string
 	)
 	if *host != "" {
 		// A remote posture is collected in one SSH round trip and parsed by the
@@ -134,15 +135,21 @@ func baselineSave(args []string) error {
 		if err != nil {
 			return err
 		}
-		links, listeners, hostname, limits = p.Links, p.Listeners, p.Hostname, p.Limits
+		links, listeners, hostname, limits, unread = p.Links, p.Listeners, p.Hostname, p.Limits, p.Unread
 		if hostname == "" {
 			hostname = remote.Target(*host).Host()
 		}
 	} else {
-		var err error
-		links, listeners, err = capturePosture(ctx)
+		var (
+			noLinks string
+			err     error
+		)
+		links, listeners, noLinks, err = capturePosture(ctx)
 		if err != nil {
 			return err
+		}
+		if noLinks != "" {
+			limits, unread = append(limits, noLinks), append(unread, baseline.PartLinks)
 		}
 		hostname, _ = os.Hostname()
 	}
@@ -157,7 +164,7 @@ func baselineSave(args []string) error {
 	}
 
 	b := baseline.Capture(*name, *note, hostname, Version, links, listeners, *sweep, hosts)
-	b.Limits = limits
+	b.Limits, b.Unread = limits, unread
 	if *host != "" {
 		b.Source = string(*host)
 	}
@@ -213,12 +220,16 @@ func sweptSuffix(b *baseline.Baseline) string {
 // capturePosture reads the two local collectors a baseline is built from.
 // Failure here is fatal rather than partial: a baseline missing half the
 // machine would later report every absent thing as drift.
-func capturePosture(ctx context.Context) ([]nic.Link, []conns.Socket, error) {
-	var links []nic.Link
-	if ok, _ := nic.Support(); ok {
+//
+// Interfaces are the exception, where this system has none to read: noLinks
+// then says why, and a comparison leaves them out.
+func capturePosture(ctx context.Context) (links []nic.Link, listeners []conns.Socket, noLinks string, err error) {
+	if ok, why := nic.Support(); !ok {
+		noLinks = "interfaces could not be read: " + why
+	} else {
 		s, err := nic.Collect(nic.DefaultOptions())
 		if err != nil {
-			return nil, nil, fmt.Errorf("reading interfaces: %w", err)
+			return nil, nil, "", fmt.Errorf("reading interfaces: %w", err)
 		}
 		links = s.Links
 	}
@@ -228,14 +239,14 @@ func capturePosture(ctx context.Context) ([]nic.Link, []conns.Socket, error) {
 	o.IncludeUDP = true
 	c, err := conns.Local(o)
 	if err != nil {
-		return nil, nil, fmt.Errorf("reading sockets: %w", err)
+		return nil, nil, "", fmt.Errorf("reading sockets: %w", err)
 	}
 	defer c.Close()
 	rep, err := c.Collect(ctx)
 	if err != nil {
-		return nil, nil, fmt.Errorf("reading sockets: %w", err)
+		return nil, nil, "", fmt.Errorf("reading sockets: %w", err)
 	}
-	return links, rep.Sockets, nil
+	return links, rep.Sockets, noLinks, nil
 }
 
 func sweepHosts(ctx context.Context, cidr string) ([]scan.Host, error) {
@@ -364,7 +375,7 @@ answers a question `+"`narc nic`"+` structurally cannot: it only ever compares t
 samples seconds apart, so a cable that has been degrading for months is
 invisible to it and obvious here.
 
-exit status: 0 no drift · 1 drift found · 69 no baseline to compare against
+exit status: 0 no drift · 1 drift found · 69 no baseline, or a part could not be read
 
 examples:
   narc drift
@@ -392,7 +403,7 @@ flags:
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	links, listeners, err := capturePosture(ctx)
+	links, listeners, noLinks, err := capturePosture(ctx)
 	if err != nil {
 		return err
 	}
@@ -409,7 +420,11 @@ flags:
 		}
 	}
 
-	rep := b.Compare(links, listeners, hosts)
+	now := baseline.Capture(b.Name, "", b.Host, "", links, listeners, cidr, hosts)
+	if noLinks != "" {
+		now.Limits, now.Unread = []string{noLinks}, []string{baseline.PartLinks}
+	}
+	rep := b.CompareCaptured(now)
 
 	if *jsonOut {
 		if err := driftJSON.write(rep); err != nil {
@@ -418,11 +433,31 @@ flags:
 	} else {
 		printDrift(rep, b)
 	}
+	return compareExit(rep, b, now)
+}
 
-	if len(rep.Changes) > 0 {
+// compareExit is 1 for a difference and 0 for none. "None" needs both sides to
+// have been read: with a part missing it is 69, narc could not do the job.
+func compareExit(r *baseline.Report, a, b *baseline.Baseline) error {
+	switch {
+	case len(r.Changes) > 0:
 		return ExitError{Code: 1}
+	case len(a.Unread)+len(b.Unread) > 0:
+		return ExitError{Code: ExitFailed}
 	}
 	return nil
+}
+
+// printUnchecked keeps a short list from reading as "nothing differs" when narc
+// looked at only part of the picture.
+func printUnchecked(r *baseline.Report) {
+	if len(r.Unchecked) == 0 {
+		return
+	}
+	fmt.Println()
+	for _, u := range r.Unchecked {
+		fmt.Printf("%s %s\n", dDim.Render("·"), dDim.Render("not compared: "+u))
+	}
 }
 
 func printDrift(r *baseline.Report, b *baseline.Baseline) {
@@ -457,14 +492,7 @@ func printDrift(r *baseline.Report, b *baseline.Baseline) {
 		}
 	}
 
-	// Never let a short list read as "nothing drifted" when narc only looked at
-	// part of the picture.
-	if len(r.Unchecked) > 0 {
-		fmt.Println()
-		for _, u := range r.Unchecked {
-			fmt.Printf("%s %s\n", dDim.Render("·"), dDim.Render("not compared: "+u))
-		}
-	}
+	printUnchecked(r)
 }
 
 func nzDash(s string) string {
@@ -502,7 +530,8 @@ posture over SSH with nothing installed on it. Or run `+"`narc baseline save`"+`
 and copy the file into the directory `+"`narc baseline path`"+` prints, or lift it from
 a bundle.
 
-exit status: 0 identical · 1 differences found · 69 a baseline is missing
+exit status: 0 identical · 1 differences found · 69 a baseline is missing,
+             or a part of one could not be read
 
 examples:
   narc compare line3-hmi-good line3-hmi-broken
@@ -543,10 +572,7 @@ flags:
 	} else {
 		printCompare(rep, a, b)
 	}
-	if len(rep.Changes) > 0 {
-		return ExitError{Code: 1}
-	}
-	return nil
+	return compareExit(rep, a, b)
 }
 
 func printCompare(r *baseline.Report, a, b *baseline.Baseline) {
@@ -559,9 +585,10 @@ func printCompare(r *baseline.Report, a, b *baseline.Baseline) {
 
 	if len(r.Changes) == 0 {
 		fmt.Printf("\n%s %s\n", dGreen.Render("✓"),
-			"the two are identical in everything narc compares")
+			"no difference in anything narc compared")
 		fmt.Printf("  %s\n", dDim.Render(
 			"MACs and error counters are excluded — two machines are supposed to differ there"))
+		printUnchecked(r)
 		return
 	}
 
@@ -583,12 +610,7 @@ func printCompare(r *baseline.Report, a, b *baseline.Baseline) {
 		}
 	}
 
-	if len(r.Unchecked) > 0 {
-		fmt.Println()
-		for _, u := range r.Unchecked {
-			fmt.Printf("%s %s\n", dDim.Render("·"), dDim.Render("not compared: "+u))
-		}
-	}
+	printUnchecked(r)
 }
 
 // peerPhrasing rewrites drift wording ("not listening at baseline") into the

@@ -37,4 +37,5 @@ running on one and not the other, a link negotiated differently, a missing
 interface. Those same differences are still reported by `drift`, where they mean
 something.
 
-Exit status: **0** identical · **1** differences · **69** a baseline is missing.
+Exit status: **0** identical · **1** differences · **69** a baseline is missing,
+or there is no difference but a part of one could not be read (listed as "not compared").

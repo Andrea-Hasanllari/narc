@@ -34,6 +34,7 @@ package baseline
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"time"
 
@@ -111,7 +112,15 @@ type Baseline struct {
 	// that has to travel with the data rather than be rediscovered by whoever
 	// compares it later.
 	Limits []string `json:"limits"`
+	// Unread names the parts of the posture that could not be read at all, each
+	// with its reason in Limits. A comparison leaves them out: an unreadable
+	// table is not a machine whose services all stopped.
+	Unread []string `json:"unread"`
 }
+
+// PartLinks is the network interfaces in Baseline.Unread. The listener tables go
+// by their protocol: tcp, tcp6, udp, udp6.
+const PartLinks = "links"
 
 // Kind classifies a difference.
 type Kind string
@@ -209,7 +218,11 @@ const (
 // no sweep was run now; that is recorded as unchecked rather than reported as
 // every host having vanished.
 func (b *Baseline) Compare(links []nic.Link, listeners []conns.Socket, hosts []scan.Host) *Report {
-	now := Capture(b.Name, "", b.Host, "", links, listeners, "", hosts)
+	return b.CompareCaptured(Capture(b.Name, "", b.Host, "", links, listeners, "", hosts))
+}
+
+// CompareCaptured is Compare for a posture that knows what it could not read.
+func (b *Baseline) CompareCaptured(now *Baseline) *Report {
 	return b.compare(now, Temporal)
 }
 
@@ -227,9 +240,21 @@ func (b *Baseline) compare(now *Baseline, mode Mode) *Report {
 	if mode == Peer {
 		r.Against = now.Name
 	}
+	for _, side := range []*Baseline{b, now} {
+		who := ""
+		if mode == Peer {
+			who = side.Name + ": "
+		}
+		for _, l := range side.Limits {
+			r.Unchecked = append(r.Unchecked, who+l)
+		}
+	}
+	unread := append(slices.Clone(b.Unread), now.Unread...)
 	b.compareLocation(now, r, mode)
-	b.compareLinks(now, r, mode)
-	b.compareListeners(now, r, mode)
+	if !slices.Contains(unread, PartLinks) {
+		b.compareLinks(now, r, mode)
+	}
+	b.compareListeners(now, r, mode, unread)
 	b.compareSweep(now, r)
 
 	sort.SliceStable(r.Changes, func(i, j int) bool {
@@ -373,7 +398,7 @@ func (b *Baseline) compareLinks(now *Baseline, r *Report, mode Mode) {
 	}
 }
 
-func (b *Baseline) compareListeners(now *Baseline, r *Report, mode Mode) {
+func (b *Baseline) compareListeners(now *Baseline, r *Report, mode Mode, unread []string) {
 	// The comparison is identical in both modes; only the explanation differs.
 	// "wasn't there when this machine was signed off" is meaningless when the
 	// two sides are two different machines.
@@ -387,11 +412,15 @@ func (b *Baseline) compareListeners(now *Baseline, r *Report, mode Mode) {
 	}
 	was := map[string]Listener{}
 	for _, l := range b.Listeners {
-		was[l.key()] = l
+		if !slices.Contains(unread, l.Proto) {
+			was[l.key()] = l
+		}
 	}
 	is := map[string]Listener{}
 	for _, l := range now.Listeners {
-		is[l.key()] = l
+		if !slices.Contains(unread, l.Proto) {
+			is[l.key()] = l
+		}
 	}
 
 	for k, cur := range is {

@@ -177,6 +177,13 @@ from source before it.
 - **A receiver that doesn't say what it has replayed is no longer judged by it.** A healthy
   `pg_receivewal` was flagged as lagging. Its lag is now what it has not received yet,
   and whether it saved or applied the rest is listed under "not checked".
+- **What a baseline could not read is no longer a difference, or silence.** With
+  `baseline save --host`, a socket table that the SSH user may not read was left out
+  without a word, and `compare` listed its services as missing. Such parts are now left
+  out of the comparison and named. `compare` printed them only when there was a
+  difference. `compare` and `drift` exit 69 instead of 0 when a part is missing and
+  nothing else differs. A bundle says that a stored baseline is damaged, where it said
+  that there was none.
 - **An interrupted `narc baseline save --sweep` stores nothing.** Ctrl-C during the sweep
   saved the part that was done, and `drift` then compared against half a network. `drift`
   itself stops too. Both exit 69.

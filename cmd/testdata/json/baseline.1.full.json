@@ -64,5 +64,8 @@
   "source": "text",
   "limits": [
     "text"
+  ],
+  "unread": [
+    "text"
   ]
 }

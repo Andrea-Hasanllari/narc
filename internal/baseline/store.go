@@ -2,6 +2,7 @@ package baseline
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -98,6 +99,10 @@ func Save(b *Baseline, overwrite bool) (string, error) {
 	return p, nil
 }
 
+// ErrNone is Load's error when there is no such baseline, as opposed to one that
+// is there and can't be used.
+var ErrNone = errors.New("no baseline")
+
 // Load reads a baseline by name.
 func Load(name string) (*Baseline, error) {
 	if err := ValidName(name); err != nil {
@@ -106,7 +111,7 @@ func Load(name string) (*Baseline, error) {
 	data, err := os.ReadFile(path(name))
 	if err != nil {
 		if os.IsNotExist(err) {
-			return nil, fmt.Errorf("no baseline named %q — take one with `narc baseline save`", name)
+			return nil, fmt.Errorf("%w named %q — take one with `narc baseline save`", ErrNone, name)
 		}
 		return nil, err
 	}

@@ -7,9 +7,12 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Andrea-Hasanllari/narc/internal/baseline"
 )
 
 const nonce = "narcTESTNONCE"
@@ -401,4 +404,16 @@ func FuzzParse(f *testing.F) {
 			_, _ = c.BuildPosture()
 		}
 	})
+}
+
+func TestPostureNamesTheTableItCouldNotRead(t *testing.T) {
+	c := &Collection{Files: map[string][]byte{"/proc/net/tcp": []byte("  sl\n")}, Unreadable: []string{"/proc/net/tcp6"}}
+	p, err := c.BuildPosture()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// udp and udp6 are not there at all, which is a kernel's own business.
+	if !slices.Equal(p.Unread, []string{baseline.PartLinks, "tcp6"}) || !strings.Contains(strings.Join(p.Limits, " "), "/proc/net/tcp6") {
+		t.Errorf("unread %q, limits %q", p.Unread, p.Limits)
+	}
 }

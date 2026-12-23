@@ -1,6 +1,9 @@
 package baseline
 
 import (
+	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -385,5 +388,33 @@ func TestPeerModeReportsServiceDifferences(t *testing.T) {
 	// The explanation has to be peer-shaped, not drift-shaped.
 	if strings.Contains(c.Why, "signed off") {
 		t.Errorf("peer comparison used drift wording: %q", c.Why)
+	}
+}
+
+// F118: a table that the SSH user may not read made every service in it "gone".
+func TestWhatWasNotReadIsNotADifference(t *testing.T) {
+	a := capture([]nic.Link{link("eth0")}, []conns.Socket{listener("tcp", "0.0.0.0", 22, ""), listener("tcp6", "::", 443, "")}, nil)
+	b := capture(nil, []conns.Socket{listener("tcp", "0.0.0.0", 22, "")}, nil)
+	b.Unread, b.Limits = []string{"tcp6", PartLinks}, []string{"no permission"}
+	for name, r := range map[string]*Report{"peer": a.ComparePeer(b), "peer, other way": b.ComparePeer(a), "temporal": a.CompareCaptured(b)} {
+		if len(r.Changes) != 0 || !strings.Contains(strings.Join(r.Unchecked, " "), "no permission") {
+			t.Errorf("%s: changes %+v, unchecked %q", name, r.Changes, r.Unchecked)
+		}
+	}
+}
+
+func TestADamagedBaselineIsNotAMissingOne(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	if _, err := Load("x"); !errors.Is(err, ErrNone) {
+		t.Errorf("missing: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Dir(path("x")), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path("x"), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load("x"); err == nil || errors.Is(err, ErrNone) {
+		t.Errorf("damaged: %v", err)
 	}
 }

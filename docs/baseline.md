@@ -68,6 +68,6 @@ vanished.
 | `narc drift [--baseline x] [--sweep CIDR] [--no-sweep] [--json]` | compare now against it |
 
 Exit status: `drift` returns **0** no drift · **1** drift found · **69** no
-baseline to compare against. [`narc bundle`](bundle.md)
+baseline to compare against, or nothing changed but a part could not be read. [`narc bundle`](bundle.md)
 includes the drift report automatically when a baseline exists, and names its
 absence as a gap when it doesn't.
