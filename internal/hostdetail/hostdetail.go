@@ -7,11 +7,14 @@ package hostdetail
 
 import (
 	"context"
+	"math"
 	"os/exec"
 	"slices"
 	"sort"
 	"sync"
 	"time"
+
+	"github.com/Andrea-Hasanllari/narc/internal/words"
 )
 
 // Service is one probed port's service identification.
@@ -62,9 +65,23 @@ type Cert struct {
 	TrustErr string
 }
 
-// DaysLeft is how many whole days remain until the cert expires (negative if expired).
+// DaysLeft is how many whole days remain until the cert expires, and negative
+// from the moment it has. Rounding toward zero made a certificate that expired
+// this morning one that "expires in 0 days" (F107).
 func (c Cert) DaysLeft() int {
-	return int(time.Until(c.NotAfter).Hours() / 24)
+	return int(math.Floor(time.Until(c.NotAfter).Hours() / 24))
+}
+
+// ExpiredFor says how long ago the certificate expired: "5 hours", "12 days".
+func (c Cert) ExpiredFor() string {
+	hours := int(time.Since(c.NotAfter).Hours())
+	switch {
+	case hours < 1:
+		return "less than an hour"
+	case hours < 48:
+		return words.Count(hours, "hour")
+	}
+	return words.Count(hours/24, "day")
 }
 
 // OSMatch is one candidate from nmap's OS fingerprint.

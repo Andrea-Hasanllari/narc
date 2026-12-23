@@ -177,6 +177,11 @@ from source before it.
 - **A receiver that doesn't say what it has replayed is no longer judged by it.** A healthy
   `pg_receivewal` was flagged as lagging. Its lag is now what it has not received yet,
   and whether it saved or applied the rest is listed under "not checked".
+- **`narc doctor` looks for certificates where the services listen.** It asked 127.0.0.1
+  only, so an expired certificate on any other address was "no TLS certificates to
+  expire". A listener it could not ask is now listed as not checked, and an industrial
+  port on this host is not asked. A certificate that expired less than a day ago was
+  "expires in 0 days", in `doctor`, `why` and the console.
 - **`narc why` notices an answer that never arrives whole.** A web server that sent its
   headers and then stalled or hung up was "healthy", exit 0. It is now a warning, exit 1.
   An answer still arriving when narc stops reading is a note.

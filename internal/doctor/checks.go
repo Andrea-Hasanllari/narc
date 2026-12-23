@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"os"
 	"strings"
 	"sync"
@@ -383,33 +384,90 @@ func checkLocalTLS(ctx context.Context, r *Report, _ Options) {
 		return
 	}
 
-	ports := localListenPorts(rep)
-	if len(ports) == 0 {
+	where := listenersOf(rep)
+	if len(where) == 0 {
 		return
 	}
-	certs := hostdetail.ScanCerts(ctx, "127.0.0.1", ports, time.Second)
-	if len(certs) == 0 {
-		r.ok("%s, no TLS certificates to expire", words.Count(len(ports), "local listener"))
-		return
+	judgeLocalCerts(r, readLocalCerts(ctx, where, time.Second))
+}
+
+// listener is where a local listener can be reached from this host.
+type listener struct {
+	at  netip.AddrPort
+	any bool // it listens on every address, and at is only one of them
+}
+
+// localCert is what one listener said when asked for its certificate.
+type localCert struct {
+	listener
+	cert hostdetail.Cert
+	ok   bool  // it speaks TLS, and cert is its certificate
+	err  error // narc could not tell
+}
+
+// readLocalCerts asks every listener on the address it listens on.
+func readLocalCerts(ctx context.Context, where []listener, timeout time.Duration) []localCert {
+	out := make([]localCert, len(where))
+	slots := make(chan struct{}, 64)
+	var wg sync.WaitGroup
+	for i, l := range where {
+		wg.Add(1)
+		slots <- struct{}{}
+		go func() {
+			defer func() { <-slots; wg.Done() }()
+			port := int(l.at.Port())
+			c, ok, err := hostdetail.ReadCert(ctx, l.at.Addr().String(), port, timeout)
+			if err != nil && l.any && l.at.Addr().Is6() {
+				// "::" takes IPv4 too, and this host may have no ::1.
+				c, ok, err = hostdetail.ReadCert(ctx, "127.0.0.1", port, timeout)
+			}
+			out[i] = localCert{l, c, ok, err}
+		}()
 	}
-	healthy := 0
-	for _, cert := range certs {
+	wg.Wait()
+	return out
+}
+
+// judgeLocalCerts turns the answers into findings. What was not read is said,
+// because an expired certificate may be behind it.
+func judgeLocalCerts(r *Report, answers []localCert) {
+	var (
+		healthy, plainText int
+		unread             []string
+		seen               = map[string]bool{}
+	)
+	for _, a := range answers {
+		cert := a.cert
+		if a.err != nil {
+			unread = append(unread, a.at.String())
+			continue
+		}
+		if !a.ok {
+			plainText++
+			continue
+		}
+		// One server on several addresses is one certificate to renew.
+		key := fmt.Sprint(a.at.Port(), cert.Subject, cert.Issuer, cert.NotAfter)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
 		days := cert.DaysLeft()
 		switch {
 		case days < 0:
 			r.add(NewFinding(Critical, "tls",
-				fmt.Sprintf("certificate on :%d expired %d days ago", cert.Port, -days),
+				fmt.Sprintf("certificate on %s expired %s ago", a.at, cert.ExpiredFor()),
 				"renew it — clients are already failing",
 			).WithDetail("subject %q, issuer %q, expired %s",
 				cert.Subject, cert.Issuer, cert.NotAfter.Format("2006-01-02")))
 		case days < 7:
 			r.add(NewFinding(Critical, "tls",
-				fmt.Sprintf("certificate on :%d expires in %d days", cert.Port, days),
+				fmt.Sprintf("certificate on %s expires in %s", a.at, words.Count(days, "day")),
 				"renew now — this becomes an outage on "+cert.NotAfter.Format("2006-01-02"),
 			).WithDetail("subject %q, issuer %q", cert.Subject, cert.Issuer))
 		case days < 30:
 			r.add(NewFinding(Warning, "tls",
-				fmt.Sprintf("certificate on :%d expires in %d days", cert.Port, days),
+				fmt.Sprintf("certificate on %s expires in %s", a.at, words.Count(days, "day")),
 				"schedule renewal before "+cert.NotAfter.Format("2006-01-02"),
 			).WithDetail("subject %q, issuer %q", cert.Subject, cert.Issuer))
 		default:
@@ -419,21 +477,45 @@ func checkLocalTLS(ctx context.Context, r *Report, _ Options) {
 	if healthy > 0 {
 		r.ok("%s valid for 30+ days", words.Count(healthy, "local TLS certificate"))
 	}
+	if len(seen) == 0 && plainText > 0 {
+		r.ok("%s, no TLS certificates to expire", words.Count(plainText, "local listener"))
+	}
+	if n := len(unread); n > 0 {
+		shown := unread[:min(n, 5)]
+		more := ""
+		if n > len(shown) {
+			more = fmt.Sprintf(" and %d more", n-len(shown))
+		}
+		r.skip("certificate expiry: %s could not be asked (%s%s)", words.Count(n, "local listener"), strings.Join(shown, ", "), more)
+	}
 }
 
-// localListenPorts collects distinct loopback/any-address TCP listen ports.
-func localListenPorts(rep *conns.Report) []int {
-	seen := map[int]bool{}
-	var out []int
+// listenersOf is where each local TCP listener can be reached from this host. A
+// listener on one address answers only there: asking 127.0.0.1 about it got a
+// refusal, and that read as "no TLS certificates to expire" (F107).
+func listenersOf(rep *conns.Report) []listener {
+	seen := map[netip.AddrPort]bool{}
+	var out []listener
 	for _, s := range rep.Sockets {
 		if s.State != "LISTEN" || !strings.HasPrefix(s.Proto, "tcp") {
 			continue
 		}
-		if seen[s.LocalPort] {
+		addr, err := netip.ParseAddr(s.LocalAddr)
+		if err != nil {
 			continue
 		}
-		seen[s.LocalPort] = true
-		out = append(out, s.LocalPort)
+		anyAddr := addr.IsUnspecified()
+		switch addr = addr.Unmap(); addr {
+		case netip.IPv4Unspecified():
+			addr = netip.AddrFrom4([4]byte{127, 0, 0, 1})
+		case netip.IPv6Unspecified():
+			addr = netip.IPv6Loopback()
+		}
+		at := netip.AddrPortFrom(addr, uint16(s.LocalPort))
+		if !seen[at] {
+			seen[at] = true
+			out = append(out, listener{at, anyAddr})
+		}
 	}
 	return out
 }

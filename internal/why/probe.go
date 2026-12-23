@@ -752,7 +752,7 @@ func (w *walk) probeTLS(det *hostdetail.Report) Layer {
 	switch {
 	case days < 0:
 		f := doctor.NewFinding(doctor.Critical, "tls",
-			fmt.Sprintf("the certificate expired %d days ago", -days),
+			fmt.Sprintf("the certificate expired %s ago", c.ExpiredFor()),
 			"renew it — every verifying client is already failing").
 			WithDetail("issuer %q, expired %s", c.Issuer, c.NotAfter.Format("2006-01-02"))
 		l.Status, l.Finding = Broken, &f

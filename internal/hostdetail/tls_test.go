@@ -169,7 +169,7 @@ func TestProbeCertByAddressSendsNoSNI(t *testing.T) {
 func TestScanCertsWithoutANameVerifiesNothing(t *testing.T) {
 	cert := (*testCA)(nil).leaf(t, "whatever", time.Now().Add(time.Hour))
 	port := sniServer(t, "unused", cert, cert)
-	certs := ScanCerts(context.Background(), "127.0.0.1", []int{port}, time.Second)
+	certs := ScanCertsFor(context.Background(), "127.0.0.1", "", []int{port}, time.Second)
 	if len(certs) != 1 {
 		t.Fatalf("got %d certs, want 1", len(certs))
 	}

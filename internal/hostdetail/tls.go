@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"fmt"
 	"net"
 	"sort"
 	"strconv"
@@ -40,21 +41,41 @@ const (
 	TrustInvalid Trust = "invalid"
 )
 
-// ScanCerts attempts a TLS handshake on every given port in parallel; ports
-// that aren't actually TLS just time out/fail and are silently dropped, so
-// this is safe to run blind against every open port rather than a curated
-// list of "TLS ports" that would miss anything non-standard.
-//
-// Exported for `narc doctor`, which wants certificate expiry without paying for
-// service identification. It sends no SNI and verifies nothing, because it has
-// no name to do either with — see ScanCertsFor.
-func ScanCerts(ctx context.Context, ip string, ports []int, timeout time.Duration) []Cert {
-	return ScanCertsFor(ctx, ip, "", ports, timeout)
+// ErrCertUnread wraps every reason why narc can't say what certificate a port
+// has, or that it has none.
+var ErrCertUnread = errors.New("certificate not read")
+
+// ReadCert reads the certificate of one port, without a name to send or to
+// verify. ok is false when the port answered and doesn't speak TLS. Not getting
+// an answer is an error, because that port may well have a certificate.
+func ReadCert(ctx context.Context, ip string, port int, timeout time.Duration) (c Cert, ok bool, err error) {
+	if IsOT(port) {
+		return Cert{}, false, fmt.Errorf("%w: narc sends nothing to an industrial port", ErrCertUnread)
+	}
+	c, late, err := handshake(ctx, ip, "", port, timeout)
+	var (
+		op    *net.OpError
+		alert tls.AlertError
+	)
+	switch {
+	case err == nil:
+		return c, true, nil
+	case late:
+		return Cert{}, false, fmt.Errorf("%w: no answer to a TLS handshake in %s", ErrCertUnread, timeout)
+	case errors.As(err, &op) && op.Op == "dial":
+		return Cert{}, false, fmt.Errorf("%w: %w", ErrCertUnread, op.Err)
+	case errors.As(err, &alert), errors.As(err, &op) && op.Op == "remote error":
+		// Only a TLS server sends a TLS alert.
+		return Cert{}, false, fmt.Errorf("%w: it refused narc's handshake: %w", ErrCertUnread, err)
+	}
+	return Cert{}, false, nil
 }
 
-// ScanCertsFor is ScanCerts for a caller that knows what the user typed.
+// ScanCertsFor attempts a TLS handshake on every given port in parallel. Ports
+// that aren't TLS are left out, so it can run against every open port and not
+// only the ones that usually have a certificate.
 //
-// serverName is that name, and it matters twice. It goes out as SNI, without
+// serverName is what the user typed, and it matters twice. It goes out as SNI, without
 // which a server that hosts more than one site answers with a placeholder — or
 // refuses the handshake — so narc would be describing a certificate nobody is
 // ever served. And it is what the certificate is verified against. The dial
@@ -100,6 +121,12 @@ func scanCerts(ctx context.Context, ip, serverName string, ports []int, timeout 
 // probeCert reads one port's certificate. late is true when the handshake
 // was cut off by the deadline rather than refused or answered in plain text.
 func probeCert(ctx context.Context, ip, serverName string, port int, timeout time.Duration) (c Cert, ok, late bool) {
+	c, late, err := handshake(ctx, ip, serverName, port, timeout)
+	return c, err == nil, late
+}
+
+// handshake is probeCert that also returns why there is no certificate.
+func handshake(ctx context.Context, ip, serverName string, port int, timeout time.Duration) (c Cert, late bool, err error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
@@ -124,7 +151,7 @@ func probeCert(ctx context.Context, ip, serverName string, port int, timeout tim
 		// deadline, and the error text differs by where it struck (R3).
 		var ne net.Error
 		late = ctx.Err() != nil || (errors.As(err, &ne) && ne.Timeout())
-		return Cert{}, false, late
+		return Cert{}, late, err
 	}
 	conn := raw.(*tls.Conn)
 	defer conn.Close()
@@ -132,7 +159,7 @@ func probeCert(ctx context.Context, ip, serverName string, port int, timeout tim
 	state := conn.ConnectionState()
 	chain := state.PeerCertificates
 	if len(chain) == 0 {
-		return Cert{}, false, false
+		return Cert{}, false, errors.New("no certificate was sent")
 	}
 	leaf := chain[0]
 	c = Cert{
@@ -163,7 +190,7 @@ func probeCert(ctx context.Context, ip, serverName string, port int, timeout tim
 		c.Trust, c.TrustErr = verifyChain(chain, serverName, time.Now(), nil)
 		c.TrustErr = plain.Text(c.TrustErr)
 	}
-	return c, true, false
+	return c, false, nil
 }
 
 // verifyChain does what the handshake would have done had narc let it, and
