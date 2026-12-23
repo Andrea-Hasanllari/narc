@@ -17,6 +17,12 @@ may still change; anything that would break a script is called out explicitly.
 The first release. "Fixed" and "can break a script" below compare with builds made
 from source before it.
 
+### Changed
+
+- **narc is under the GNU General Public License, version 3 or later.** It was under MIT
+  before the first release. Using it is as free as it was; whoever passes it on, changed
+  or not, passes on the source too.
+
 ### Added
 
 - **`narc` on its own is a live console** (`narc ui`): Doctor, Hosts, Conns,

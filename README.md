@@ -6,7 +6,7 @@
 
 [![CI](https://github.com/Andrea-Hasanllari/narc/actions/workflows/ci.yml/badge.svg)](https://github.com/Andrea-Hasanllari/narc/actions/workflows/ci.yml)
 [![Go Reference](https://pkg.go.dev/badge/github.com/Andrea-Hasanllari/narc.svg)](https://pkg.go.dev/github.com/Andrea-Hasanllari/narc)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![License: GPL-3.0-or-later](https://img.shields.io/badge/License-GPL--3.0--or--later-blue.svg)](LICENSE)
 ![Linux only](https://img.shields.io/badge/platform-linux-informational)
 
 ![narc doctor finding a socket leak and printing the fix](docs/narc-doctor.gif)
@@ -253,3 +253,18 @@ portal, VPN and clock checks were staged, not met. Every staged case is in
 [`docs/demo/`](docs/demo/), and those scripts say so themselves. Replica lag on
 SQL Server has not been tried on a real one, and
 [can be wrong](docs/db.md) when the database is quiet.
+
+---
+
+## License
+
+Copyright (C) 2026 Andrea Hasanllari
+
+narc is free software: you can redistribute it and/or modify it under the terms of
+the GNU General Public License as published by the Free Software Foundation, either
+[version 3](LICENSE) of the License, or (at your option) any later version. It comes
+with no warranty.
+
+Using it, also at work, asks nothing of you. If you pass it on, changed or not, the
+source goes with it under the same terms. The libraries inside the binary keep their own
+licences: [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt).
