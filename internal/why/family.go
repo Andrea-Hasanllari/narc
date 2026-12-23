@@ -2,6 +2,7 @@ package why
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"time"
@@ -36,6 +37,9 @@ func pickFamily(addrs []string, routable func(string) bool) (pick, alt string) {
 	}
 	switch {
 	case v6 != "" && v4 != "" && routable(v6):
+		if !routable(v4) { // this host has no IPv4, which is no fault over there (F147)
+			return v6, ""
+		}
 		return v6, v4
 	case v4 != "":
 		return v4, ""
@@ -110,7 +114,8 @@ type reach struct {
 }
 
 // reaches asks the same question of the other family's address, as cheaply as
-// it can be asked: one connection to the port, or one ping.
+// it can be asked: one connection to the port, or one ping. A ping that is not
+// answered is no silence yet: the common ports are tried, as on the first one.
 func (w *walk) reaches(ctx context.Context, ip string) reach {
 	if w.target.Port != 0 {
 		cctx, cancel := context.WithTimeout(ctx, 3*time.Second)
@@ -120,6 +125,10 @@ func (w *walk) reaches(ctx context.Context, ip string) reach {
 			cut: !open && !refused && (scan.NotSent(err) != nil || expired(ctx))}
 	}
 	ok, _, _, err := pingOnce(ctx, ip)
+	if !ok {
+		open, portErr := commonPorts(ctx, ip)
+		ok, err = len(open) > 0, errors.Join(err, portErr)
+	}
 	return reach{answered: ok, cut: !ok && (err != nil || expired(ctx))}
 }
 
@@ -157,7 +166,7 @@ func (w *walk) familyFinding(brokenIP, workingIP string, preferredBroken bool) {
 	if l == nil || l.Status == Broken {
 		return
 	}
-	what := "it"
+	what := "the host"
 	if w.target.Port != 0 {
 		what = portSubject(w.target.Port)
 	}

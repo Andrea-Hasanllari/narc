@@ -25,6 +25,11 @@ func TestPickFamily(t *testing.T) {
 	if pick, alt := pickFamily(dual, no); pick != "192.0.2.1" || alt != "" {
 		t.Errorf("no v6 route: got %s / %s", pick, alt)
 	}
+	// No IPv4 on this host: that is no fault of the target's IPv4 (F147).
+	only6 := func(ip string) bool { return ip == "2001:db8::1" }
+	if pick, alt := pickFamily(dual, only6); pick != "2001:db8::1" || alt != "" {
+		t.Errorf("no v4 route: got %s / %s", pick, alt)
+	}
 	if pick, alt := pickFamily([]string{"2001:db8::1"}, no); pick != "2001:db8::1" || alt != "" {
 		t.Errorf("v6-only: got %s / %s", pick, alt)
 	}

@@ -177,6 +177,8 @@ from source before it.
 - **A receiver that doesn't say what it has replayed is no longer judged by it.** A healthy
   `pg_receivewal` was flagged as lagging. Its lag is now what it has not received yet,
   and whether it saved or applied the rest is listed under "not checked".
+- **`why` calls the target's IPv4 broken only when it is.** It also did when this machine has
+  no IPv4 itself, and, with no port named, when only ping was dropped.
 - **Dropped large pings alone are no longer a blackhole.** Many firewalls drop them while TCP
   is fine. This can break a script: `narc path` exits 1 for it, not 2, and says how to
   tell. `narc why` exits 2 only when a TLS handshake or a web answer stalls as well,
