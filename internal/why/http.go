@@ -41,6 +41,10 @@ type HTTP struct {
 	// much, not the whole response.
 	Truncated bool   `json:"truncated,omitempty"`
 	Err       string `json:"err,omitempty"`
+
+	unfinished bool          // the body was still open when narc's time ran out
+	quiet      time.Duration // how long nothing had arrived by then
+	stream     bool          // an event stream, open for as long as it is wanted
 }
 
 const (
@@ -51,7 +55,25 @@ const (
 	// slowFirstByte is where a wait for the server stops being normal for a
 	// request to /. Below it narc reports the number and judges nothing.
 	slowFirstByte = time.Second
+
+	// stalledAfter is how long a body must have been silent to be called stuck
+	// and not just large. Reasoned, not measured.
+	stalledAfter = 2 * time.Second
 )
+
+// arrivals remembers when the last byte came.
+type arrivals struct {
+	r    io.Reader
+	last time.Time
+}
+
+func (a *arrivals) Read(p []byte) (int, error) {
+	n, err := a.r.Read(p)
+	if n > 0 {
+		a.last = time.Now()
+	}
+	return n, err
+}
 
 // httpService reports whether the port is one narc can ask a GET of, and
 // whether that is over TLS. An HTTP status from the identifying HEAD settles
@@ -144,7 +166,10 @@ func probeHTTP(ctx context.Context, ip string, port int, host, reqPath string, o
 	h.Location = plain.Text(resp.Header.Get("Location"))
 	h.FirstByte = span(wrote, first)
 
-	n, rerr := io.Copy(io.Discard, io.LimitReader(resp.Body, maxBody+1))
+	h.stream = strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream")
+
+	body := &arrivals{r: resp.Body, last: first}
+	n, rerr := io.Copy(io.Discard, io.LimitReader(body, maxBody+1))
 	h.Transfer = time.Since(first)
 	if n > maxBody {
 		n, h.Truncated = maxBody, true
@@ -152,6 +177,10 @@ func probeHTTP(ctx context.Context, ip string, port int, host, reqPath string, o
 	h.Bytes = n
 	if rerr != nil && !h.Truncated {
 		h.Err = "reading the body: " + rerr.Error()
+		h.quiet = time.Since(body.last)
+		if errors.Is(rerr, context.DeadlineExceeded) || isTimeout(rerr) {
+			h.unfinished = true
+		}
 	}
 	return h
 }
@@ -291,6 +320,25 @@ func judgeHTTP(l *Layer, h *HTTP, target string) {
 		}
 		l.Verdict = fmt.Sprintf("%s, and %s answers %s to %s. "+
 			"the application is erroring, not the network.", fine, target, h.statusText(), get)
+	case h.Err != "" && h.unfinished && (h.stream || h.quiet < stalledAfter):
+		// Open, and either moving or meant to stay open: not a fault.
+		l.Extra = append(l.Extra, doctor.NewFinding(doctor.Info, "app",
+			fmt.Sprintf("the answer to %s had not ended when narc stopped reading, after %s", get, byteSize(h.Bytes)),
+			"a large or slow download looks like this; time it whole with: curl -o /dev/null "+h.URL))
+	case h.Err != "":
+		// The headers said 200, so everything above looked healthy (F106).
+		what := "broke off after " + byteSize(h.Bytes)
+		if h.unfinished {
+			what = fmt.Sprintf("stopped after %s and sent nothing more for %s", byteSize(h.Bytes), roundDur(h.quiet))
+		}
+		f := doctor.NewFinding(doctor.Warning, "app",
+			fmt.Sprintf("the answer to %s %s", get, what),
+			"check the application's log and the upstream it reads from; if small pages work and large ones stop, "+
+				"check the path's MTU: narc path "+hostOf(h.URL))
+		l.Status, l.Finding = Degraded, &f
+		l.Extra = append(l.Extra, splitLine(h))
+		l.Verdict = fmt.Sprintf("%s answers %s to %s, but the answer never arrives whole: it %s.",
+			target, h.statusText(), get, what)
 	case slowServer(h):
 		f := doctor.NewFinding(doctor.Warning, "app",
 			fmt.Sprintf("%s: first byte took %s — the server is slow, not the network", get, roundDur(h.FirstByte)),
@@ -321,6 +369,14 @@ func tlsClause(h *HTTP) string {
 		return " and negotiate TLS"
 	}
 	return ""
+}
+
+func hostOf(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	return u.Hostname()
 }
 
 func pathOf(raw string) string {

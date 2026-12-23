@@ -187,3 +187,41 @@ func TestParseTargetURLPath(t *testing.T) {
 		}
 	}
 }
+
+// F106: 200 OK and then nothing was "healthy".
+func TestHTTPAnswerThatNeverArrivesWhole(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		h    HTTP
+		want Status
+	}{
+		{"stalled", HTTP{Err: "deadline", unfinished: true, quiet: 5 * time.Second}, Degraded},
+		{"cut off", HTTP{Err: "unexpected EOF"}, Degraded},
+		{"still moving", HTTP{Err: "deadline", unfinished: true, quiet: 50 * time.Millisecond}, OK},
+		{"event stream", HTTP{Err: "deadline", unfinished: true, quiet: 5 * time.Second, stream: true}, OK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.h.URL, tc.h.Status, tc.h.Bytes, tc.h.Connect = "http://www.example/", 200, 7, time.Millisecond
+			l := Layer{Name: LayerApp, Status: OK}
+			judgeHTTP(&l, &tc.h, "www.example:80")
+			if l.Status != tc.want || (l.Finding == nil) == (tc.want == Degraded) {
+				t.Errorf("status %v, finding %+v", l.Status, l.Finding)
+			}
+			if tc.want == OK && len(l.Extra) == 0 {
+				t.Error("nothing says that the body was not read to its end")
+			}
+		})
+	}
+}
+
+func TestProbeHTTPSeesTheBodyBreakOff(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Length", "100000")
+		_, _ = w.Write([]byte("partial"))
+	}))
+	defer srv.Close()
+	h := probeHTTP(context.Background(), "127.0.0.1", srv.Listener.Addr().(*net.TCPAddr).Port, "127.0.0.1", "/", false, 0)
+	if h.Status != 200 || h.Err == "" || h.unfinished || h.Bytes != 7 {
+		t.Errorf("got %+v", h)
+	}
+}
