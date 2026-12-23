@@ -193,8 +193,9 @@ never gets back. The port opens, the handshake succeeds, and the connection hang
 the moment a full-size segment is needed — every other layer reports health.
 
 narc measures where packets start vanishing and hands you the MSS clamp. Staged
-in a private network namespace, no root: `A ──1500── R ──1500── B(1280)`, with
-the constriction one hop away so the sending kernel genuinely doesn't know.
+in a private network namespace, no root: `A ──1500── R ──1500── B`, where R drops
+everything over 1284 bytes, so the sending kernel genuinely doesn't know. `path` sees
+only pings and warns (exit 1); `why` sees TCP stall too and calls it (exit 2).
 
 ### 12 · What's between here and there
 

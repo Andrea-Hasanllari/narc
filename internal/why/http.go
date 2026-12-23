@@ -361,6 +361,13 @@ func splitLine(h *HTTP) doctor.Finding {
 	return doctor.NewFinding(doctor.Info, "app", h.Split(), "timing of narc's request")
 }
 
+// stalled is true when the server went silent before its answer was whole, for
+// longer than a pause in a stream that is meant to stay open.
+func (h *HTTP) stalled() bool {
+	return h != nil && h.Err != "" && !h.stream &&
+		(h.unfinished && h.quiet >= stalledAfter || h.Status == 0 && h.FirstByte >= stalledAfter)
+}
+
 // slowServer is the claim this row exists to make, so it is made carefully: the
 // wait must be long in absolute terms *and* dwarf the network's share. A 1.2 s
 // first byte over a satellite link with a 900 ms handshake is the network.

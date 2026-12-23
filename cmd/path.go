@@ -148,14 +148,13 @@ func pickPathAddr(name string, addrs []string, only4, only6 bool) (string, error
 	return "", fmt.Errorf("%s has no %s address (it resolves to %s)", name, fam, strings.Join(addrs, ", "))
 }
 
-// pathExitCode: 2 when the path is broken (never arrived, or a blackhole is
-// eating traffic), 1 for things worth knowing that aren't outages.
+// pathExitCode: 2 when the path is broken (it never arrived), 1 for things worth knowing that aren't outages.
 func pathExitCode(r *path.Report) int {
-	if r.MTU.Blackhole {
-		return 2
-	}
 	if len(r.Hops) > 0 && !r.Reached() {
 		return 2
+	}
+	if r.MTU.Blackhole {
+		return 1 // pings are one sign, and TCP was not asked
 	}
 	if r.Disagree {
 		return 1
@@ -223,7 +222,7 @@ func printPath(r *path.Report) {
 		fmt.Println()
 		switch {
 		case r.MTU.Blackhole:
-			printWrapped(dRed.Render("✗")+" "+dLabel("MTU")+" ", 8, r.MTU.Detail, dRed)
+			printWrapped(dYellow.Render("⚠")+" "+dLabel("MTU")+" ", 8, r.MTU.Detail, dYellow)
 			printWrapped("      "+dRemedy.Render("→")+" ", 8, mtuRemedy(r.MTU), dRemedy)
 		case r.MTU.Signalled != 0 && r.MTU.Measured < r.MTU.Interface:
 			fmt.Printf("%s %s %s\n", dYellow.Render("⚠"), dLabel("MTU"), dYellow.Render(r.MTU.Detail))

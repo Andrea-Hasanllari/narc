@@ -471,17 +471,22 @@ segments vanish silently while every other layer reports perfect health.
 narc path db-prod.corp.lan
 ```
 
-Staged with [`docs/demo/mtuhole.sh`](docs/demo/) (a router whose far side
-receives only 1280 and drops "fragmentation needed"):
+Staged with [`docs/demo/mtuhole.sh`](docs/demo/) (a router that silently drops
+everything over 1284 bytes):
 
 ```
-narc · path · 10.99.1.2   6.6s
+narc · path · 10.99.1.2   2.7s
 
-  1       57µs  10.99.0.2
-  2 ✓     24µs  10.99.1.2
+  1      126µs  10.99.0.2
+  2 ✓     49µs  10.99.1.2
 
-✗ MTU   packets above 1284 bytes vanish and nothing reports why (interface MTU is 1500) — an ICMP 'fragmentation needed' is being filtered
-      → clamp MSS to the path: iptables -t mangle -A FORWARD -p tcp --syn -j TCPMSS --set-mss 1244   (or find the hop filtering ICMP type 3 code 4)
+⚠ MTU   pings above 1284 bytes vanish and nothing reports why (interface MTU is
+        1500): either the path drops large packets and an ICMP 'fragmentation
+        needed' is filtered, or something drops large pings only
+      → copy a large file to it and back over TCP; if that arrives, only pings
+        are dropped and nothing is wrong; if it hangs, clamp MSS to the path:
+        iptables -t mangle -A FORWARD -p tcp --syn -j TCPMSS --set-mss 1244 (or
+        find the hop filtering ICMP type 3 code 4)
 ```
 
 A healthy path ends in `✓ MTU   carries the full 1500-byte interface MTU`. It
@@ -493,6 +498,9 @@ No root needed — it uses Linux's unprivileged ICMP and ICMPv6 sockets.
 narc distinguishes a *signalled* smaller MTU (normal: tunnels, PPPoE) from
 silent loss. Only the silent kind is a blackhole; calling the other one a fault
 would fire across a large fraction of the internet.
+
+Pings alone can't prove a blackhole, because many firewalls drop only large pings.
+`narc why host:port` also looks at TCP, and calls it when that stalls as well.
 
 It also reports whether your resolvers agree about where the target lives —
 disagreement explains "it works from my machine".

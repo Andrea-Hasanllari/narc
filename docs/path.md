@@ -36,15 +36,18 @@ every other layer — ping, port, TLS, the application — reports perfect healt
 
 ```console
 $ narc path 10.99.1.2
-narc · path · 10.99.1.2   6.7s
+narc · path · 10.99.1.2   2.7s
 
-  1       60µs  10.99.0.2
-  2 ✓     26µs  10.99.1.2
+  1      126µs  10.99.0.2
+  2 ✓     49µs  10.99.1.2
 
-✗ MTU   packets above 1284 bytes vanish and nothing reports why (interface MTU
-        is 1500) — an ICMP 'fragmentation needed' is being filtered
-      → clamp MSS to the path: iptables -t mangle -A FORWARD -p tcp --syn -j
-        TCPMSS --set-mss 1244 (or find the hop filtering ICMP type 3 code 4)
+⚠ MTU   pings above 1284 bytes vanish and nothing reports why (interface MTU is
+        1500): either the path drops large packets and an ICMP 'fragmentation
+        needed' is filtered, or something drops large pings only
+      → copy a large file to it and back over TCP; if that arrives, only pings
+        are dropped and nothing is wrong; if it hangs, clamp MSS to the path:
+        iptables -t mangle -A FORWARD -p tcp --syn -j TCPMSS --set-mss 1244 (or
+        find the hop filtering ICMP type 3 code 4)
 ```
 
 Over IPv6 the missing message is "packet too big" (ICMPv6 type 2), and since IPv6
@@ -52,7 +55,12 @@ routers never fragment, filtering it breaks every full-size packet. narc says so
 and names `ip6tables`, with an MSS 20 bytes smaller for the longer header.
 
 narc is careful about that word, because a false blackhole would send you hunting
-a firewall that doesn't exist. Two things are ruled out before it uses the label:
+a firewall that doesn't exist. Vanishing pings are one sign, not proof: many hosts
+and firewalls drop only large pings, and then nothing is wrong. So `narc path` warns,
+exit 1, and says how to tell the two apart. `narc why` connects over TCP as well. When
+a TLS handshake or a web answer stalls there too, it calls the blackhole, exit 2.
+
+Two more things are not a blackhole:
 
 - **A signalled smaller MTU is not a blackhole.** If a hop sends "fragmentation
   needed", PMTU discovery is working — normal on tunnels and PPPoE — and narc
@@ -66,7 +74,7 @@ Reproduce the real thing with [`docs/demo/mtuhole.sh`](demo/), which stages
 one in a private namespace with no root.
 
 `narc why` runs this probe too, so a blackholed path is named as one instead of
-being mistaken for a filtered port.
+being mistaken for a slow or stuck server.
 
 ## Resolver disagreement
 

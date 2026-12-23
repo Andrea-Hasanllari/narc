@@ -14,18 +14,17 @@
 # purely local fact. A genuine blackhole is *remote* — the sending host has no
 # idea, its packets leave happily, and they die out of sight.
 #
-# So: three namespaces, with the constriction one hop away.
+# So: three namespaces, and the packets die in the middle one.
 #
-#   A (10.99.0.1) ──1500── R ──1500── B (10.99.1.2, receives on a 1280 link)
-#     (fd99:0::1)                         (fd99:1::2)
+#   A (10.99.0.1) ──1500── R (drops all over 1284 bytes) ──1500── B (10.99.1.2)
+#     (fd99:0::1)                                                   (fd99:1::2)
 #
-# Both families are staged on the same links. Over IPv6 the blackhole is the
-# same receive-side drop, with "packet too big" as the message that never comes.
+# Every link is 1500, so both ends agree on full-size TCP segments. R drops what
+# is larger than 1284 bytes, in both directions, for every protocol, and tells
+# nobody. A narrow link at B would not do: B announces that size when TCP
+# connects, so TCP fits and only large pings vanish.
 #
-# A's link is 1500, so A sends full-size packets without complaint. R forwards
-# them. B's interface is 1280, so the kernel drops anything larger *on receive* —
-# and a receive-side drop generates no ICMP at all, which is exactly the silence
-# that defines a blackhole. Nothing anywhere tells A.
+# Both families are staged on the same links. It needs nft.
 #
 # `unshare -Urn` gives us a user namespace owning a fresh network namespace, so
 # the veths, the MTUs, forwarding and even the ping_group_range sysctl are all
@@ -38,6 +37,7 @@
 #   docs/demo/mtuhole.sh ping -c1 -M do -s 1400 10.99.1.2     # the raw symptom
 set -euo pipefail
 
+command -v nft >/dev/null || { echo "$0 needs nft (nftables)" >&2; exit 1; }
 [ $# -ge 1 ] || { echo "usage: $0 <command...>   (e.g. $0 ./narc path 10.99.1.2)" >&2; exit 2; }
 
 cmd=$(command -v "$1" 2>/dev/null || readlink -f "$1"); shift
@@ -75,17 +75,23 @@ nsenter -t "$router" -n ip addr add 10.99.0.2/24 dev r2a
 nsenter -t "$router" -n ip link set r2a mtu 1500 up
 nsenter -t "$router" -n ip link set lo up
 
-# R ── B, with B's side narrow. Both of R's links stay at 1500 so that R has no
-# reason to emit a "fragmentation needed": from R's point of view the packet
-# fits the link it is sending on. The drop happens inside B, on receive.
+# R ── B
 nsenter -t "$router" -n ip link add r2b type veth peer name b2r
 nsenter -t "$router" -n ip link set b2r netns "$far"
 nsenter -t "$router" -n ip addr add 10.99.1.1/24 dev r2b
 nsenter -t "$router" -n ip link set r2b mtu 1500 up
 nsenter -t "$router" -n sysctl -qw net.ipv4.ip_forward=1
+nsenter -t "$router" -n nft -f - <<'NFT'
+table inet hole {
+  chain forward {
+    type filter hook forward priority 0;
+    meta length > 1284 drop
+  }
+}
+NFT
 
 nsenter -t "$far" -n ip addr add 10.99.1.2/24 dev b2r
-nsenter -t "$far" -n ip link set b2r mtu 1280 up
+nsenter -t "$far" -n ip link set b2r mtu 1500 up
 nsenter -t "$far" -n ip link set lo up
 nsenter -t "$far" -n sh -c 'echo "0 0" > /proc/sys/net/ipv4/ping_group_range'
 
@@ -109,7 +115,7 @@ nsenter -t "$far" -n python3 -m http.server 8080 --bind :: >/dev/null 2>&1 &
 listener=$!
 sleep 0.4
 
-echo "staged: 10.99.0.1 ──1500── 10.99.0.2 [router] 10.99.1.1 ──1500── 10.99.1.2 (receives on 1280)"
+echo "staged: 10.99.0.1 ──1500── 10.99.0.2 [router, drops over 1284] 10.99.1.1 ──1500── 10.99.1.2"
 echo "        the sender's kernel sees only 1500 links; packets die out of sight, with no ICMP"
 echo "        IPv6 the same way: fd99:0::1 ── fd99:0::2 [router] fd99:1::1 ── fd99:1::2"
 echo "        :8080 is listening on both — the port opens, then large responses vanish"

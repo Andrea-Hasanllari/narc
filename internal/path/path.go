@@ -64,8 +64,9 @@ type MTU struct {
 	// that is not "too big" — a driver queue limit, a permission. narc learned
 	// nothing about the path at or above it, and will not call it a blackhole.
 	Untestable int `json:"untestable,omitempty"`
-	// Blackhole: large packets vanish and nothing told us why. This is the
-	// failure the package exists for.
+	// Blackhole: large pings vanish and nothing told us why. That is what a
+	// path that eats large packets looks like, and also a host or a firewall
+	// that drops only large pings: TCP is what tells them apart (F143).
 	Blackhole bool   `json:"blackhole"`
 	Detail    string `json:"detail,omitempty"`
 	Probed    bool   `json:"probed"`
@@ -338,8 +339,9 @@ func classifyMTU(m MTU) MTU {
 			"larger, so the path above that is untested", m.Measured)
 	default:
 		m.Blackhole = true
-		m.Detail = fmt.Sprintf("packets above %d bytes vanish and nothing reports why "+
-			"(interface MTU is %d) — %s is being filtered",
+		m.Detail = fmt.Sprintf("pings above %d bytes vanish and nothing reports why "+
+			"(interface MTU is %d): either the path drops large packets and %s is filtered, "+
+			"or something drops large pings only",
 			m.Measured, m.Ceiling, m.signalName())
 		if m.Signalled != 0 {
 			m.Detail += fmt.Sprintf("; a hop does report a limit, but of %d bytes, and those don't get through either", m.Signalled)
@@ -379,10 +381,15 @@ func (m MTU) MSS() int {
 	return m.Measured - 40
 }
 
-// Remedy is the fix line for a blackhole. Clamping MSS is the thing that
+// Remedy is the next step when all that is known is that large pings vanish.
+func (m MTU) Remedy() string {
+	return "copy a large file to it and back over TCP; if that arrives, only pings are dropped and nothing is wrong; if it hangs, " + m.Clamp()
+}
+
+// Clamp is the fix for a blackhole. Clamping MSS is the thing that
 // actually works, because it makes the endpoints negotiate a size the path can
 // carry instead of relying on an ICMP message that is being dropped.
-func (m MTU) Remedy() string {
+func (m MTU) Clamp() string {
 	tool, msg := "iptables", "ICMP type 3 code 4"
 	if m.Family == "IPv6" {
 		// Filtering this one breaks IPv6 outright (RFC 4890 says never drop it),

@@ -388,9 +388,7 @@ func (m *PathModel) render() string {
 	if m.mtu != nil && m.mtu.Probed {
 		mark, st := cGreen.Render("✓"), cDim
 		switch {
-		case m.mtu.Blackhole:
-			mark, st = cRed.Render("✗"), cRed
-		case m.mtu.Measured > 0 && m.mtu.Measured < m.mtu.Ceiling:
+		case m.mtu.Blackhole, m.mtu.Measured > 0 && m.mtu.Measured < m.mtu.Ceiling:
 			mark, st = cYellow.Render("⚠"), cYellow
 		}
 		for i, line := range wrapText(m.mtu.Detail, m.width-10) {

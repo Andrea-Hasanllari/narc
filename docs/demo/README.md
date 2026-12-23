@@ -58,8 +58,8 @@ the far end perfectly healthy, this host still broken against it.
 ```bash
 docs/demo/leak.py 15 30 &            # → narc doctor: CRITICAL, exit 2
 docs/demo/leakto.py 30 30            # prints a port; → narc why 127.0.0.1:<port>
-docs/demo/mtuhole.sh ./narc path 10.99.1.2        # → blackhole, exit 2
-docs/demo/mtuhole.sh ./narc why 10.99.1.2:8080    # → L3 broken, MTU blackhole
+docs/demo/mtuhole.sh ./narc path 10.99.1.2        # → large pings vanish, exit 1
+docs/demo/mtuhole.sh ./narc why 10.99.1.2:8080    # → L3 broken, MTU blackhole, exit 2
 HOLD=9 docs/demo/ptyhold.py ./narc db pg --watch --interval 1s
 ```
 
@@ -72,16 +72,17 @@ local fact. narc detected it — for the wrong reason.
 
 A genuine blackhole is **remote**: the sending host has no idea, its packets
 leave happily, and they die out of sight. So the staging is three namespaces with
-the constriction one hop away:
+the drop in the middle one:
 
 ```
-A (10.99.0.1) ──1500── R ──1500── B (10.99.1.2, receives on a 1280 link)
+A (10.99.0.1) ──1500── R (drops all over 1284 bytes) ──1500── B (10.99.1.2)
 ```
 
-A sends full-size packets without complaint, R forwards them, and B's kernel
-drops anything over its MTU **on receive** — which generates no ICMP at all.
-Nothing anywhere tells A. Verified by `ping -M do`: 1284-byte packets arrive,
-1285-byte packets vanish, and no size is refused locally.
+The second attempt narrowed B's own link to 1280. Large pings vanished, but TCP did
+not suffer: B announces that size when a connection opens, so every segment fits.
+narc called it a blackhole, and was wrong. Now all links are 1500 and R drops what is
+too large with `nft`, for every protocol and in both directions, without telling
+anyone. Verified with `curl`: a small page arrives, a large one stops at 0 bytes.
 
 `unshare -Urn` supplies a user namespace owning a fresh network namespace, so
 none of this needs root. Three traps worth not rediscovering: `ping_group_range`

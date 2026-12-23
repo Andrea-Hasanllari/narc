@@ -164,3 +164,16 @@ func TestSearchMTU(t *testing.T) {
 		})
 	}
 }
+
+func TestLostAfterFollowsTheRoundTrip(t *testing.T) {
+	const most = 700 * time.Millisecond
+	for rtt, want := range map[time.Duration]time.Duration{
+		100 * time.Microsecond: 200 * time.Millisecond,
+		30 * time.Millisecond:  300 * time.Millisecond,
+		600 * time.Millisecond: most,
+	} {
+		if got := lostAfter(rtt, most); got != want {
+			t.Errorf("round trip %s: %s, want %s", rtt, got, want)
+		}
+	}
+}

@@ -42,7 +42,7 @@ after it is a symptom, so narc marks those `not reached` rather than piling on.
 | Layer | Answers |
 |---|---|
 | `DNS` | does the name resolve, and to what — including when it resolves to several addresses |
-| `L3` | is the host reachable at all — and does the path silently eat large packets ([MTU blackhole](path.md#the-mtu-blackhole)) |
+| `L3` | is the host reachable at all — and does the path silently eat large packets ([MTU blackhole](path.md#the-mtu-blackhole)): a warning when only pings vanish, the fault when TCP stalls too |
 | `L4` | is the port open, **refused**, or **filtered** — three different teams |
 | `TLS` | is there a certificate, and is it about to end your week |
 | `APP` | is something actually answering, or is the listener wedged behind an open socket — and for HTTP, one timed `GET`: status, redirect, and where the time went |

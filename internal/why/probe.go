@@ -258,6 +258,7 @@ func (w *walk) run(ctx context.Context) {
 	}
 	w.add(tlsLayer)
 	if tlsUnread(det, w.port) && conventionalTLSPort(w.port) {
+		w.confirmBlackhole(ev, !cut)
 		// The service could not be asked anything: a plain-text probe of a
 		// TLS port gets nginx's "plain HTTP request was sent to HTTPS port",
 		// a 400 that used to read as a healthy APP row.
@@ -277,6 +278,7 @@ func (w *walk) run(ctx context.Context) {
 	if ok, overTLS := httpService(det); ok && tlsLayer.Status != Broken && appLayer.Status != Broken {
 		w.report.HTTP = probeHTTP(ctx, ip, w.port, w.target.Host, w.target.Path, overTLS, w.dnsTime)
 		judgeHTTP(&appLayer, w.report.HTTP, w.report.Target)
+		w.confirmBlackhole(ev, w.report.HTTP.stalled())
 	}
 	w.add(appLayer)
 
@@ -807,14 +809,31 @@ func classify(ev evidence, port int) (l3, l4 Layer) {
 		l4.Status = Unreached
 	}
 
-	// A blackhole is an L3 fact that no amount of successful small-packet
-	// traffic can rule out — a completed handshake and even a refusal both
-	// travel in packets small enough to survive it. So it overrides an
-	// otherwise-healthy L3, wherever that healthy verdict came from.
+	// No amount of successful small-packet traffic can rule a blackhole out — a
+	// completed handshake and even a refusal both travel in packets small enough
+	// to survive it. So this overrides an otherwise-healthy L3. It is a warning:
+	// large pings alone are also what many firewalls drop. See confirmBlackhole.
 	if ev.mtuProbed && ev.mtu.Blackhole && l3.Status == OK {
-		l3 = blackholeLayer(l3, ev.mtu)
+		f := doctor.NewFinding(doctor.Warning, "route",
+			fmt.Sprintf("pings over %d bytes vanish: an MTU blackhole, or a filter for large pings", ev.mtu.Measured),
+			ev.mtu.Remedy())
+		l3.Status, l3.Finding = Degraded, &f
+		l3.Verdict = fmt.Sprintf("the host is up, but pings over %d bytes to it vanish. either the path drops every large "+
+			"packet, and then large transfers hang, or something drops only large pings, and then nothing is wrong. "+
+			"copy a large file over TCP to tell.", ev.mtu.Measured)
 	}
 	return l3, l4
+}
+
+// confirmBlackhole is the second sign that a blackhole needs: TCP connected,
+// and then what carries full-size segments stalled as well.
+func (w *walk) confirmBlackhole(ev evidence, tcpStalled bool) {
+	l := w.report.layer(LayerL3)
+	if l == nil || l.Status != Degraded || !tcpStalled || !ev.mtuProbed || !ev.mtu.Blackhole {
+		return
+	}
+	*l = blackholeLayer(*l, ev.mtu)
+	w.emit()
 }
 
 // blackholeLayer turns a measured PMTU blackhole into the L3 verdict.
@@ -826,8 +845,8 @@ func classify(ev evidence, port int) (l3, l4 Layer) {
 func blackholeLayer(l Layer, m path.MTU) Layer {
 	f := doctor.NewFinding(doctor.Critical, "route",
 		fmt.Sprintf("the path silently drops packets over %d bytes", m.Measured),
-		m.Remedy(),
-	).WithDetail("%s", m.Detail)
+		m.Clamp(),
+	).WithDetail("pings above that size vanish, and so does what TCP sends")
 	l.Status, l.Finding = Broken, &f
 	l.Detail = ""
 	l.Verdict = fmt.Sprintf("the host is up and the port accepts connections, but the path between "+

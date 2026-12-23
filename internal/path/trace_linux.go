@@ -589,11 +589,14 @@ func ProbeMTU(ctx context.Context, ip string, opts Options) (MTU, error) {
 
 	// Does the target answer ICMP echo at all? Without that there is nothing to
 	// measure, and reporting a blackhole would be flatly wrong.
+	asked := time.Now()
 	if res, _ := send(floor); res != probeReplied {
+		asked = time.Now()
 		if res2, _ := send(floor); res2 != probeReplied {
 			return m, ErrNoEcho
 		}
 	}
+	opts.ProbeTimeout = lostAfter(time.Since(asked), opts.ProbeTimeout)
 
 	// If the ceiling itself gets through there is nothing to search for.
 	if res, sig := send(m.Ceiling); res == probeReplied {
@@ -604,6 +607,15 @@ func ProbeMTU(ctx context.Context, ip string, opts Options) (MTU, error) {
 	}
 
 	return searchMTU(ctx, m, floor, send)
+}
+
+// lostAfter is how long one size may stay unanswered, given how long an answer
+// took. A blackhole is found by waiting for packets that never come, and at the
+// full wait for each that took 7 s on a path that answers in 0.1 ms: most of the
+// time that `why` has. Ten round trips, and 200 ms for a host that is busy;
+// reasoned, not measured.
+func lostAfter(rtt, most time.Duration) time.Duration {
+	return min(max(10*rtt, 200*time.Millisecond), most)
 }
 
 // searchMTU finds the largest size send gets an answer for, between floor, which

@@ -482,8 +482,9 @@ func TestExitCode(t *testing.T) {
 // the three-way handshake and even a TCP reset travel in packets small enough
 // to survive it, so every other signal reports health while the connection
 // hangs. It must therefore override an otherwise-healthy L3, whatever produced
-// that healthy verdict.
-func TestClassifyBlackholeOverridesAHealthyL3(t *testing.T) {
+// that healthy verdict: as a warning while large pings are the only sign, because
+// firewalls drop those too, and as the fault once TCP stalls as well (F143).
+func TestVanishingLargePingsOverrideAHealthyL3(t *testing.T) {
 	hole := path.MTU{Probed: true, Interface: 1500, Measured: 1284, Blackhole: true}
 
 	tests := []struct {
@@ -506,7 +507,15 @@ func TestClassifyBlackholeOverridesAHealthyL3(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			l3, _ := classify(tc.ev, 8080)
-			if l3.Status != Broken {
+			if l3.Status != Degraded || !strings.Contains(l3.Verdict, "only large pings") {
+				t.Fatalf("L3 = %v, want a warning with both causes (%s)", l3.Status, layerText(l3))
+			}
+			w := &walk{report: &Report{Layers: []Layer{l3}}}
+			if w.confirmBlackhole(tc.ev, false); w.report.Layers[0].Status != Degraded {
+				t.Fatal("confirmed without a sign from TCP")
+			}
+			w.confirmBlackhole(tc.ev, true)
+			if l3 = w.report.Layers[0]; l3.Status != Broken {
 				t.Fatalf("L3 = %v, want Broken (%s)", l3.Status, layerText(l3))
 			}
 			if l3.Finding == nil || !strings.Contains(l3.Finding.Title, "1284") {
