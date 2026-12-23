@@ -779,14 +779,14 @@ branch on the code rather than assuming all-or-nothing.
 | Command | 0 | 1 | 2 | 69 |
 |---|---|---|---|---|
 | `doctor` | clean | warnings | critical | |
-| `why` | healthy | degraded | broken | |
+| `why` | healthy | degraded | broken | narc could not tell: no way to ask, or `--timeout` ran out |
 | `path` | clean | worth knowing | path is broken | the name does not resolve |
 | `conns` | no red flags | worth knowing | broken now | |
 | `db` | no red flags | worth knowing | sessions blocked, or the connection refused | the server hides the other sessions |
 | `nic` | clean | worth knowing | physical fault | |
 | `conflicts` | clean | worth knowing | address conflict | |
-| `drift` | no drift | drift found | | no baseline |
-| `compare` | identical | differences | | a baseline is missing |
+| `drift` | no drift | drift found | | no baseline, or no drift found but a part could not be read |
+| `compare` | identical | differences | | a baseline is missing, or no differences but a part could not be read |
 | `bundle` | written | written with gaps | | could not write |
 | `ot` | all answered | something didn't | | nothing probed |
 

@@ -65,6 +65,8 @@ whole trick; a baseline captured during an outage records the outage.
   narc baseline save                      capture this host's posture
   narc baseline save --sweep 10.4.0.0/24  also inventory the segment
   narc baseline save pre-upgrade          keep more than one (or --name)
+  narc baseline save --note "line 3 ok"   say why this state is the good one
+  narc baseline save --force              replace the one of the same name
   narc baseline save --host pi@line3 l3   collect another machine's over SSH
   narc baseline list                      what's stored
   narc baseline show [name]               print one as JSON
