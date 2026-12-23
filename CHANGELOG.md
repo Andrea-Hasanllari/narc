@@ -177,6 +177,10 @@ from source before it.
 - **A receiver that doesn't say what it has replayed is no longer judged by it.** A healthy
   `pg_receivewal` was flagged as lagging. Its lag is now what it has not received yet,
   and whether it saved or applied the rest is listed under "not checked".
+- **A DNS resolver that answers with an error is not a dead one.** `doctor` called a
+  resolver that said SERVFAIL "not answering", CRITICAL, exit 2, and took REFUSED for
+  healthy. Both are now a warning that names the answer, exit 1. The question is sent
+  a second time after 1 s, so one lost packet is not a dead resolver.
 - **`narc why` says when it can't tell, and exits 69.** Without a way to send ICMP and with
   no port answering, it said "healthy" and exited 0. When `--timeout` ended the walk
   before a probe had its full wait, it blamed the network, or one address family, and

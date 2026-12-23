@@ -5,12 +5,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"net"
 	"net/netip"
 	"os"
 	"strings"
 	"sync"
 	"time"
+
+	"golang.org/x/net/dns/dnsmessage"
 
 	"github.com/Andrea-Hasanllari/narc/internal/conflict"
 	"github.com/Andrea-Hasanllari/narc/internal/conns"
@@ -318,60 +321,147 @@ func (r *Report) reportUpstream(f upstreamFacts) {
 	}
 }
 
-// checkDNS asks each configured resolver a question it must answer. A name under
-// .invalid is guaranteed NXDOMAIN (RFC 6761), so *any* reply proves the resolver
-// is alive without needing internet access — and a timeout is unambiguous.
+// checkDNS asks each configured resolver for a name under .invalid. That name
+// does not exist (RFC 6761), and a working resolver says so without needing
+// internet access.
 func checkDNS(ctx context.Context, r *Report, _ Options) {
 	if len(r.Resolvers) == 0 {
 		r.skip("dns: no nameservers found in /etc/resolv.conf")
 		return
 	}
-	var dead []string
-	for _, ns := range r.Resolvers {
-		if resolverAnswers(ctx, ns) {
-			continue
+	// Side by side: three dead ones in a row would use up doctor's whole time.
+	said := make([]dnsReply, len(r.Resolvers))
+	var wg sync.WaitGroup
+	for i, ns := range r.Resolvers {
+		wg.Go(func() { said[i] = askResolver(ctx, net.JoinHostPort(ns, "53")) })
+	}
+	wg.Wait()
+	judgeDNS(r, said)
+}
+
+// dnsReply is what a resolver said to the test question. The zero value is
+// silence.
+type dnsReply struct {
+	answered bool
+	code     dnsmessage.RCode
+	cut      bool // narc's own time ran out before the resolver had its wait
+}
+
+// works is true for an answer that a resolver doing its job gives. The others
+// (SERVFAIL, REFUSED) come from one that is up and can't, or won't, look names
+// up for this host.
+func (d dnsReply) works() bool {
+	return d.answered && (d.code == dnsmessage.RCodeNameError || d.code == dnsmessage.RCodeSuccess)
+}
+
+func (d dnsReply) String() string {
+	switch d.code {
+	case dnsmessage.RCodeServerFailure:
+		return "SERVFAIL"
+	case dnsmessage.RCodeRefused:
+		return "REFUSED"
+	}
+	return fmt.Sprintf("error %d", d.code)
+}
+
+// judgeDNS takes one reply for each of r.Resolvers.
+func judgeDNS(r *Report, said []dnsReply) {
+	var dead, failing []string
+	working := 0
+	for i, d := range said {
+		ns := r.Resolvers[i]
+		switch {
+		case d.works():
+			working++
+		case d.answered:
+			failing = append(failing, ns+": "+d.String())
+		case d.cut:
+			r.skip("dns: %s had not answered when narc's time ran out", ns)
+		default:
+			dead = append(dead, ns)
 		}
-		dead = append(dead, ns)
+	}
+	if len(failing) > 0 {
+		// Up, so never "not answering". And no more than a warning: narc asked
+		// for one name, and some resolvers refuse exactly this one (F121).
+		r.add(NewFinding(Warning, "dns",
+			fmt.Sprintf("%s up but can't look a test name up (%s)",
+				words.Count(len(failing), "DNS resolver is", "DNS resolvers are"), strings.Join(failing, ", ")),
+			"see if real names work: resolvectl query example.com, or getent hosts example.com; if not, "+
+				"SERVFAIL means that it can't reach its own upstream, REFUSED that it does not serve this host"))
 	}
 	switch {
-	case len(dead) == 0:
-		r.ok("%s answering", words.Count(len(r.Resolvers), "DNS resolver"))
-	case len(dead) == len(r.Resolvers):
+	case len(dead) == len(said):
 		r.add(NewFinding(Critical, "dns",
 			fmt.Sprintf("no configured DNS resolver is answering (%s)", strings.Join(dead, ", ")),
 			"name resolution is down: check the resolver hosts, then /etc/resolv.conf",
 		))
-	default:
+	case len(dead) > 0:
+		remedy := "check the dead resolvers"
+		if working > 0 {
+			remedy = "lookups still work via the survivors, but you've lost redundancy — check the dead resolvers"
+		}
 		r.add(NewFinding(Warning, "dns",
-			fmt.Sprintf("%d of %d DNS resolvers not answering (%s)",
-				len(dead), len(r.Resolvers), strings.Join(dead, ", ")),
-			"lookups still work via the survivors, but you've lost redundancy — check the dead resolvers",
-		))
+			fmt.Sprintf("%d of %d DNS resolvers not answering (%s)", len(dead), len(said), strings.Join(dead, ", ")),
+			remedy))
+	case working == len(said):
+		r.ok("%s answering", words.Count(working, "DNS resolver"))
 	}
 }
 
-func resolverAnswers(ctx context.Context, ns string) bool {
-	res := &net.Resolver{
-		PreferGo: true,
-		Dial: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			d := net.Dialer{Timeout: 2 * time.Second}
-			return d.DialContext(ctx, "udp", net.JoinHostPort(ns, "53"))
-		},
-	}
+// askResolver sends the test question, and once more after a second: one lost
+// packet is not a dead resolver.
+func askResolver(ctx context.Context, server string) dnsReply {
 	cctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
+	var d net.Dialer
+	c, err := d.DialContext(cctx, "udp", server)
+	if err != nil {
+		return dnsReply{cut: ctx.Err() != nil}
+	}
+	defer c.Close()
+	defer context.AfterFunc(cctx, func() { _ = c.SetDeadline(time.Unix(1, 0)) })()
 
-	_, err := res.LookupHost(cctx, "narc-probe.invalid.")
-	if err == nil {
-		return true // surprising, but it answered
+	id := uint16(rand.Uint32())
+	q := dnsmessage.Message{
+		Header: dnsmessage.Header{ID: id, RecursionDesired: true},
+		Questions: []dnsmessage.Question{{
+			Name: dnsmessage.MustNewName("narc-probe.invalid."), Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET,
+		}},
 	}
-	// NXDOMAIN is a successful round-trip: the resolver is alive. Only a timeout
-	// or a refused connection means it isn't.
-	var dnsErr *net.DNSError
-	if errors.As(err, &dnsErr) {
-		return !dnsErr.IsTimeout && !dnsErr.IsTemporary
+	raw, err := q.Pack()
+	if err != nil {
+		return dnsReply{cut: true}
 	}
-	return false
+	buf := make([]byte, 1500)
+	for try := range 2 {
+		// A refused port (ICMP) comes back as an error of either call.
+		if _, err := c.Write(raw); err != nil {
+			break
+		}
+		if try == 0 {
+			_ = c.SetReadDeadline(time.Now().Add(time.Second))
+		} else {
+			_ = c.SetReadDeadline(time.Time{}) // until cctx ends
+			if cctx.Err() != nil {
+				break
+			}
+		}
+		for {
+			n, err := c.Read(buf)
+			if err != nil {
+				if errors.Is(err, os.ErrDeadlineExceeded) {
+					break // the next try
+				}
+				return dnsReply{}
+			}
+			var p dnsmessage.Parser
+			if h, err := p.Start(buf[:n]); err == nil && h.Response && h.ID == id {
+				return dnsReply{answered: true, code: h.RCode}
+			}
+		}
+	}
+	return dnsReply{cut: ctx.Err() != nil}
 }
 
 // checkLocalTLS inspects certificates on this host's own listening TCP ports.
