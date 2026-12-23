@@ -72,6 +72,7 @@ away from being untrue and nobody re-reads comments.
 | One connection, one request per device | `TestProbeOpensOneConnectionAndSendsOneRequest` counts them against a real listener |
 | Completions cover every command | `TestEveryCommandIsCompletable` reads `main.go`'s dispatch |
 | …and every flag | `TestEveryFlagIsCompletable` builds narc and checks each flag in its `--help` against all three shells. The files are generated: `go build -o narc . && go run ./completions/gen ./narc` |
+| The licences of the libraries in the binary come with it | `TestThirdPartyLicencesAreCurrentAndShipped` compares `THIRD_PARTY_LICENSES.txt` with what a release build compiles. After changing a dependency: `go run ./scripts/notices > notices.tmp && mv notices.tmp THIRD_PARTY_LICENSES.txt` |
 | `--json` keeps its keys, their types and words like `"critical"` | `TestJSONContract` and `TestJSONWords` compare every document with `cmd/testdata/json`, once with all fields filled in and once with the fewest. A new key: run with `-update`. Anything that goes or changes: raise the document's version in `cmd/json.go` first |
 | `--help` never shows a boolean as taking a value | `TestFlagUsageHasNoBackquotes` (the flag package turns a backquoted word into the argument's name) |
 

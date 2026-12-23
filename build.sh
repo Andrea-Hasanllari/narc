@@ -83,8 +83,9 @@ echo
 echo "built narc ${VERSION} →"
 ls -l "$OUT"
 
-# Release artefacts also carry the man page and shell completions, so a tarball
-# built here matches what goreleaser publishes.
+# Release artefacts also carry the licences, the man page and shell completions,
+# so a tarball built here matches what goreleaser publishes.
+cp LICENSE THIRD_PARTY_LICENSES.txt dist/
 if [ -d dist ] && [ -f docs/narc.1 ]; then
   mkdir -p dist/man dist/completions
   cp docs/narc.1 dist/man/ 2>/dev/null || true

@@ -96,6 +96,8 @@ from source before it.
 - **`narc caps`** — what this build can do on this host, and what each gap costs.
 - Shell completions (bash, zsh, fish), a man page, and an install script that
   refuses a download it cannot verify.
+- **The licences of the libraries inside the binary** come with every release
+  archive, in `THIRD_PARTY_LICENSES.txt`.
 
 ### Security
 

@@ -39,6 +39,7 @@ archives:
       - README.md
       - examples.md
       - LICENSE
+      - THIRD_PARTY_LICENSES.txt
       - PORTING.md
       - docs/*.md
       - src: docs/narc.1
