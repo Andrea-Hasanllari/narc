@@ -177,6 +177,9 @@ from source before it.
 - **A receiver that doesn't say what it has replayed is no longer judged by it.** A healthy
   `pg_receivewal` was flagged as lagging. Its lag is now what it has not received yet,
   and whether it saved or applied the rest is listed under "not checked".
+- **An interrupted `narc baseline save --sweep` stores nothing.** Ctrl-C during the sweep
+  saved the part that was done, and `drift` then compared against half a network. `drift`
+  itself stops too. Both exit 69.
 - **`narc db mysql` reads every replication channel.** Only the first was looked at, so one
   that had stopped behind a healthy one was missed. For MySQL and SQL Server, a list that
   breaks off half way is now reported as not checked.

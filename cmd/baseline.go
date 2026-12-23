@@ -249,6 +249,10 @@ func sweepHosts(ctx context.Context, cidr string) ([]scan.Host, error) {
 	for h := range sc.Run(ctx) {
 		hosts = append(hosts, h)
 	}
+	if err := ctx.Err(); err != nil {
+		// The hosts it did not reach would be stored, or compared, as absent.
+		return nil, fmt.Errorf("interrupted before it was complete (%w)", err)
+	}
 	if err := sc.Err(); err != nil {
 		return nil, err
 	}
