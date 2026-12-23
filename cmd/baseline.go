@@ -277,7 +277,20 @@ func sweepHosts(ctx context.Context, cidr string) ([]scan.Host, error) {
 	// Finalize fills MACs from the ARP table the sweep itself populated and
 	// flags multi-ip hosts; it mutates in place rather than returning.
 	scan.Finalize(hosts)
-	return hosts, nil
+	return answered(hosts), nil
+}
+
+// answered keeps the hosts that are there. A sweep also reports each address
+// that stayed silent, and those were stored and counted: "14 hosts" on an empty
+// /28 (F139). No host at all is an empty list, not nil: the sweep did run.
+func answered(hosts []scan.Host) []scan.Host {
+	there := []scan.Host{}
+	for _, h := range hosts {
+		if h.Alive {
+			there = append(there, h)
+		}
+	}
+	return there
 }
 
 func baselineList(args []string) error {

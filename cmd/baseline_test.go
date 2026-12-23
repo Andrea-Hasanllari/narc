@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/Andrea-Hasanllari/narc/internal/baseline"
+	"github.com/Andrea-Hasanllari/narc/internal/scan"
 )
 
 // F114: Ctrl-C during the sweep stored half an inventory as the reference, and
@@ -31,5 +32,16 @@ func TestIdenticalNeedsBothSidesRead(t *testing.T) {
 		if e.Code != tc.want {
 			t.Errorf("exit %d, want %d", e.Code, tc.want)
 		}
+	}
+}
+
+// F139: every address of the subnet was a host.
+func TestASilentAddressIsNoHostInABaseline(t *testing.T) {
+	silent, there := scan.Host{IP: "192.0.2.1"}, scan.Host{IP: "192.0.2.2", Alive: true}
+	if got := answered([]scan.Host{silent, there}); len(got) != 1 || got[0].IP != there.IP {
+		t.Errorf("got %+v", got)
+	}
+	if answered([]scan.Host{silent}) == nil {
+		t.Error("a sweep that found nothing reads as no sweep")
 	}
 }
