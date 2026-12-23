@@ -296,7 +296,11 @@ func (r *Report) addMySQLReplica(row map[string]string) {
 	}
 	r.Replicas = append(r.Replicas, rep)
 	if rep.State != "streaming" {
-		r.Flags = append(r.Flags, stoppedReplication(rep, row))
+		start := "START REPLICA;"
+		if _, older := row["Slave_IO_Running"]; older {
+			start = "START SLAVE;"
+		}
+		r.flag(stoppedReplication(rep, row), "unless someone stopped it on purpose, fix the error it names, then on this server: "+start)
 	}
 }
 
@@ -357,7 +361,7 @@ func (m *myCollector) flagSessions(r *Report) {
 }
 
 func (m *myCollector) flag(r *Report) {
-	var idle, long, blocked int
+	var idle, long int
 	for _, s := range r.Sessions {
 		for _, f := range s.Flags {
 			switch f {
@@ -365,8 +369,6 @@ func (m *myCollector) flag(r *Report) {
 				idle++
 			case "long-query":
 				long++
-			case "blocked":
-				blocked++
 			}
 		}
 	}
@@ -376,16 +378,14 @@ func (m *myCollector) flag(r *Report) {
 	if long > 0 {
 		r.Flags = append(r.Flags, fmt.Sprintf("%d long-running quer%s", long, plural(long, "y", "ies")))
 	}
-	if len(r.Blocking) > 0 {
-		r.Flags = append(r.Flags, fmt.Sprintf("%d blocking edge%s (%d session%s waiting)",
-			len(r.Blocking), plural(len(r.Blocking), "", "s"), blocked, plural(blocked, "", "s")))
-	}
+	r.flagBlocking()
 	if len(r.Prepared) > 0 {
 		r.Flags = append(r.Flags, fmt.Sprintf("%d prepared XA xact%s", len(r.Prepared), plural(len(r.Prepared), "", "s")))
 	}
 	for _, rep := range r.Replicas {
 		if rep.LagTime >= m.opts.ReplLagThreshold {
-			r.Flags = append(r.Flags, fmt.Sprintf("replica behind %s lagging %s", repName(rep), rep.LagTime.Round(time.Second)))
+			r.flag(fmt.Sprintf("replica behind %s lagging %s", repName(rep), rep.LagTime.Round(time.Second)),
+				"see what its applier is doing: narc db mysql --all")
 		}
 	}
 }

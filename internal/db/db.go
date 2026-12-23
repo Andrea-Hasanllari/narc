@@ -153,6 +153,8 @@ type Report struct {
 	Replicas       []ReplicaState `json:"replicas"`
 	Flags          []string       `json:"flags"` // report-level red-flag summary
 	NotChecked     []Gap          `json:"not_checked"`
+
+	remedies map[string]string // by flag, for those that are not about sessions
 }
 
 // Collector connects to one database and produces a Report. Implementations

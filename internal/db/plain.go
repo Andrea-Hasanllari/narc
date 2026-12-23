@@ -51,8 +51,11 @@ func (r *Report) plain() {
 		g := &r.NotChecked[i]
 		each(&g.What, &g.Why, &g.Fix)
 	}
-	for i := range r.Flags {
+	for i, f := range r.Flags {
 		each(&r.Flags[i])
+		if remedy, ok := r.remedies[f]; ok {
+			r.remedies[r.Flags[i]] = plainText(remedy)
+		}
 	}
 }
 

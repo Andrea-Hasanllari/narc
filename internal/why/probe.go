@@ -1004,14 +1004,13 @@ func (w *walk) probeDep(ctx context.Context, ip string, det *hostdetail.Report) 
 
 	for _, flag := range rep.Flags {
 		sev := doctor.Warning
-		if strings.Contains(flag, "blocking") {
+		if rep.Blocks(flag) {
 			sev = doctor.Critical
 			l.Status = Broken
 		} else if l.Status != Broken {
 			l.Status = Degraded
 		}
-		f := doctor.NewFinding(sev, "database", flag,
-			"inspect and pick a victim: narc db "+string(engine)+" --watch")
+		f := doctor.NewFinding(sev, "database", flag, rep.Remedy(flag))
 		if l.Finding == nil && sev == doctor.Critical {
 			l.Finding = &f
 		} else {

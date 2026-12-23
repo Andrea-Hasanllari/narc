@@ -347,12 +347,12 @@ const standbyRecheck = 500 * time.Millisecond
 func (r *Report) addStandby(s standby, threshold time.Duration) {
 	rep := ReplicaState{App: "this standby", State: "replaying", LagBytes: max(s.behind, 0)}
 	if s.behind > 0 && s.age >= threshold {
-		r.Flags = append(r.Flags, fmt.Sprintf("this standby has changes it has not replayed, and the last one it did is %s old",
-			s.age.Round(time.Second)))
+		r.flag(fmt.Sprintf("this standby has changes it has not replayed, and the last one it did is %s old", s.age.Round(time.Second)),
+			"see what replay is waiting for: SELECT wait_event_type, wait_event FROM pg_stat_activity WHERE backend_type = 'startup';")
 	}
 	if s.paused {
 		rep.State = "replay paused"
-		r.Flags = append(r.Flags, "replay is paused on this standby")
+		r.flag("replay is paused on this standby", "unless someone paused it on purpose: SELECT pg_wal_replay_resume();")
 	}
 	r.Replicas = append(r.Replicas, rep)
 	if !s.receiving {
@@ -457,7 +457,7 @@ func (p *pgCollector) flagSession(r *Report, s *Session) {
 
 // flag rolls per-session and global findings into the report-level summary.
 func (p *pgCollector) flag(r *Report) {
-	var idle, long, blocked int
+	var idle, long int
 	for _, s := range r.Sessions {
 		for _, f := range s.Flags {
 			switch f {
@@ -465,8 +465,6 @@ func (p *pgCollector) flag(r *Report) {
 				idle++
 			case "long-query":
 				long++
-			case "blocked":
-				blocked++
 			}
 		}
 	}
@@ -476,10 +474,7 @@ func (p *pgCollector) flag(r *Report) {
 	if long > 0 {
 		r.Flags = append(r.Flags, fmt.Sprintf("%d long-running quer%s", long, plural(long, "y", "ies")))
 	}
-	if len(r.Blocking) > 0 {
-		r.Flags = append(r.Flags, fmt.Sprintf("%d blocking edge%s (%d session%s waiting)",
-			len(r.Blocking), plural(len(r.Blocking), "", "s"), blocked, plural(blocked, "", "s")))
-	}
+	r.flagBlocking()
 	var orphans int
 	for _, x := range r.Prepared {
 		if x.Age >= p.opts.PreparedThreshold {
@@ -491,7 +486,8 @@ func (p *pgCollector) flag(r *Report) {
 	}
 	for _, rep := range r.Replicas {
 		if rep.LagTime >= p.opts.ReplLagThreshold {
-			r.Flags = append(r.Flags, fmt.Sprintf("replica %s lagging %s", repName(rep), rep.LagTime.Round(time.Second)))
+			r.flag(fmt.Sprintf("replica %s lagging %s", repName(rep), rep.LagTime.Round(time.Second)),
+				"ask the replica why: narc db pg with $NARC_DSN pointing at it says whether replay is paused or behind")
 		}
 	}
 }

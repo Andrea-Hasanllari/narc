@@ -493,11 +493,10 @@ func checkDatabase(ctx context.Context, r *Report, opts Options) {
 	for _, flag := range rep.Flags {
 		sev := Warning
 		// A blocking chain means queries are stopped dead right now.
-		if strings.Contains(flag, "blocking") {
+		if rep.Blocks(flag) {
 			sev = Critical
 		}
-		r.add(NewFinding(sev, "database", fmt.Sprintf("%s: %s", rep.Server, flag),
-			"inspect and pick a victim: narc db "+string(engine)+" --watch"))
+		r.add(NewFinding(sev, "database", fmt.Sprintf("%s: %s", rep.Server, flag), rep.Remedy(flag)))
 	}
 }
 

@@ -287,7 +287,7 @@ func (m *msCollector) flagSessions(r *Report) {
 }
 
 func (m *msCollector) flag(r *Report) {
-	var idle, long, blocked int
+	var idle, long int
 	for _, s := range r.Sessions {
 		for _, f := range s.Flags {
 			switch f {
@@ -295,8 +295,6 @@ func (m *msCollector) flag(r *Report) {
 				idle++
 			case "long-query":
 				long++
-			case "blocked":
-				blocked++
 			}
 		}
 	}
@@ -306,10 +304,7 @@ func (m *msCollector) flag(r *Report) {
 	if long > 0 {
 		r.Flags = append(r.Flags, fmt.Sprintf("%d long-running quer%s", long, plural(long, "y", "ies")))
 	}
-	if len(r.Blocking) > 0 {
-		r.Flags = append(r.Flags, fmt.Sprintf("%d blocking edge%s (%d session%s waiting)",
-			len(r.Blocking), plural(len(r.Blocking), "", "s"), blocked, plural(blocked, "", "s")))
-	}
+	r.flagBlocking()
 	var orphans int
 	for _, x := range r.Prepared {
 		if x.Age >= m.opts.PreparedThreshold {
@@ -321,7 +316,8 @@ func (m *msCollector) flag(r *Report) {
 	}
 	for _, rep := range r.Replicas {
 		if rep.LagTime >= m.opts.ReplLagThreshold {
-			r.Flags = append(r.Flags, fmt.Sprintf("replica %s lagging %s", repName(rep), rep.LagTime.Round(time.Second)))
+			r.flag(fmt.Sprintf("replica %s lagging %s", repName(rep), rep.LagTime.Round(time.Second)),
+				"see which queue grows: SELECT log_send_queue_size, redo_queue_size FROM sys.dm_hadr_database_replica_states;")
 		}
 	}
 }

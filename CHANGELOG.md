@@ -128,6 +128,10 @@ may still change; anything that would break a script is called out explicitly.
 - **MySQL replication that has stopped is flagged.** The server gives no lag for a replica
   that stands still, so one stopped by an error read "no red flags", exit 0. `narc db`
   now quotes the server's error. **Can break a script:** it exits 1 there.
+- **A replica's name can no longer make a finding critical.** `doctor` and `why` looked for
+  the word "blocking" in the text, so a lagging replica called `nonblocking-1` was
+  CRITICAL. Replication findings also have a remedy of their own, where they said to
+  "pick a victim".
 - **MySQL's own replication threads are no longer "long-running queries".** Every healthy
   replica was flagged, exit 1, a minute after it had caught up.
 - **`limits` in a baseline and `unchecked` in `drift` and `compare` are always in the
