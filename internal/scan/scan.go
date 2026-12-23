@@ -302,16 +302,39 @@ func (u *unsentProbes) broke(ip net.IP, p any) {
 }
 
 func (u *unsentProbes) note(err error) {
+	local := NotSent(err)
+	if local == nil {
+		return
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.n++; u.first == nil {
+		u.first = local
+	}
+}
+
+// NotSent returns the reason in err when this machine had no means to send the
+// probe (no free file descriptor, buffer or source port), and nil otherwise. A
+// probe that never left says nothing about the other end.
+func NotSent(err error) error {
 	for _, local := range []error{syscall.EMFILE, syscall.ENFILE, syscall.ENOBUFS, syscall.ENOMEM, syscall.EADDRNOTAVAIL} {
 		if errors.Is(err, local) {
-			u.mu.Lock()
-			defer u.mu.Unlock()
-			if u.n++; u.first == nil {
-				u.first = local
-			}
-			return
+			return local
 		}
 	}
+	return nil
+}
+
+// CanSend opens a socket, sends nothing, and says why if there is none to be
+// had. It is for a failed name lookup: Go reports that as "no such host" also
+// when it had no file descriptor to ask with (F135).
+func CanSend() error {
+	c, err := net.ListenPacket("udp", ":0")
+	if err != nil {
+		return NotSent(err)
+	}
+	c.Close()
+	return nil
 }
 
 func (u *unsentProbes) err() error {

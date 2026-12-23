@@ -177,6 +177,9 @@ from source before it.
 - **A receiver that doesn't say what it has replayed is no longer judged by it.** A healthy
   `pg_receivewal` was flagged as lagging. Its lag is now what it has not received yet,
   and whether it saved or applied the rest is listed under "not checked".
+- **A machine without free file descriptors is not a broken network.** `doctor` said that no
+  DNS server answers, and `why` that a name or a port is dead, when narc could not open a
+  socket to ask. Both now say what was not asked; `why` exits 69.
 - **`why` no longer reports another SQL Server instance's health.** A `$NARC_DSN` that names
   an instance and no port (`sqlserver://db1/SALES`) was taken for the server on 1433,
   and the driver connected to the instance's own port. Put the port in the DSN.

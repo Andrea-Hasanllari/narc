@@ -2,15 +2,18 @@ package doctor
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"os"
 	"sort"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/Andrea-Hasanllari/narc/internal/group"
+	"github.com/Andrea-Hasanllari/narc/internal/scan"
 )
 
 // Beyond the gateway (DOC-CHK-01, DOC-CHK-02). A gateway that answers says the
@@ -40,6 +43,8 @@ type reach struct {
 	ok    bool          // something answered
 	via   string        // the address that answered first
 	rtt   time.Duration // its connect time
+
+	unsent error // nothing answered, and this machine could not send every probe
 }
 
 // probeUpstream connects to each address in parallel and keeps the fastest.
@@ -53,6 +58,11 @@ func probeUpstream(ctx context.Context, addrs []string) reach {
 			start := time.Now()
 			c, err := d.DialContext(ctx, "tcp", net.JoinHostPort(a, "443"))
 			if err != nil {
+				if local := scan.NotSent(err); local != nil {
+					mu.Lock()
+					r.unsent = local
+					mu.Unlock()
+				}
 				return
 			}
 			c.Close()
@@ -65,6 +75,9 @@ func probeUpstream(ctx context.Context, addrs []string) reach {
 		})
 	}
 	wg.Wait()
+	if r.ok {
+		r.unsent = nil
+	}
 	return r
 }
 
@@ -73,7 +86,9 @@ func probeUpstream(ctx context.Context, addrs []string) reach {
 func hasRoute(ip string) bool {
 	c, err := net.Dial("udp", net.JoinHostPort(ip, "443"))
 	if err != nil {
-		return false
+		// No descriptor to ask with is not "no route": the probe will say so.
+		local := scan.NotSent(err)
+		return local != nil && !errors.Is(local, syscall.EADDRNOTAVAIL)
 	}
 	c.Close()
 	return true
@@ -96,6 +111,7 @@ const (
 type upstreamFacts struct {
 	gateway string
 	gateRTT time.Duration
+	gateErr error // why the gateway could not be asked; nil: no ICMP here
 	gate    gateState
 	iface   string
 	v4, v6  reach
@@ -116,7 +132,11 @@ func judgeUpstream(f upstreamFacts) (findings []Finding, oks []string, skips []s
 	case gateUp:
 		oks = append(oks, fmt.Sprintf("gateway %s reachable, %s", f.gateway, FineRTT(f.gateRTT)))
 	case gateUnknown:
-		if !f.v4.ok {
+		switch {
+		case f.v4.ok:
+		case f.gateErr != nil:
+			skips = append(skips, fmt.Sprintf("gateway %s: this machine could not ask it (%v)", f.gateway, f.gateErr))
+		default:
 			skips = append(skips, fmt.Sprintf("gateway %s: narc can't send ICMP here, so an unanswered probe means nothing (`narc caps`)", f.gateway))
 		}
 	case gateNoPing:
@@ -136,6 +156,8 @@ func judgeUpstream(f upstreamFacts) (findings []Finding, oks []string, skips []s
 				"anything IPv4-only is unreachable from here — check the link, then the gateway: ip link; ping "+f.gateway,
 			).WithDetail("via %s; IPv6 reached %s in %s", f.iface, f.v6.via, roundMs(f.v6.rtt)))
 			return findings, oks, skips
+		case f.v4.unsent != nil:
+			skips = append(skips, fmt.Sprintf("gateway %s does not answer ping; narc could not find out if traffic gets through it", f.gateway))
 		default:
 			findings = append(findings, NewFinding(Critical, "route",
 				fmt.Sprintf("gateway %s is not answering ICMP", f.gateway),
@@ -148,6 +170,8 @@ func judgeUpstream(f upstreamFacts) (findings []Finding, oks []string, skips []s
 	switch {
 	case f.v4.ok:
 		oks = append(oks, fmt.Sprintf("internet reachable over IPv4 (%s in %s)", f.v4.via, roundMs(f.v4.rtt)))
+	case f.v4.unsent != nil:
+		skips = append(skips, fmt.Sprintf("internet over IPv4: this machine could not open the connections to test it (%v)", f.v4.unsent))
 	case f.v4.tried && f.tunnel4 != "":
 		// The router is not on this path: IPv4 leaves by the VPN, so a silent
 		// internet is the tunnel's far end, not the uplink.
@@ -188,6 +212,8 @@ func judgeUpstream(f upstreamFacts) (findings []Finding, oks []string, skips []s
 		// No IPv6 route: applications don't try it, so it cannot stall them.
 	case f.v6.ok:
 		oks = append(oks, fmt.Sprintf("IPv6 works (%s in %s)", f.v6.via, roundMs(f.v6.rtt)))
+	case f.v6.unsent != nil:
+		skips = append(skips, unsentIPv6(f.v6.unsent))
 	case f.v4.ok:
 		iface := f.iface
 		if iface == "" {
@@ -212,6 +238,9 @@ func judgeIPv6Only(f upstreamFacts) (findings []Finding, oks []string, skips []s
 	if f.v6.ok {
 		return findings, []string{fmt.Sprintf("IPv6 works (%s in %s)", f.v6.via, roundMs(f.v6.rtt))}, nil
 	}
+	if f.v6.unsent != nil {
+		return findings, nil, []string{unsentIPv6(f.v6.unsent)}
+	}
 	sev, remedy := Warning, "check the router's IPv6 uplink, then the ISP: ip -6 route; ping -6 "+upstream6[0]
 	if f.proxy != "" {
 		sev = Info
@@ -222,6 +251,10 @@ func judgeIPv6Only(f upstreamFacts) (findings []Finding, oks []string, skips []s
 		WithDetail("%s did not answer on tcp/443 in %s. if this network is meant to be offline (a lab, an OT cell), ignore this",
 			strings.Join(upstream6, ", "), upstreamTimeout))
 	return findings, nil, nil
+}
+
+func unsentIPv6(err error) string {
+	return fmt.Sprintf("internet over IPv6: this machine could not open the connections to test it (%v)", err)
 }
 
 func roundMs(d time.Duration) string {

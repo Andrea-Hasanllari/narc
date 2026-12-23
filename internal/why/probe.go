@@ -137,7 +137,7 @@ func (w *walk) run(ctx context.Context) {
 	ev := w.gather(ctx, ip)
 	if w.alt != "" {
 		alt := <-altCh
-		cut := ev.cut || alt.cut // then silence is no verdict on either family
+		cut := ev.cut || ev.unsent != nil || alt.cut // then silence is no verdict on either family
 		altOK := alt.answered
 		primaryOK := reached(ev, w.target.Port)
 		switch {
@@ -398,6 +398,13 @@ func (w *walk) probeDNS(ctx context.Context) (string, bool) {
 		w.add(w.outOfTime(LayerDNS, "the lookup had not finished"))
 		return "", false
 	}
+	if err != nil {
+		if local := scan.CanSend(); local != nil {
+			w.add(Layer{Name: LayerDNS, Subject: w.target.Host, Status: Skipped,
+				Detail: fmt.Sprintf("not looked up: %s", noMeans(local))})
+			return "", false
+		}
+	}
 	if err != nil || len(addrs) == 0 {
 		w.add(noAddress(w.target.Host, err))
 		return "", false
@@ -482,6 +489,7 @@ type evidence struct {
 	tcpRefused  bool // a refusal is an *answer*: the host is up, nothing is listening
 	tcpElapsed  time.Duration
 	tcpErr      error
+	unsent      error // why this machine could not try the port, or the common ones
 	openPorts   []int // when no port was named: which of the common set answered
 	portScanned bool
 	cut         bool // the walk's time ran out before the port had its full wait
@@ -536,6 +544,7 @@ func (w *walk) gather(ctx context.Context, ip string) evidence {
 		})
 	}
 	wg.Wait()
+	ev.unsent = scan.NotSent(errors.Join(ev.tcpErr, portErr))
 	if pingErr != nil || portErr != nil {
 		ev.icmpAvailable = ev.icmpOK
 	}
@@ -600,6 +609,10 @@ var errProbeFailed = errors.New("the probe failed inside narc")
 
 const notPast = "not reached — narc could not check the layers before it"
 
+func noMeans(err error) string {
+	return fmt.Sprintf("this machine had no means to (%v), so silence proves nothing", err)
+}
+
 const cutDetail = "no answer yet when narc's time ran out"
 
 // classify turns evidence into the L3 and L4 rows. This is the diagnostic core,
@@ -633,6 +646,8 @@ func classify(ev evidence, port int) (l3, l4 Layer) {
 			if !ev.icmpAvailable {
 				l3.Detail = "TCP got through; narc can't send pings here, so none was tried"
 			}
+		case ev.unsent != nil:
+			l3.Status, l3.Detail = Skipped, "not every probe was sent: "+noMeans(ev.unsent)
 		case ev.cut:
 			l3.Status, l3.Detail = Skipped, cutDetail
 		case !ev.icmpAvailable:
@@ -649,6 +664,10 @@ func classify(ev evidence, port int) (l3, l4 Layer) {
 			if l3.Status == Skipped {
 				l4.Detail = notPast
 			}
+			return l3, l4
+		}
+		if len(ev.openPorts) == 0 && ev.unsent != nil {
+			l4.Status, l4.Detail = Skipped, "common ports not tried: "+noMeans(ev.unsent)
 			return l3, l4
 		}
 		if len(ev.openPorts) == 0 && ev.cut {
@@ -696,6 +715,13 @@ func classify(ev evidence, port int) (l3, l4 Layer) {
 		l4.Verdict = fmt.Sprintf("the host is up and answering, but nothing is listening on %s. "+
 			"this is the service, not the network and not a firewall — a firewall would have dropped the packet, "+
 			"and this one was refused.", portSubject(port))
+
+	case ev.unsent != nil:
+		l3.Status, l3.Detail = Skipped, "not reached: "+noMeans(ev.unsent)
+		if ev.icmpOK {
+			l3.Status, l3.Detail = OK, rttDetail()
+		}
+		l4.Status, l4.Detail = Skipped, "not tried: "+noMeans(ev.unsent)
 
 	case ev.cut:
 		// Before every reading of silence below: the port was not given the

@@ -225,6 +225,11 @@ func checkGateway(ctx context.Context, r *Report, _ Options) {
 		switch {
 		case h.ICMP:
 			f.gate, f.gateRTT = gateUp, h.RTT
+		case sc.Err() != nil:
+			f.gate, f.gateErr = gateUnknown, sc.Err()
+			if local := scan.NotSent(sc.Err()); local != nil {
+				f.gateErr = local
+			}
 		case !platform.ICMPAvailable():
 			// Don't call a gateway broken when narc was never able to ask. This
 			// is the false-CRITICAL trap, and it's the one that would get the
@@ -277,7 +282,8 @@ func checkDNS(ctx context.Context, r *Report, _ Options) {
 type dnsReply struct {
 	answered bool
 	code     dnsmessage.RCode
-	cut      bool // narc's own time ran out before the resolver had its wait
+	cut      bool  // narc's own time ran out before the resolver had its wait
+	unsent   error // why this machine could not ask
 }
 
 // works is true for an answer that a resolver doing its job gives. The others
@@ -308,6 +314,8 @@ func judgeDNS(r *Report, said []dnsReply) {
 			working++
 		case d.answered:
 			failing = append(failing, ns+": "+d.String())
+		case d.unsent != nil:
+			r.skip("dns: %s was not asked, this machine had no means to (%v)", ns, d.unsent)
 		case d.cut:
 			r.skip("dns: %s had not answered when narc's time ran out", ns)
 		default:
@@ -350,7 +358,7 @@ func askResolver(ctx context.Context, server string) dnsReply {
 	var d net.Dialer
 	c, err := d.DialContext(cctx, "udp", server)
 	if err != nil {
-		return dnsReply{cut: ctx.Err() != nil}
+		return dnsReply{cut: ctx.Err() != nil, unsent: scan.NotSent(err)}
 	}
 	defer c.Close()
 	defer context.AfterFunc(cctx, func() { _ = c.SetDeadline(time.Unix(1, 0)) })()
@@ -370,6 +378,9 @@ func askResolver(ctx context.Context, server string) dnsReply {
 	for try := range 2 {
 		// A refused port (ICMP) comes back as an error of either call.
 		if _, err := c.Write(raw); err != nil {
+			if local := scan.NotSent(err); local != nil {
+				return dnsReply{unsent: local}
+			}
 			break
 		}
 		if try == 0 {

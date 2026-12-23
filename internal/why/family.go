@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/Andrea-Hasanllari/narc/internal/doctor"
+	"github.com/Andrea-Hasanllari/narc/internal/scan"
 )
 
 // pickFamily chooses which address to walk, the way this host's applications
@@ -114,8 +115,9 @@ func (w *walk) reaches(ctx context.Context, ip string) reach {
 	if w.target.Port != 0 {
 		cctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 		defer cancel()
-		open, refused, _, _ := dialTCP(cctx, ip, w.target.Port)
-		return reach{answered: open || refused, open: open, cut: !open && !refused && expired(ctx)}
+		open, refused, _, err := dialTCP(cctx, ip, w.target.Port)
+		return reach{answered: open || refused, open: open,
+			cut: !open && !refused && (scan.NotSent(err) != nil || expired(ctx))}
 	}
 	ok, _, _, err := pingOnce(ctx, ip)
 	return reach{answered: ok, cut: !ok && (err != nil || expired(ctx))}
