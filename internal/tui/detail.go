@@ -15,6 +15,7 @@ import (
 // ping monitor to back the latency sparkline. Returns the commands to kick
 // both off.
 func (m *Model) startDetail(h scan.Host) tea.Cmd {
+	m.stopDetail() // `r` starts over, and the probes of before would go on (F136)
 	m.detailing = true
 	m.detailIP = h.IP
 	m.detailReport = nil

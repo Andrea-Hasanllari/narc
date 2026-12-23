@@ -2,6 +2,7 @@ package tui
 
 import (
 	"testing"
+	"time"
 
 	"github.com/Andrea-Hasanllari/narc/internal/hostdetail"
 	"github.com/Andrea-Hasanllari/narc/internal/scan"
@@ -42,5 +43,29 @@ func TestALateVerdictIsNotShownForTheNextWalk(t *testing.T) {
 	second.Update(whyDoneMsg{second, late})
 	if second.report == nil {
 		t.Error("the right verdict was dropped")
+	}
+}
+
+// F136: `r` left the monitor of before running, and nothing could stop it.
+func TestRefreshingADetailEndsTheOneBefore(t *testing.T) {
+	m := &Model{opts: scan.DefaultOptions()}
+	h := scan.Host{IP: "127.0.0.1", Alive: true}
+	m.startDetail(h)
+	before, samples := m.detailCtx, m.detailSamples
+	m.startDetail(h)
+	defer m.stopDetail()
+	if before.Err() == nil {
+		t.Error("the probe of before still runs")
+	}
+	end := time.After(5 * time.Second)
+	for {
+		select {
+		case _, open := <-samples:
+			if !open {
+				return
+			}
+		case <-end:
+			t.Fatal("the ping monitor of before still runs")
+		}
 	}
 }
