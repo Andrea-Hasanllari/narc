@@ -24,7 +24,7 @@ And the faults most people actually have, all without root:
 | IPv6 | the same over IPv6, when this host has a v6 route | "IPv6 is routed here and broken — applications try it first and stall" |
 | listen queues | `ListenOverflows` sampled over 1 s, with the full listener named | "nginx(812) on :443 is dropping connections" |
 | retransmits | `RetransSegs ÷ OutSegs` over the same second | "19% of TCP segments are being retransmitted — the path is losing packets" |
-| conntrack | `nf_conntrack_count` against `_max` | "conntrack table is 97% full — new connections are being dropped" |
+| conntrack | `nf_conntrack_count` against `_max` | "conntrack table is 97% full (63570 of 65536)" |
 | Wi-Fi | nl80211: signal, negotiated rate, retries over the second | "Wi-Fi signal on wlan0 is very weak (−81 dBm)" |
 | routes | the kernel's own choice of egress per family, and the main table | "IPv4 goes through wg0 (wireguard), but IPv6 leaves by wlan0 — around it" |
 | captive portal | one plain-HTTP request to `cp.cloudflare.com/generate_204` | "you are behind a login page — the network redirects web requests to login.hotel.example" |

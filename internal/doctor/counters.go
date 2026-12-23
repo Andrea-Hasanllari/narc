@@ -272,14 +272,14 @@ func checkConntrack(_ context.Context, r *Report, _ Options) {
 	pct := ratio(count, limit)
 	raise := fmt.Sprintf("sysctl -w net.netfilter.nf_conntrack_max=%d", limit*2)
 	switch {
-	case pct >= 95:
+	case count >= limit:
 		r.add(NewFinding(Critical, "route",
 			fmt.Sprintf("conntrack table is %.0f%% full (%d of %d) — new connections are being dropped", pct, count, limit),
 			"raise the limit now: "+raise+" — then find what is opening so many: narc conns"))
 	case pct >= 80:
 		r.add(NewFinding(Warning, "route",
 			fmt.Sprintf("conntrack table is %.0f%% full (%d of %d)", pct, count, limit),
-			"at 100% new connections are dropped silently: "+raise+", and see who is opening them: narc conns"))
+			"once it is full, new connections are dropped without a word: "+raise+", and see who is opening them: narc conns"))
 	default:
 		r.ok("conntrack %.0f%% full (%d of %d)", pct, count, limit)
 	}

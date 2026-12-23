@@ -177,6 +177,10 @@ from source before it.
 - **A receiver that doesn't say what it has replayed is no longer judged by it.** A healthy
   `pg_receivewal` was flagged as lagging. Its lag is now what it has not received yet,
   and whether it saved or applied the rest is listed under "not checked".
+- **Two `doctor` lines no longer claim too much.** A conntrack table is CRITICAL, exit 2,
+  only when it is full; from 80 % it is a warning, exit 1. It said that connections were
+  being dropped from 95 %. And "no physical-layer errors" is only said when the counters
+  were read twice.
 - **A switch that announces itself is no longer a full ring buffer.** `nic` and `doctor`
   warned of lost frames, exit 1, when only `rx_dropped` or `rx_nohandler` rose. The
   kernel also counts frames there that nothing listens for. That is now a note.

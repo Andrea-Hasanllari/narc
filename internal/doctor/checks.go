@@ -710,7 +710,10 @@ func checkLink(ctx context.Context, r *Report, _ Options) {
 		r.skip("link check: %v", err)
 		return
 	}
+	judgeLinks(r, rep)
+}
 
+func judgeLinks(r *Report, rep *nic.Report) {
 	var faults int
 	for _, f := range rep.Findings {
 		// nic reports unused ports and negotiated speed as notes for its own
@@ -724,8 +727,13 @@ func checkLink(ctx context.Context, r *Report, _ Options) {
 			WithDetail("%s (evidence: %s)", f.Detail, f.Evidence))
 	}
 
-	if faults == 0 {
-		r.ok("%s with no physical-layer errors", words.Count(len(rep.Links), "link"))
+	for _, s := range rep.Skipped {
+		r.skip("link check: %s", s)
+	}
+	// Error counters are judged as a change. Without a second sample, "no
+	// errors" is a thing narc did not look at (F127).
+	if faults == 0 && len(rep.Deltas) > 0 {
+		r.ok("%s with no physical-layer errors", words.Count(len(rep.Deltas), "link"))
 	}
 }
 

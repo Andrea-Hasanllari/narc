@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Andrea-Hasanllari/narc/internal/nic"
 )
 
 func fixtureProc(t *testing.T, files map[string]string) {
@@ -129,7 +131,8 @@ func TestConntrack(t *testing.T) {
 	}{
 		{"1000", "65536", Info, false},
 		{"55000", "65536", Warning, true},
-		{"65000", "65536", Critical, true},
+		{"65000", "65536", Warning, true}, // nothing is dropped yet
+		{"65536", "65536", Critical, true},
 	}
 	for _, c := range cases {
 		fixtureProc(t, map[string]string{
@@ -209,5 +212,20 @@ func TestJudgeUpstream(t *testing.T) {
 				t.Errorf("oks = %q, want %q", oks, tc.ok)
 			}
 		})
+	}
+}
+
+// F127: one sample can't show a change, and the line still said "no errors".
+func TestOneSampleIsNoCleanLink(t *testing.T) {
+	links := []nic.Link{{Name: "eth0"}}
+	r := run(func(r *Report) {
+		judgeLinks(r, &nic.Report{Links: links, Skipped: []string{"only one sample"}})
+	})
+	if len(r.OK) != 0 || len(r.Skipped) != 1 {
+		t.Errorf("one sample: ok %q, skipped %q", r.OK, r.Skipped)
+	}
+	r = run(func(r *Report) { judgeLinks(r, &nic.Report{Links: links, Deltas: []nic.Delta{{Name: "eth0"}}}) })
+	if len(r.OK) != 1 || len(r.Skipped) != 0 {
+		t.Errorf("two samples: ok %q, skipped %q", r.OK, r.Skipped)
 	}
 }
