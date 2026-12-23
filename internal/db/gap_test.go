@@ -67,20 +67,26 @@ func TestStandbyReportsItsOwnReplay(t *testing.T) {
 }
 
 // F87: a replica that had just caught up was flagged with the lag it used to have.
-func TestReplicaThatCaughtUpIsNotLagging(t *testing.T) {
+// One that never says what it replayed must not pass for one that caught up.
+func TestReplicaLag(t *testing.T) {
 	p := &pgCollector{opts: DefaultOptions()}
 	for _, tc := range []struct {
-		name   string
-		behind int64
-		flags  int
+		name        string
+		behind      int64
+		silent      bool
+		flags, gaps int
 	}{
-		{"caught up", 0, 0},
-		{"still behind", 1, 1},
+		{"caught up", 0, false, 0, 0},
+		{"still behind", 1, false, 1, 0},
+		{"ahead by the time it is read", -1, false, 0, 0},
+		{"has received everything, says no more", 0, true, 0, 1},
+		{"has not received everything, says no more", 1, true, 1, 1},
 	} {
-		r := &Report{Replicas: []ReplicaState{{App: "b", LagBytes: tc.behind, LagTime: lagNow(tc.behind, 35*time.Second)}}}
+		r := &Report{}
+		r.addReplica(ReplicaState{App: "b", LagBytes: tc.behind}, 35*time.Second, tc.silent)
 		p.flag(r)
-		if len(r.Flags) != tc.flags {
-			t.Errorf("%s: flags %q, want %d", tc.name, r.Flags, tc.flags)
+		if len(r.Flags) != tc.flags || len(r.NotChecked) != tc.gaps || r.Replicas[0].LagBytes < 0 {
+			t.Errorf("%s: flags %q, gaps %v, %+v", tc.name, r.Flags, r.NotChecked, r.Replicas[0])
 		}
 	}
 }

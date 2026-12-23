@@ -371,14 +371,17 @@ func (p *pgCollector) collectReplication(ctx context.Context, r *Report) error {
 	if recovery {
 		p.collectStandby(ctx, r)
 	}
-	// A standby can feed others. pg_current_wal_lsn is an error there.
+	// A standby can feed others, and passes on what it has received before it has
+	// replayed it. pg_current_wal_lsn is an error there.
 	rows, err := p.conn.Query(ctx,
 		`SELECT coalesce(host(client_addr),''), coalesce(application_name,''),
 		        coalesce(state,''),
-		        coalesce(pg_wal_lsn_diff(CASE WHEN pg_is_in_recovery() THEN pg_last_wal_replay_lsn()
-		                 ELSE pg_current_wal_lsn() END, replay_lsn), 0)::bigint,
-		        coalesce(EXTRACT(EPOCH FROM replay_lag), 0),
-		        state IS NULL
+		        coalesce(pg_wal_lsn_diff(CASE WHEN pg_is_in_recovery()
+		                 THEN greatest(pg_last_wal_receive_lsn(), pg_last_wal_replay_lsn())
+		                 ELSE pg_current_wal_lsn() END, coalesce(replay_lsn, write_lsn)), 0)::bigint,
+		        coalesce(EXTRACT(EPOCH FROM CASE WHEN replay_lsn IS NULL THEN write_lag ELSE replay_lag END), 0),
+		        state IS NULL,
+		        replay_lsn IS NULL
 		 FROM pg_stat_replication`)
 	if err != nil {
 		r.NotChecked = append(r.NotChecked, refused("replication", err, ""))
@@ -389,18 +392,15 @@ func (p *pgCollector) collectReplication(ctx context.Context, r *Report) error {
 	for rows.Next() {
 		var rep ReplicaState
 		var lagTime float64
-		var hidden bool
-		if err := rows.Scan(&rep.Client, &rep.App, &rep.State, &rep.LagBytes, &lagTime, &hidden); err != nil {
+		var hidden, silent bool
+		if err := rows.Scan(&rep.Client, &rep.App, &rep.State, &rep.LagBytes, &lagTime, &hidden, &silent); err != nil {
 			return fmt.Errorf("scan replica: %w", err)
 		}
-		// A replica fed by a standby whose own replay is paused is ahead of it.
-		rep.LagBytes = max(rep.LagBytes, 0)
 		if hidden { // its lag would read as 0
 			masked++
 			continue
 		}
-		rep.LagTime = lagNow(rep.LagBytes, time.Duration(lagTime*float64(time.Second)))
-		r.Replicas = append(r.Replicas, rep)
+		r.addReplica(rep, time.Duration(lagTime*float64(time.Second)), silent)
 	}
 	if masked > 0 {
 		r.NotChecked = append(r.NotChecked, Gap{
@@ -415,14 +415,27 @@ func (p *pgCollector) collectReplication(ctx context.Context, r *Report) error {
 	return nil
 }
 
-// lagNow drops a lag the replica has already made up. replay_lag is the last one
-// PostgreSQL measured, and it stays on show for a while after the replica has
-// everything: one that had just caught up read "lagging 35s", 0 bytes behind (F87).
-func lagNow(behind int64, measured time.Duration) time.Duration {
-	if behind <= 0 {
-		return 0
+// addReplica records one receiver of this server's changes.
+//
+// The measured lag counts only while there is something left to replay: it is the
+// last one PostgreSQL saw, and stays on show for a while afterwards. A replica that
+// had just caught up read "lagging 35s", 0 bytes behind (F87).
+//
+// silent: it never says what it has replayed. pg_receivewal does not, nor do some
+// change-data-capture clients. Its numbers are then about what it has received,
+// and the rest is a gap: 0 bytes from it is not "caught up".
+func (r *Report) addReplica(rep ReplicaState, measured time.Duration, silent bool) {
+	rep.LagBytes = max(rep.LagBytes, 0) // it moved on while the server was answering
+	if rep.LagBytes > 0 {
+		rep.LagTime = measured
 	}
-	return measured
+	r.Replicas = append(r.Replicas, rep)
+	if silent {
+		r.NotChecked = append(r.NotChecked, Gap{
+			What: "whether " + repName(rep) + " has saved or applied what it received",
+			Why:  "it does not report it; the lag shown is what it has not received yet",
+		})
+	}
 }
 
 // flagSession sets per-session anomaly flags.

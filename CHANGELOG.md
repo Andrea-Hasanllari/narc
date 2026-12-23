@@ -124,8 +124,10 @@ may still change; anything that would break a script is called out explicitly.
   `--json` prints.
 - **A replica that has caught up is no longer flagged as lagging.** PostgreSQL goes on
   showing the last lag it measured, so one that had just recovered read `lagging 35s`
-  with 0 bytes to go, and `narc db` exited 1. `lag_time_ns` is now 0 once a replica has
-  everything.
+  with 0 bytes to go, and `narc db` exited 1.
+- **A receiver that doesn't say what it has replayed is no longer judged by it.** A healthy
+  `pg_receivewal` was flagged as lagging. Its lag is now what it has not received yet,
+  and whether it saved or applied the rest is listed under "not checked".
 - **`narc conns` exits by what it found**, like `doctor`: 0, 1, or 2 for a socket leak, a
   peer that can't be reached or one that has gone away. **Can break a script:** it used to
   exit 0 over any red flag, `--json` included.
