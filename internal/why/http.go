@@ -106,6 +106,10 @@ func probeHTTP(ctx context.Context, ip string, port int, host, reqPath string, o
 	if p, q, ok := strings.Cut(reqPath, "?"); ok {
 		u.Path, u.RawQuery = p, q
 	}
+	if typed, err := url.ParseRequestURI(reqPath); err == nil {
+		// As typed: "/a%20b" went out as "/a%2520b", which is another page (F137).
+		u.Path, u.RawPath, u.RawQuery = typed.Path, typed.RawPath, typed.RawQuery
+	}
 	h := &HTTP{URL: u.String(), DNS: dns}
 
 	cctx, cancel := context.WithTimeout(ctx, 6*time.Second)

@@ -225,3 +225,21 @@ func TestProbeHTTPSeesTheBodyBreakOff(t *testing.T) {
 		t.Errorf("got %+v", h)
 	}
 }
+
+func TestProbeHTTPAsksForThePathAsTyped(t *testing.T) {
+	var got string
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { got = r.RequestURI }))
+	defer srv.Close()
+	for typed, want := range map[string]string{
+		"": "/", "/a%20b": "/a%20b", "/a%2Fb?x=%20y&z": "/a%2Fb?x=%20y&z", "/plain?q=1": "/plain?q=1", "//two": "//two",
+	} {
+		tg, err := ParseTarget("http://127.0.0.1" + typed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		probeHTTP(context.Background(), "127.0.0.1", srv.Listener.Addr().(*net.TCPAddr).Port, "127.0.0.1", tg.Path, false, 0)
+		if got != want {
+			t.Errorf("%q: asked for %s, want %s", typed, got, want)
+		}
+	}
+}
