@@ -1,11 +1,11 @@
 package why
 
 import (
-	"github.com/Andrea-Hasanllari/narc/internal/conns"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/Andrea-Hasanllari/narc/internal/conns"
 	"github.com/Andrea-Hasanllari/narc/internal/db"
 	"github.com/Andrea-Hasanllari/narc/internal/hostdetail"
 	"github.com/Andrea-Hasanllari/narc/internal/path"
@@ -762,5 +762,13 @@ func TestWebPort(t *testing.T) {
 		if got := webPort(tc.open); got != tc.want {
 			t.Errorf("webPort(%v) = %d, want %d", tc.open, got, tc.want)
 		}
+	}
+}
+
+// "not TLS" would be an answer to a question narc did not ask.
+func TestTLSRowSaysAnIndustrialPortWasNotAsked(t *testing.T) {
+	w := &walk{report: &Report{}, target: Target{Host: "192.0.2.1", IsAddr: true}, port: 44818}
+	if l := w.probeTLS(&hostdetail.Report{}); l.Status != NA || !strings.Contains(l.Detail, "not asked") {
+		t.Errorf("got %+v", l)
 	}
 }

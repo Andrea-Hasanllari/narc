@@ -8,6 +8,7 @@ package hostdetail
 import (
 	"context"
 	"os/exec"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -137,13 +138,20 @@ func Probe(ctx context.Context, ip string, ports []int, opts Options) *Report {
 	wg.Wait()
 	sort.Slice(r.Services, func(i, j int) bool { return r.Services[i].Port < r.Services[j].Port })
 
-	if opts.Deep && r.NmapAvailable {
-		if deep, err := runNmapVersionScan(ctx, ip, ports); err == nil {
+	// nmap -sV sends what it knows of HTTP, TLS and more to a port it can't name.
+	if deepPorts := withoutOT(ports); opts.Deep && r.NmapAvailable && len(deepPorts) > 0 {
+		if deep, err := runNmapVersionScan(ctx, ip, deepPorts); err == nil {
 			mergeDeep(r.Services, deep)
 			r.DeepScanned = true
 		}
 	}
 	return r
+}
+
+// withoutOT leaves out the industrial ports. narc connects to them and closes
+// again; anything that would send bytes takes its ports from here (F104).
+func withoutOT(ports []int) []int {
+	return slices.DeleteFunc(slices.Clone(ports), IsOT)
 }
 
 // NmapInstalled reports whether nmap is on PATH. It is a fact about this

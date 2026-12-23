@@ -180,3 +180,22 @@ func TestIdentifyNeverWritesToAnIndustrialPort(t *testing.T) {
 		t.Fatalf("narc wrote %d bytes to an industrial port; it must only listen", n)
 	}
 }
+
+// The same promise for the whole probe, which reads certificates and can ask
+// nmap: `narc why plc:44818` sent a TLS ClientHello (F104).
+func TestProbeNeverWritesToAnIndustrialPort(t *testing.T) {
+	const otPort = 44818
+	var got atomic.Int64
+	serve(t, "127.0.0.1:44818", func(c net.Conn) {
+		n, _ := io.Copy(io.Discard, c)
+		got.Add(n)
+	})
+	r := Probe(context.Background(), "127.0.0.1", []int{otPort}, Options{ServerName: "plc.test", Deep: true, Timeout: 300 * time.Millisecond})
+	if len(r.Services) != 1 || r.Services[0].State != "open" || r.DeepScanned {
+		t.Errorf("got %+v", r)
+	}
+	time.Sleep(100 * time.Millisecond) // the listener's last read
+	if n := got.Load(); n != 0 {
+		t.Errorf("%d bytes were sent to an industrial port", n)
+	}
+}

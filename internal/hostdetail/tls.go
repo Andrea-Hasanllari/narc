@@ -76,7 +76,8 @@ func scanCerts(ctx context.Context, ip, serverName string, ports []int, timeout 
 		timedOut []int
 		wg       sync.WaitGroup
 	)
-	for _, port := range ports {
+	// A handshake is a kilobyte and a half the device did not ask for.
+	for _, port := range withoutOT(ports) {
 		wg.Add(1)
 		go func(port int) {
 			defer wg.Done()

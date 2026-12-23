@@ -126,6 +126,9 @@ from source before it.
 - **No other machine can drive your terminal either.** Names that devices announce over mDNS
   and NetBIOS, reverse DNS, certificate subjects, industrial device names, what an SSH
   server says and names on a remote host all go through the same cleaning.
+- **Industrial ports get a connection and nothing else.** `narc why plc:44818` and the host
+  detail tried a TLS handshake there, and `--deep` let nmap send its probes, while the
+  docs promise that no payload is sent.
 
 ### Fixed
 

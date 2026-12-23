@@ -724,6 +724,11 @@ func (w *walk) probeTLS(det *hostdetail.Report) Layer {
 		return l
 	}
 	if len(det.Certs) == 0 {
+		if hostdetail.IsOT(w.port) {
+			l.Status, l.Subject = NA, "—"
+			l.Detail = "not asked: narc sends nothing to an industrial port"
+			return l
+		}
 		if w.target.IsAddr && conventionalTLSPort(w.port) {
 			// Reached by address, narc sends no SNI, and a server hosting many
 			// names — every CDN — refuses a handshake that does not say which
