@@ -151,7 +151,8 @@ type Report struct {
 	MomentaryWaits int            `json:"momentary_waits"`
 	Prepared       []PreparedXact `json:"prepared"`
 	Replicas       []ReplicaState `json:"replicas"`
-	Flags          []string       `json:"flags"` // report-level red-flag summary
+	IdleSlots      []IdleSlot     `json:"idle_slots"` // replication slots nothing is connected to
+	Flags          []string       `json:"flags"`      // report-level red-flag summary
 	NotChecked     []Gap          `json:"not_checked"`
 
 	remedies map[string]string // by flag, for those that are not about sessions

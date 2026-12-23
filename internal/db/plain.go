@@ -43,6 +43,10 @@ func (r *Report) plain() {
 		p := &r.Replicas[i]
 		each(&p.Client, &p.App, &p.State)
 	}
+	for i := range r.IdleSlots {
+		s := &r.IdleSlots[i]
+		each(&s.Name, &s.Type, &s.WALStatus)
+	}
 	for i := range r.Prepared {
 		x := &r.Prepared[i]
 		each(&x.GID, &x.Owner, &x.DB)

@@ -278,6 +278,13 @@ func printReport(r *db.Report, all bool) {
 		}
 	}
 
+	if len(r.IdleSlots) > 0 {
+		fmt.Println("\nreplication slots with nothing connected:")
+		for _, s := range r.IdleSlots {
+			fmt.Printf("  %s [%s, %s]  keeps %s of WAL\n", s.Name, s.Type, dash(s.WALStatus), bytesH(s.KeepsWAL))
+		}
+	}
+
 	if len(r.NotChecked) > 0 {
 		fmt.Println("\nnot checked:")
 		for _, g := range r.NotChecked {

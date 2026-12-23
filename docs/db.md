@@ -50,6 +50,10 @@ GRANT SELECT, EXECUTE ON sys.* TO 'narc'@'%';
 GRANT SELECT ON performance_schema.* TO 'narc'@'%';
 ```
 
+**A replica that is gone** shows only if it uses a replication slot: the server lists the
+replicas that are connected, and the slots of those that are not. Without a slot
+PostgreSQL has nothing to say about it, and neither has narc.
+
 **Examples by scenario**
 
 **"The app is hanging — who's blocking whom right now?"**

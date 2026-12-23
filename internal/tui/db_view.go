@@ -281,6 +281,13 @@ func (m *DBModel) dbExtras() string {
 				dashE(rep.App), dashE(rep.State), bytesShort(rep.LagBytes), fmtDur(rep.LagTime)))
 		}
 	}
+	if len(m.report.IdleSlots) > 0 {
+		b.WriteString("\n" + cCyan.Render("replication slots with nothing connected:") + "\n")
+		for _, s := range m.report.IdleSlots {
+			b.WriteString(fmt.Sprintf("  %s [%s, %s]  keeps %s of WAL\n",
+				s.Name, s.Type, dashE(s.WALStatus), bytesShort(s.KeepsWAL)))
+		}
+	}
 	return b.String()
 }
 
@@ -321,6 +328,9 @@ func (m *DBModel) extrasHeight() int {
 		h += 1 + n
 	}
 	if n := len(m.report.Replicas); n > 0 {
+		h += 1 + n
+	}
+	if n := len(m.report.IdleSlots); n > 0 {
 		h += 1 + n
 	}
 	return h

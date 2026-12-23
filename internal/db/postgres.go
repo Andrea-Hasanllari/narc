@@ -371,6 +371,7 @@ func (p *pgCollector) collectReplication(ctx context.Context, r *Report) error {
 	if recovery {
 		p.collectStandby(ctx, r)
 	}
+	p.collectSlots(ctx, r, recovery)
 	// A standby can feed others, and passes on what it has received before it has
 	// replayed it. pg_current_wal_lsn is an error there.
 	rows, err := p.conn.Query(ctx,

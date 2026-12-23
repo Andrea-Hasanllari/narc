@@ -53,6 +53,14 @@
       "lag_time_ns": 1
     }
   ],
+  "idle_slots": [
+    {
+      "name": "text",
+      "type": "text",
+      "wal_status": "text",
+      "keeps_wal_bytes": 1
+    }
+  ],
   "flags": [
     "text"
   ],

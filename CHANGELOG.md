@@ -128,6 +128,10 @@ may still change; anything that would break a script is called out explicitly.
 - **MySQL replication that has stopped is flagged.** The server gives no lag for a replica
   that stands still, so one stopped by an error read "no red flags", exit 0. `narc db`
   now quotes the server's error. **Can break a script:** it exits 1 there.
+- **A PostgreSQL replica that has disconnected is noticed**, if it uses a replication slot:
+  `narc db`, `doctor` and `why` flag the slot nothing is connected to, and `narc db` says
+  how much WAL it keeps. A logical slot is flagged once that passes `max_wal_size`. JSON
+  gains `idle_slots`. **Can break a script:** `narc db` exits 1 there.
 - **`narc why` says what it could not check in a database.** It did so only when sessions
   were hidden, so a standby cut off from its primary was "no blocking" and nothing more.
   `doctor` no longer calls such a database healthy.

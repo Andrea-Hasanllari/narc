@@ -36,6 +36,14 @@
       "lag_time_ns": 0
     }
   ],
+  "idle_slots": [
+    {
+      "name": "",
+      "type": "",
+      "wal_status": "",
+      "keeps_wal_bytes": 0
+    }
+  ],
   "flags": [
     ""
   ],
