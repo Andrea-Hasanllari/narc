@@ -75,6 +75,15 @@ func (c *Collection) BuildPosture() (*Posture, error) {
 			"listeners have no owning process or systemd unit: pid attribution needs /proc/<pid>/fd and unit attribution needs netlink, neither of which survives an SSH file read")
 	}
 
+	for path, part := range map[string]string{"/proc/net/route": baseline.PartRoute, "/etc/resolv.conf": baseline.PartResolvers} {
+		if _, ok := c.File(path); !ok {
+			p.Unread = append(p.Unread, part)
+			p.Limits = append(p.Limits, path+" could not be read")
+		}
+	}
+	slices.Sort(p.Unread)
+	slices.Sort(p.Limits)
+	p.Limits = append(p.Limits, "the subnet: no file that narc reads over SSH holds it")
 	p.Location = c.location()
 	return p, nil
 }

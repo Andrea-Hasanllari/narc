@@ -177,6 +177,9 @@ from source before it.
 - **A receiver that doesn't say what it has replayed is no longer judged by it.** A healthy
   `pg_receivewal` was flagged as lagging. Its lag is now what it has not received yet,
   and whether it saved or applied the rest is listed under "not checked".
+- **`baseline save --host` records the other host's gateway and resolvers.** It stored
+  those of the machine narc ran on, so `compare` never saw that two hosts routed or
+  resolved differently. Take such baselines again.
 - **What a baseline could not read is no longer a difference, or silence.** With
   `baseline save --host`, a socket table that the SSH user may not read was left out
   without a word, and `compare` listed its services as missing. Such parts are now left

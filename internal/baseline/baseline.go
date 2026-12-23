@@ -118,9 +118,13 @@ type Baseline struct {
 	Unread []string `json:"unread"`
 }
 
-// PartLinks is the network interfaces in Baseline.Unread. The listener tables go
-// by their protocol: tcp, tcp6, udp, udp6.
-const PartLinks = "links"
+// Names in Baseline.Unread. The listener tables go by their protocol: tcp, tcp6,
+// udp, udp6.
+const (
+	PartLinks     = "links"
+	PartRoute     = "route"
+	PartResolvers = "resolvers"
+)
 
 // Kind classifies a difference.
 type Kind string
@@ -250,7 +254,7 @@ func (b *Baseline) compare(now *Baseline, mode Mode) *Report {
 		}
 	}
 	unread := append(slices.Clone(b.Unread), now.Unread...)
-	b.compareLocation(now, r, mode)
+	b.compareLocation(now, r, mode, unread)
 	if !slices.Contains(unread, PartLinks) {
 		b.compareLinks(now, r, mode)
 	}
@@ -289,8 +293,8 @@ func modeName(m Mode) string {
 	return "temporal"
 }
 
-func (b *Baseline) compareLocation(now *Baseline, r *Report, mode Mode) {
-	if b.Location.Gateway != now.Location.Gateway {
+func (b *Baseline) compareLocation(now *Baseline, r *Report, mode Mode, unread []string) {
+	if !slices.Contains(unread, PartRoute) && b.Location.Gateway != now.Location.Gateway {
 		why := "this machine is routing through something else than it was — a replaced router, a second DHCP server, or a moved cable"
 		if mode == Peer {
 			why = "these two machines route through different gateways; if they are meant to be on the same segment, one of them is wrong"
@@ -300,14 +304,16 @@ func (b *Baseline) compareLocation(now *Baseline, r *Report, mode Mode) {
 			Detail: fmt.Sprintf("%s → %s", nz(b.Location.Gateway), nz(now.Location.Gateway)),
 		})
 	}
-	if b.Location.Subnet != now.Location.Subnet {
+	// A host read over SSH has no subnet to compare: no file there holds it.
+	noSubnet := (b.Source != "" && b.Location.Subnet == "") || (now.Source != "" && now.Location.Subnet == "")
+	if !noSubnet && b.Location.Subnet != now.Location.Subnet {
 		r.Changes = append(r.Changes, Change{
 			Kind: Changed, Area: "network", Subject: "subnet",
 			Detail: fmt.Sprintf("%s → %s", nz(b.Location.Subnet), nz(now.Location.Subnet)),
 			Why:    "the machine is on a different network than when the baseline was taken, or its address was reconfigured",
 		})
 	}
-	if !sameSet(b.Location.Resolvers, now.Location.Resolvers) {
+	if !slices.Contains(unread, PartResolvers) && !sameSet(b.Location.Resolvers, now.Location.Resolvers) {
 		r.Changes = append(r.Changes, Change{
 			Kind: Changed, Area: "network", Subject: "DNS resolvers",
 			Detail: fmt.Sprintf("%v → %v", b.Location.Resolvers, now.Location.Resolvers),

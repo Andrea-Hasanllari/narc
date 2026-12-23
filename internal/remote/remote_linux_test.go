@@ -413,7 +413,7 @@ func TestPostureNamesTheTableItCouldNotRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	// udp and udp6 are not there at all, which is a kernel's own business.
-	if !slices.Equal(p.Unread, []string{baseline.PartLinks, "tcp6"}) || !strings.Contains(strings.Join(p.Limits, " "), "/proc/net/tcp6") {
+	if !slices.Equal(p.Unread, []string{baseline.PartLinks, baseline.PartResolvers, baseline.PartRoute, "tcp6"}) || !strings.Contains(strings.Join(p.Limits, " "), "/proc/net/tcp6") {
 		t.Errorf("unread %q, limits %q", p.Unread, p.Limits)
 	}
 }

@@ -12,6 +12,7 @@ import (
 
 	"github.com/Andrea-Hasanllari/narc/internal/baseline"
 	"github.com/Andrea-Hasanllari/narc/internal/conns"
+	"github.com/Andrea-Hasanllari/narc/internal/doctor"
 	"github.com/Andrea-Hasanllari/narc/internal/nic"
 	"github.com/Andrea-Hasanllari/narc/internal/remote"
 	"github.com/Andrea-Hasanllari/narc/internal/scan"
@@ -121,6 +122,7 @@ func baselineSave(args []string) error {
 		hostname  string
 		limits    []string
 		unread    []string
+		where     = doctor.Locate()
 	)
 	if *host != "" {
 		// A remote posture is collected in one SSH round trip and parsed by the
@@ -136,6 +138,9 @@ func baselineSave(args []string) error {
 			return err
 		}
 		links, listeners, hostname, limits, unread = p.Links, p.Listeners, p.Hostname, p.Limits, p.Unread
+		// Its place on the network, not this machine's: that was stored once,
+		// and two hosts behind different gateways compared as equal (F129).
+		where = p.Location
 		if hostname == "" {
 			hostname = remote.Target(*host).Host()
 		}
@@ -164,7 +169,7 @@ func baselineSave(args []string) error {
 	}
 
 	b := baseline.Capture(*name, *note, hostname, Version, links, listeners, *sweep, hosts)
-	b.Limits, b.Unread = limits, unread
+	b.Limits, b.Unread, b.Location = limits, unread, where
 	if *host != "" {
 		b.Source = string(*host)
 	}

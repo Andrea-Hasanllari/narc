@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Andrea-Hasanllari/narc/internal/conns"
+	"github.com/Andrea-Hasanllari/narc/internal/doctor"
 	"github.com/Andrea-Hasanllari/narc/internal/nic"
 	"github.com/Andrea-Hasanllari/narc/internal/scan"
 )
@@ -196,7 +197,7 @@ func TestNetworkFactsChange(t *testing.T) {
 	// Compare re-captures the current location itself, so drive the comparison
 	// directly to keep the test independent of the host it runs on.
 	r := &Report{Age: "just now"}
-	b.compareLocation(now, r, Temporal)
+	b.compareLocation(now, r, Temporal, nil)
 
 	c, ok := find(r, "network", Changed)
 	if !ok {
@@ -218,7 +219,7 @@ func TestResolverReorderIsNotDrift(t *testing.T) {
 	now.Location.Subnet = b.Location.Subnet
 
 	r := &Report{}
-	b.compareLocation(now, r, Temporal)
+	b.compareLocation(now, r, Temporal, nil)
 	if len(r.Changes) != 0 {
 		t.Errorf("a reordered resolver list was reported as drift: %+v", r.Changes)
 	}
@@ -416,5 +417,16 @@ func TestADamagedBaselineIsNotAMissingOne(t *testing.T) {
 	}
 	if _, err := Load("x"); err == nil || errors.Is(err, ErrNone) {
 		t.Errorf("damaged: %v", err)
+	}
+}
+
+func TestTwoRemoteHostsBehindDifferentGateways(t *testing.T) {
+	a, b := capture(nil, nil, nil), capture(nil, nil, nil)
+	a.Source, a.Location = "one.example", doctor.Location{Gateway: "192.0.2.1", Resolvers: []string{"192.0.2.53"}}
+	b.Source, b.Location = "two.example", doctor.Location{Gateway: "192.0.2.2"}
+	b.Unread = []string{PartResolvers}
+	r := a.ComparePeer(b)
+	if len(r.Changes) != 1 || r.Changes[0].Subject != "default gateway" {
+		t.Errorf("got %+v", r.Changes)
 	}
 }
