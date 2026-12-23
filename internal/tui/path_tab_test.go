@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"errors"
 	tea "github.com/charmbracelet/bubbletea"
 	"strings"
 	"testing"
@@ -92,5 +93,32 @@ func TestHopCell(t *testing.T) {
 		if got := hopCell(tc.name, tc.ip, 34); got != tc.want {
 			t.Errorf("hopCell(%q, %q) = %q, want %q", tc.name, tc.ip, got, tc.want)
 		}
+	}
+}
+
+// F124: the lookup ran inside Update, and the console stood still for up to 3 s.
+func TestPathLooksTheNameUpOutsideUpdate(t *testing.T) {
+	m := NewPathModel()
+	m.width, m.height = 80, 24
+	if m.Start("one.example") == nil || m.err != nil || m.ip != "" {
+		t.Fatalf("Start did the lookup itself: ip %q, err %v", m.ip, m.err)
+	}
+	if v := ansi.Strip(m.View()); !strings.Contains(v, "looking the name up") {
+		t.Errorf("nothing on the screen says what it waits for:\n%s", v)
+	}
+	first := m.gen
+	m.Start("two.example")
+	defer m.Close()
+	m.Update(pathResolvedMsg{gen: first, ip: "192.0.2.1"})
+	if m.ip != "" {
+		t.Errorf("the first name's address is used for %s", m.target)
+	}
+	if _, walk := m.Update(pathResolvedMsg{gen: m.gen, ip: "192.0.2.2"}); walk == nil || m.ip != "192.0.2.2" {
+		t.Error("the walk did not start")
+	}
+	m.Start("three.example")
+	m.Update(pathResolvedMsg{gen: m.gen, err: errors.New("no such name")})
+	if v := ansi.Strip(m.View()); m.running || !strings.Contains(v, "no such name") {
+		t.Errorf("a failed lookup:\n%s", v)
 	}
 }

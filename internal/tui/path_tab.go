@@ -56,6 +56,11 @@ type pathRoundMsg struct {
 	r    *path.Report
 	full bool
 }
+type pathResolvedMsg struct {
+	gen int
+	ip  string
+	err error
+}
 type pathNextMsg struct{ gen int }
 
 func NewPathModel() *PathModel {
@@ -83,13 +88,14 @@ func (m *PathModel) Start(target string) tea.Cmd {
 	m.started = time.Now()
 	m.ctx, m.cancel = context.WithCancel(context.Background())
 
-	ip, err := resolveTarget(m.ctx, target)
-	if err != nil {
-		m.err = err
-		return nil
+	// The lookup can take seconds, and nothing on the screen moves while Start
+	// runs (F124).
+	m.running = true
+	ctx, gen := m.ctx, m.gen
+	return func() tea.Msg {
+		ip, err := resolveTarget(ctx, target)
+		return pathResolvedMsg{gen, ip, err}
 	}
-	m.ip = ip
-	return m.round(true)
 }
 
 // resolveTarget picks the address to walk: a literal as given, a name the way
@@ -126,6 +132,16 @@ func (m *PathModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
+	case pathResolvedMsg:
+		if msg.gen != m.gen {
+			return m, nil
+		}
+		if msg.err != nil {
+			m.running, m.err = false, msg.err
+			return m, nil
+		}
+		m.ip = msg.ip
+		return m, m.round(true)
 	case pathRoundMsg:
 		if msg.gen != m.gen {
 			return m, nil
@@ -175,7 +191,11 @@ func (m *PathModel) key(k string) (tea.Model, tea.Cmd) {
 		m.editing = true
 	case "m":
 		// Re-measure the MTU on the next round.
-		if !m.running {
+		switch {
+		case m.running:
+		case m.ip == "": // the name did not resolve: try that again first
+			return m, m.Start(m.target)
+		default:
 			return m, m.round(true)
 		}
 	}
@@ -256,7 +276,11 @@ func (m *PathModel) render() string {
 		return b.String()
 	}
 	if m.rounds == 0 {
-		b.WriteString(cDim.Render("  walking…") + "\n")
+		doing := "  walking…"
+		if m.ip == "" {
+			doing = "  looking the name up…"
+		}
+		b.WriteString(cDim.Render(doing) + "\n")
 		return b.String()
 	}
 

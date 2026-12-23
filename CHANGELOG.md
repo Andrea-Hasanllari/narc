@@ -177,6 +177,8 @@ from source before it.
 - **A receiver that doesn't say what it has replayed is no longer judged by it.** A healthy
   `pg_receivewal` was flagged as lagging. Its lag is now what it has not received yet,
   and whether it saved or applied the rest is listed under "not checked".
+- **The console's Path tab no longer freezes while a name is looked up.** With a slow DNS
+  server nothing on the screen moved for up to 3 s.
 - **A mistyped target exits 64 in every command.** `path host:99999`, `path -6` with an
   IPv4 address, `subnet notacidr`, a network above `--max-hosts` and `baseline save a/b`
   exited 69, which means that narc could not do the job.
