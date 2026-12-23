@@ -42,6 +42,8 @@ import (
 	"net"
 	"strconv"
 	"time"
+
+	"github.com/Andrea-Hasanllari/narc/internal/plain"
 )
 
 // Result is what a device said about itself.
@@ -260,7 +262,7 @@ func decodeModbus(b []byte) (identity, fault string, ok bool) {
 		if 2+l > len(rest) {
 			break
 		}
-		parts = append(parts, names[i]+"="+sanitise(string(rest[2:2+l])))
+		parts = append(parts, names[i]+"="+deviceText(string(rest[2:2+l])))
 		rest = rest[2+l:]
 	}
 	if len(parts) == 0 {
@@ -297,7 +299,7 @@ func decodeENIP(b []byte) (identity, fault string, ok bool) {
 	if len(b) > 63 {
 		nameLen := int(b[62])
 		if nameLen > 0 && 63+nameLen <= len(b) {
-			return sanitise(string(b[63 : 63+nameLen])), "", true
+			return deviceText(string(b[63 : 63+nameLen])), "", true
 		}
 	}
 	return "speaks EtherNet/IP", "", true
@@ -344,23 +346,8 @@ func decodeOPCUA(b []byte) (identity, fault string, ok bool) {
 
 // ---- shared ---------------------------------------------------------------
 
-// sanitise strips control characters from device-supplied text. A PLC's vendor
-// string is attacker-influenced data in the same way a service banner is, and
-// narc already learned that lesson once — finding ㉑ was escape-sequence
-// injection from a banner into narc's own output.
-func sanitise(s string) string {
-	out := make([]rune, 0, len(s))
-	for _, r := range s {
-		if r < 0x20 || r == 0x7f {
-			continue
-		}
-		out = append(out, r)
-		if len(out) >= 96 {
-			break
-		}
-	}
-	return string(out)
-}
+// deviceText makes a device's own words printable, and short.
+func deviceText(s string) string { return plain.Cut(plain.Text(s), 96) }
 
 func joinComma(parts []string) string {
 	out := ""

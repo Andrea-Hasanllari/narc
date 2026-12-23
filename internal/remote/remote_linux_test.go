@@ -115,6 +115,20 @@ func TestParseSanitisesHostname(t *testing.T) {
 	if strings.ContainsAny(c.Hostname, "\x1b\x07") {
 		t.Errorf("control characters survived: %q", c.Hostname)
 	}
+	// An interface can be called anything, and ssh repeats what the server says.
+	in = frame(fileFrame("/sys/class/net/a\x1b]0;x\x07/operstate", "up\x1b[2J"), nonce+"X /p\u009b2J", nonce+"D")
+	if c, err = Parse(in, nonce); err != nil {
+		t.Fatal(err)
+	}
+	for path, body := range c.Files {
+		if strings.ContainsAny(path+string(body), "\x1b\x07") {
+			t.Errorf("control characters survived in %q: %q", path, body)
+		}
+	}
+	if strings.Contains(c.Unreadable[0], "\u009b") || strings.ContainsAny(stderrHint("no\x1b]0;x\x07"), "\x1b\x07") {
+		t.Errorf("control characters survived: %q, %q", c.Unreadable, stderrHint("no\x1b]0;x\x07"))
+	}
+	c, _ = Parse(frame(nonce+"H \x1b[31mevil\x07host", nonce+"D"), nonce)
 	if !strings.Contains(c.Hostname, "evil") {
 		t.Errorf("sanitising removed the printable text too: %q", c.Hostname)
 	}

@@ -36,6 +36,8 @@ import (
 	"io/fs"
 	"strings"
 	"time"
+
+	"github.com/Andrea-Hasanllari/narc/internal/plain"
 )
 
 // Target is a host to collect from, in the form the system ssh understands:
@@ -91,14 +93,11 @@ type Collection struct {
 }
 
 func stderrHint(s string) string {
-	s = strings.TrimSpace(s)
+	s = strings.TrimSpace(plain.Text(s))
 	if s == "" {
 		return ""
 	}
-	if len(s) > 300 {
-		s = s[:300] + "…"
-	}
-	return " — " + s
+	return " — " + plain.Cut(s, 300)
 }
 
 func newNonce() (string, error) {
@@ -115,6 +114,7 @@ func newNonce() (string, error) {
 //
 // Every frame is treated as untrusted. The remote host is, after all, the thing
 // being diagnosed — it may be misbehaving, and a hostile one is not a stretch.
+// Names and contents are cleaned here, once: an interface can be called anything.
 func Parse(b []byte, nonce string) (*Collection, error) {
 	c := &Collection{Files: map[string][]byte{}}
 	hdr := []byte(nonce)
@@ -129,11 +129,11 @@ func Parse(b []byte, nonce string) (*Collection, error) {
 		if len(rest) == 0 {
 			continue
 		}
-		kind, arg := rest[0], strings.TrimSpace(string(rest[1:]))
+		kind, arg := rest[0], strings.TrimSpace(plain.Text(string(rest[1:])))
 
 		switch kind {
 		case 'H':
-			c.Hostname = sanitiseLine(arg)
+			c.Hostname = plain.Cut(arg, 128)
 		case 'X':
 			c.Unreadable = append(c.Unreadable, arg)
 		case 'D':
@@ -155,29 +155,12 @@ func Parse(b []byte, nonce string) (*Collection, error) {
 				return c, fmt.Errorf("remote stream ended inside %s", path)
 			}
 			if path != "" {
-				c.Files[path] = bytes.Join(body, []byte("\n"))
+				c.Files[path] = []byte(plain.Lines(string(bytes.Join(body, []byte("\n")))))
 			}
 		}
 	}
 	// No done marker: the stream was cut short.
 	return c, fmt.Errorf("remote stream ended without a completion marker")
-}
-
-// sanitiseLine strips control characters from remote-supplied text. A hostname
-// is attacker-influenced data in the same way a service banner is — finding ㉑
-// was escape-sequence injection from a banner into narc's own output.
-func sanitiseLine(s string) string {
-	out := make([]rune, 0, len(s))
-	for _, r := range s {
-		if r < 0x20 || r == 0x7f {
-			continue
-		}
-		out = append(out, r)
-		if len(out) >= 128 {
-			break
-		}
-	}
-	return string(out)
 }
 
 // FS presents a Collection as a read-only filesystem, so collectors written

@@ -6,7 +6,6 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-	"unicode"
 	"unicode/utf8"
 )
 
@@ -106,18 +105,4 @@ func TestTruncQueryCutsCharacters(t *testing.T) {
 	if !utf8.ValidString(got) || utf8.RuneCountInString(got) != 120 {
 		t.Errorf("got %d characters, valid=%v", utf8.RuneCountInString(got), utf8.ValidString(got))
 	}
-}
-
-func FuzzPlainText(f *testing.F) {
-	f.Add(hostile)
-	f.Add("select 1 -- 日本語")
-	f.Fuzz(func(t *testing.T, s string) {
-		got := plainText(s)
-		if !utf8.ValidString(got) || strings.ContainsFunc(got, unicode.IsControl) {
-			t.Errorf("plainText(%q) = %q", s, got)
-		}
-		if plainText(got) != got {
-			t.Errorf("not stable on %q", s)
-		}
-	})
 }

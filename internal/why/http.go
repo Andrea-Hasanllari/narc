@@ -16,6 +16,7 @@ import (
 
 	"github.com/Andrea-Hasanllari/narc/internal/doctor"
 	"github.com/Andrea-Hasanllari/narc/internal/hostdetail"
+	"github.com/Andrea-Hasanllari/narc/internal/plain"
 )
 
 // HTTP is one real request to the target, timed in the pieces people argue
@@ -140,7 +141,7 @@ func probeHTTP(ctx context.Context, ip string, port int, host, reqPath string, o
 	}
 	defer resp.Body.Close()
 	h.Status, h.Proto = resp.StatusCode, resp.Proto
-	h.Location = resp.Header.Get("Location")
+	h.Location = plain.Text(resp.Header.Get("Location"))
 	h.FirstByte = span(wrote, first)
 
 	n, rerr := io.Copy(io.Discard, io.LimitReader(resp.Body, maxBody+1))
@@ -235,7 +236,7 @@ func (h *HTTP) statusText() string {
 		s += " " + t
 	}
 	if h.Location != "" && h.Status >= 300 && h.Status < 400 {
-		s = strconv.Itoa(h.Status) + " → " + truncate(h.Location, 60)
+		s = strconv.Itoa(h.Status) + " → " + plain.Cut(h.Location, 60)
 	}
 	return s
 }

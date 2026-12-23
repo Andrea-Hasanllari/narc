@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"sync"
 	"time"
+
+	"github.com/Andrea-Hasanllari/narc/internal/plain"
 )
 
 // Trust is what verifying a certificate actually established. It is separate
@@ -138,7 +140,6 @@ func probeCert(ctx context.Context, ip, serverName string, port int, timeout tim
 		Issuer:     leaf.Issuer.CommonName,
 		NotBefore:  leaf.NotBefore,
 		NotAfter:   leaf.NotAfter,
-		SANs:       leaf.DNSNames,
 		ALPN:       state.NegotiatedProtocol,
 		ChainLen:   len(chain),
 		SNI:        sni,
@@ -150,9 +151,16 @@ func probeCert(ctx context.Context, ip, serverName string, port int, timeout tim
 	if c.Issuer == "" {
 		c.Issuer = leaf.Issuer.String()
 	}
+	// Whoever made the certificate chose these.
+	c.Subject, c.Issuer = plain.Text(c.Subject), plain.Text(c.Issuer)
+	c.SANs = make([]string, len(leaf.DNSNames))
+	for i, name := range leaf.DNSNames {
+		c.SANs[i] = plain.Text(name)
+	}
 	c.SelfSigned = isSelfSigned(leaf)
 	if serverName != "" {
 		c.Trust, c.TrustErr = verifyChain(chain, serverName, time.Now(), nil)
+		c.TrustErr = plain.Text(c.TrustErr)
 	}
 	return c, true, false
 }

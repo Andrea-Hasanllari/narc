@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/Andrea-Hasanllari/narc/internal/plain"
 )
 
 // secretsIn returns every substring of conn that must never be echoed — the
@@ -135,7 +137,7 @@ func scrub(conn string, err error) error {
 	// The server wrote part of this, and it is about to be printed.
 	lines := strings.Split(out, "\n")
 	for i := range lines {
-		lines[i] = plainText(lines[i])
+		lines[i] = plain.Text(lines[i])
 	}
 	out = strings.Join(lines, "\n")
 	if out == msg {

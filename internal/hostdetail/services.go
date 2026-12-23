@@ -12,7 +12,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
-	"unicode"
+
+	"github.com/Andrea-Hasanllari/narc/internal/plain"
 )
 
 // wellKnown maps common ports to a service-name guess, used only when nmap is
@@ -218,7 +219,7 @@ func firstLine(b []byte) string {
 	}
 	s := strings.ToValidUTF8(strings.TrimSpace(string(line)), "?")
 	return strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) { // C0, DEL and C1 — ESC among them
+		if plain.Hidden(r) { // ESC among them
 			return '?'
 		}
 		return r

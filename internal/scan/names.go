@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/Andrea-Hasanllari/narc/internal/plain"
 )
 
 // resolveName finds the best available name for a host and reports its source.
@@ -35,7 +37,13 @@ func resolveName(ctx context.Context, ip string, o Options) (name, source string
 	go func() { defer wg.Done(); md = mdnsName(ip, to) }()
 	go func() { defer wg.Done(); ptr, ptrValid = ptrName(ctx, ip, o.resolver(), to) }()
 	wg.Wait()
+	return pickName(nb, md, ptr, ptrValid)
+}
 
+// pickName chooses between what the sources said. Any device on the LAN can
+// answer with whatever it likes, so all of it is cleaned first.
+func pickName(nb, md, ptr string, ptrValid bool) (name, source string) {
+	nb, md, ptr = plain.Text(nb), plain.Text(md), plain.Text(ptr)
 	switch {
 	case nb != "":
 		return nb, "nb"

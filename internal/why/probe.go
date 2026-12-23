@@ -18,6 +18,7 @@ import (
 	"github.com/Andrea-Hasanllari/narc/internal/doctor"
 	"github.com/Andrea-Hasanllari/narc/internal/hostdetail"
 	"github.com/Andrea-Hasanllari/narc/internal/path"
+	"github.com/Andrea-Hasanllari/narc/internal/plain"
 	"github.com/Andrea-Hasanllari/narc/internal/platform"
 	"github.com/Andrea-Hasanllari/narc/internal/scan"
 )
@@ -821,7 +822,7 @@ func tlsDetail(c hostdetail.Cert, days int, byAddr bool) string {
 		return fmt.Sprintf("in date for %s, issuer %q · the server's default certificate "+
 			"(no SNI is sent for an address), and it is not for this address", expiry, c.Issuer)
 	case hostdetail.TrustInvalid:
-		d = fmt.Sprintf("in date for %s, issuer %q · failed verification: %s", expiry, c.Issuer, truncate(c.TrustErr, 60))
+		d = fmt.Sprintf("in date for %s, issuer %q · failed verification: %s", expiry, c.Issuer, plain.Cut(c.TrustErr, 60))
 	default:
 		d = fmt.Sprintf("in date for %s, issuer %q · not verified", expiry, c.Issuer)
 	}
@@ -883,7 +884,7 @@ func (w *walk) probeApp(det *hostdetail.Report) Layer {
 			"check the application's own logs — it is reachable and it is erroring")
 		l.Status, l.Finding, l.Detail = Degraded, &f, s.Banner
 	case s.State == "open" && s.Banner != "":
-		l.Status, l.Detail = OK, "answering: "+truncate(s.Banner, 60)
+		l.Status, l.Detail = OK, "answering: "+plain.Cut(s.Banner, 60)
 	case s.State == "open":
 		l.Status, l.Detail = OK, "accepting connections"
 	default:
@@ -900,13 +901,6 @@ func (w *walk) probeApp(det *hostdetail.Report) Layer {
 		l.Detail += " · not identified, named from the port number"
 	}
 	return l
-}
-
-func truncate(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	return s[:n-1] + "…"
 }
 
 // ---- DEP -------------------------------------------------------------------

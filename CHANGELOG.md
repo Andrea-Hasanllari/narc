@@ -123,6 +123,9 @@ from source before it.
 - **`narc bundle` masks its manifest too.** Reasons and errors in `manifest.json` kept
   public addresses while the file said `redacted: true`. An IPv6 address made from a MAC
   loses the device half, like the MAC itself.
+- **No other machine can drive your terminal either.** Names that devices announce over mDNS
+  and NetBIOS, reverse DNS, certificate subjects, industrial device names, what an SSH
+  server says and names on a remote host all go through the same cleaning.
 
 ### Fixed
 

@@ -2,8 +2,8 @@ package db
 
 import (
 	"context"
-	"strings"
-	"unicode"
+
+	"github.com/Andrea-Hasanllari/narc/internal/plain"
 )
 
 // plainCollector makes every string in a report safe to print.
@@ -27,7 +27,7 @@ func (c plainCollector) Collect(ctx context.Context) (*Report, error) {
 func (r *Report) plain() {
 	each := func(fields ...*string) {
 		for _, f := range fields {
-			*f = plainText(*f)
+			*f = plain.Text(*f)
 		}
 	}
 	each(&r.Server, &r.Version)
@@ -58,22 +58,7 @@ func (r *Report) plain() {
 	for i, f := range r.Flags {
 		each(&r.Flags[i])
 		if remedy, ok := r.remedies[f]; ok {
-			r.remedies[r.Flags[i]] = plainText(remedy)
+			r.remedies[r.Flags[i]] = plain.Text(remedy)
 		}
 	}
-}
-
-// plainText drops control characters, the escape that starts a terminal
-// sequence among them, and the invisible marks that reorder text on screen.
-// Letters of every script stay.
-func plainText(s string) string {
-	return strings.Map(func(c rune) rune {
-		switch {
-		case c == '\n' || c == '\t':
-			return ' '
-		case unicode.IsControl(c), unicode.Is(unicode.Bidi_Control, c), c == unicode.ReplacementChar:
-			return -1
-		}
-		return c
-	}, strings.ToValidUTF8(s, ""))
 }

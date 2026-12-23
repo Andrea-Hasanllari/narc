@@ -400,3 +400,12 @@ func FuzzParseNBStat(f *testing.F) {
 		}
 	})
 }
+
+func TestNamesFromTheNetworkCannotDriveATerminal(t *testing.T) {
+	const evil = "\x1b[2Jprinter\u202e.local"
+	for _, c := range [][3]string{{evil, "", ""}, {"", evil, ""}, {"", "", evil}, {"\x1b", evil, ""}} {
+		if name, _ := pickName(c[0], c[1], c[2], true); name != "[2Jprinter.local" {
+			t.Errorf("%q gave %q", c, name)
+		}
+	}
+}

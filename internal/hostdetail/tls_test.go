@@ -244,3 +244,12 @@ func TestProbeCertTimeoutIsLate(t *testing.T) {
 		t.Errorf("refused port: ok=%v late=%v, want false, false", ok, late)
 	}
 }
+
+func TestCertificateNamesCannotDriveATerminal(t *testing.T) {
+	ca := newTestCA(t)
+	evil := ca.leaf(t, "a\x1b]0;x\x07b", time.Now().Add(time.Hour), "ok.example")
+	c, isTLS, _ := probeCert(context.Background(), "127.0.0.1", "", sniServer(t, "x", evil, evil), time.Second)
+	if !isTLS || c.Subject != "a]0;xb" {
+		t.Errorf("tls=%v subject=%q", isTLS, c.Subject)
+	}
+}

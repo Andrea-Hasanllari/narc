@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/Andrea-Hasanllari/narc/internal/plain"
 )
 
 // localCollector reads this host's connection tables, preferring netlink
@@ -350,7 +352,7 @@ func readComm(pid int) string {
 	if err != nil {
 		return ""
 	}
-	return strings.TrimSpace(string(b))
+	return strings.TrimSpace(plain.Text(string(b))) // a process names itself
 }
 
 // stateName maps the kernel's hex state code to a display name. UDP has no real
