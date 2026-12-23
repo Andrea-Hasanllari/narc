@@ -30,6 +30,10 @@ jobs:
       - name: gate
         run: ./scripts/gate.sh
 
+      # Before anything is published: a release can't be taken back.
+      - name: known vulnerabilities
+        run: ./scripts/vulncheck.sh
+
       - uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3
 
       - uses: goreleaser/goreleaser-action@e435ccd777264be153ace6237001ef4d979d3a7a # v6
