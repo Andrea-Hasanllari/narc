@@ -25,12 +25,23 @@ type scanDoneMsg struct{}
 type tickMsg time.Time
 type sampleMsg scan.Sample
 type watchClosedMsg struct{}
-type detailMsg *hostdetail.Report
+
+// The detail view's messages carry the context of the request they answer.
+// Closing the view cancels it, and an answer to a cancelled request belongs to
+// a host that is no longer on the screen (F115).
+type detailMsg struct {
+	ctx context.Context
+	r   *hostdetail.Report
+}
 type detailOSMsg struct {
+	ctx     context.Context
 	matches []hostdetail.OSMatch
 	err     error
 }
-type detailSampleMsg scan.Sample
+type detailSampleMsg struct {
+	ctx context.Context
+	s   scan.Sample
+}
 type detailMonClosedMsg struct{}
 
 // ---- model ----------------------------------------------------------------
@@ -114,6 +125,7 @@ type Model struct {
 	detailDeep      bool // the probe in flight (or last finished) included nmap -sV
 	detailStart     time.Time
 	detailElapsed   time.Duration // fixed when the probe returned
+	detailCtx       context.Context
 	detailCancel    context.CancelFunc
 	detailHist      *hostHist
 	detailSamples   <-chan scan.Sample
@@ -226,12 +238,18 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case detailMsg:
-		m.detailReport = (*hostdetail.Report)(msg)
+		if msg.ctx.Err() != nil {
+			return m, nil
+		}
+		m.detailReport = msg.r
 		m.detailLoading = false
 		m.detailElapsed = time.Since(m.detailStart)
 		return m, nil
 
 	case detailOSMsg:
+		if msg.ctx.Err() != nil {
+			return m, nil
+		}
 		m.detailOS = msg.matches
 		m.detailOSErr = msg.err
 		m.detailOSLoading = false
@@ -239,11 +257,11 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case detailSampleMsg:
-		s := scan.Sample(msg)
-		if m.detailHist != nil {
-			m.detailHist.add(s)
+		if msg.ctx.Err() != nil {
+			return m, nil
 		}
-		return m, waitForDetailSample(m.detailSamples)
+		m.detailHist.add(msg.s)
+		return m, waitForDetailSample(msg.ctx, m.detailSamples)
 
 	case detailMonClosedMsg:
 		return m, nil
@@ -387,7 +405,7 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				m.detailStart = time.Now()
 				ctx, cancel := context.WithCancel(context.Background())
 				m.detailCancel()
-				m.detailCancel = cancel
+				m.detailCtx, m.detailCancel = ctx, cancel
 				return m, fetchDetail(ctx, m.detailIP, append([]int(nil), m.hosts[i].OpenPorts...), true)
 			}
 		case "o":

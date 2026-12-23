@@ -26,7 +26,7 @@ func (m *Model) startDetail(h scan.Host) tea.Cmd {
 	m.detailOSDone = false
 
 	ctx, cancel := context.WithCancel(context.Background())
-	m.detailCancel = cancel
+	m.detailCtx, m.detailCancel = ctx, cancel
 
 	m.detailHist = &hostHist{}
 	monCtx, monCancel := context.WithCancel(context.Background())
@@ -36,7 +36,7 @@ func (m *Model) startDetail(h scan.Host) tea.Cmd {
 
 	ports := append([]int(nil), h.OpenPorts...)
 	m.detailDeep = false
-	return tea.Batch(fetchDetail(ctx, h.IP, ports, false), waitForDetailSample(m.detailSamples))
+	return tea.Batch(fetchDetail(ctx, h.IP, ports, false), waitForDetailSample(monCtx, m.detailSamples))
 }
 
 func (m *Model) stopDetail() {
@@ -61,23 +61,23 @@ func (m *Model) stopDetail() {
 func fetchDetail(ctx context.Context, ip string, ports []int, deep bool) tea.Cmd {
 	return func() tea.Msg {
 		r := hostdetail.Probe(ctx, ip, ports, hostdetail.Options{Deep: deep})
-		return detailMsg(r)
+		return detailMsg{ctx, r}
 	}
 }
 
 func fetchOS(ctx context.Context, ip string) tea.Cmd {
 	return func() tea.Msg {
 		matches, err := hostdetail.FingerprintOS(ctx, ip)
-		return detailOSMsg{matches: matches, err: err}
+		return detailOSMsg{ctx: ctx, matches: matches, err: err}
 	}
 }
 
-func waitForDetailSample(ch <-chan scan.Sample) tea.Cmd {
+func waitForDetailSample(ctx context.Context, ch <-chan scan.Sample) tea.Cmd {
 	return func() tea.Msg {
 		s, ok := <-ch
 		if !ok {
 			return detailMonClosedMsg{}
 		}
-		return detailSampleMsg(s)
+		return detailSampleMsg{ctx, s}
 	}
 }

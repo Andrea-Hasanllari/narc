@@ -177,6 +177,9 @@ from source before it.
 - **A receiver that doesn't say what it has replayed is no longer judged by it.** A healthy
   `pg_receivewal` was flagged as lagging. Its lag is now what it has not received yet,
   and whether it saved or applied the rest is listed under "not checked".
+- **The console shows a result only under the host it belongs to.** Leaving a host's detail
+  or a `why` walk early and opening the next could show the first one's services,
+  certificates or verdict there.
 - **`baseline save --host` records the other host's gateway and resolvers.** It stored
   those of the machine narc ran on, so `compare` never saw that two hosts routed or
   resolved differently. Take such baselines again.

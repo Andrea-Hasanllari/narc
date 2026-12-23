@@ -32,9 +32,18 @@ type WhyModel struct {
 	width, height int
 }
 
-type whyProgressMsg why.Progress
-type whyDoneMsg struct{ r *why.Report }
-type whySpinMsg struct{}
+// Each message names the walk it comes from. The app hands them to whichever
+// walk is on the screen, and the verdict of one that was closed a moment ago
+// appeared under the next host's name (F115).
+type whyProgressMsg struct {
+	from *WhyModel
+	p    why.Progress
+}
+type whyDoneMsg struct {
+	from *WhyModel
+	r    *why.Report
+}
+type whySpinMsg struct{ from *WhyModel }
 
 // NewWhyModel starts a walk to host (and port, when non-zero). dsn is what
 // `narc why` reads from $NARC_DSN: the walk includes the database's own health
@@ -63,22 +72,22 @@ func NewWhyModel(host string, port int, dsn string) *WhyModel {
 }
 
 func (m *WhyModel) Init() tea.Cmd {
-	return tea.Batch(m.wait(), whySpin())
+	return tea.Batch(m.wait(), m.spin())
 }
 
 func (m *WhyModel) wait() tea.Cmd {
 	return func() tea.Msg {
 		select {
 		case p := <-m.events:
-			return whyProgressMsg(p)
+			return whyProgressMsg{m, p}
 		case r := <-m.done:
-			return whyDoneMsg{r}
+			return whyDoneMsg{m, r}
 		}
 	}
 }
 
-func whySpin() tea.Cmd {
-	return tea.Tick(80*time.Millisecond, func(time.Time) tea.Msg { return whySpinMsg{} })
+func (m *WhyModel) spin() tea.Cmd {
+	return tea.Tick(80*time.Millisecond, func(time.Time) tea.Msg { return whySpinMsg{m} })
 }
 
 // Close abandons a walk still in flight.
@@ -89,14 +98,19 @@ func (m *WhyModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
 	case whyProgressMsg:
-		m.p = why.Progress(msg)
+		if msg.from != m {
+			return m, nil
+		}
+		m.p = msg.p
 		return m, m.wait()
 	case whyDoneMsg:
-		m.report = msg.r
+		if msg.from == m {
+			m.report = msg.r
+		}
 	case whySpinMsg:
-		if m.report == nil {
+		if msg.from == m && m.report == nil {
 			m.frame++
-			return m, whySpin()
+			return m, m.spin()
 		}
 	}
 	return m, nil
