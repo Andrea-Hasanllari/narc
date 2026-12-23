@@ -10,7 +10,6 @@ import (
 	"net/netip"
 	"os"
 	"strings"
-	"sync"
 	"time"
 
 	"golang.org/x/net/dns/dnsmessage"
@@ -18,6 +17,7 @@ import (
 	"github.com/Andrea-Hasanllari/narc/internal/conflict"
 	"github.com/Andrea-Hasanllari/narc/internal/conns"
 	"github.com/Andrea-Hasanllari/narc/internal/db"
+	"github.com/Andrea-Hasanllari/narc/internal/group"
 	"github.com/Andrea-Hasanllari/narc/internal/hostdetail"
 	"github.com/Andrea-Hasanllari/narc/internal/nic"
 	"github.com/Andrea-Hasanllari/narc/internal/platform"
@@ -255,19 +255,14 @@ func checkGateway(ctx context.Context, r *Report, _ Options) {
 	if e := egressFor("udp4", upstream4[0]); e.kind != "" {
 		f.tunnel4 = e.iface + " (" + e.kind + ")"
 	}
-	var wg sync.WaitGroup
-	wg.Add(2)
+	var wg group.Group
 	// Beyond the gateway, in parallel with the ping so it costs no extra time.
-	go func() {
-		defer wg.Done()
-		f.v4 = probeUpstream(ctx, upstream4)
-	}()
-	go func() {
-		defer wg.Done()
+	wg.Go(func() { f.v4 = probeUpstream(ctx, upstream4) })
+	wg.Go(func() {
 		if hasRoute(upstream6[0]) {
 			f.v6 = probeUpstream(ctx, upstream6)
 		}
-	}()
+	})
 
 	if r.Gateway == "" {
 		// A point-to-point default has no next hop: the far end of the
@@ -331,7 +326,7 @@ func checkDNS(ctx context.Context, r *Report, _ Options) {
 	}
 	// Side by side: three dead ones in a row would use up doctor's whole time.
 	said := make([]dnsReply, len(r.Resolvers))
-	var wg sync.WaitGroup
+	var wg group.Group
 	for i, ns := range r.Resolvers {
 		wg.Go(func() { said[i] = askResolver(ctx, net.JoinHostPort(ns, "53")) })
 	}
@@ -507,12 +502,11 @@ type localCert struct {
 func readLocalCerts(ctx context.Context, where []listener, timeout time.Duration) []localCert {
 	out := make([]localCert, len(where))
 	slots := make(chan struct{}, 64)
-	var wg sync.WaitGroup
+	var wg group.Group
 	for i, l := range where {
-		wg.Add(1)
 		slots <- struct{}{}
-		go func() {
-			defer func() { <-slots; wg.Done() }()
+		wg.Go(func() {
+			defer func() { <-slots }()
 			port := int(l.at.Port())
 			c, ok, err := hostdetail.ReadCert(ctx, l.at.Addr().String(), port, timeout)
 			if err != nil && l.any && l.at.Addr().Is6() {
@@ -520,7 +514,7 @@ func readLocalCerts(ctx context.Context, where []listener, timeout time.Duration
 				c, ok, err = hostdetail.ReadCert(ctx, "127.0.0.1", port, timeout)
 			}
 			out[i] = localCert{l, c, ok, err}
-		}()
+		})
 	}
 	wg.Wait()
 	return out

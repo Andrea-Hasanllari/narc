@@ -16,6 +16,7 @@ import (
 	"github.com/Andrea-Hasanllari/narc/internal/conns"
 	"github.com/Andrea-Hasanllari/narc/internal/db"
 	"github.com/Andrea-Hasanllari/narc/internal/doctor"
+	"github.com/Andrea-Hasanllari/narc/internal/group"
 	"github.com/Andrea-Hasanllari/narc/internal/hostdetail"
 	"github.com/Andrea-Hasanllari/narc/internal/path"
 	"github.com/Andrea-Hasanllari/narc/internal/plain"
@@ -126,7 +127,11 @@ func (w *walk) run(ctx context.Context) {
 	w.start(LayerL3)
 	altCh := make(chan reach, 1)
 	if w.alt != "" {
-		go func() { altCh <- w.reaches(ctx, w.alt) }()
+		go func() {
+			r := reach{cut: true} // no verdict on this family, should the probe panic
+			defer func() { _ = recover(); altCh <- r }()
+			r = w.reaches(ctx, w.alt)
+		}()
 	}
 	ev := w.gather(ctx, ip)
 	if w.alt != "" {
@@ -167,6 +172,8 @@ func (w *walk) run(ctx context.Context) {
 			why = "out of time"
 		} else if errors.Is(ev.mtuErr, path.ErrNoEcho) {
 			why = "no echo reply"
+		} else if errors.Is(ev.mtuErr, errProbeFailed) {
+			why = "the probe failed inside narc"
 		}
 		l3.Detail += " · path MTU not checked (" + why + ")"
 	}
@@ -457,34 +464,32 @@ type evidence struct {
 func (w *walk) gather(ctx context.Context, ip string) evidence {
 	var (
 		ev evidence
-		wg sync.WaitGroup
+		wg group.Group
+		// A probe that narc failed to send says nothing about the host.
+		pingErr, portErr error
 	)
 	ev.icmpAvailable = platform.ICMPAvailable()
 
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		ev.icmpOK, ev.rtt, ev.loss = pingOnce(ctx, ip)
-	}()
+	wg.Go(func() { ev.icmpOK, ev.rtt, ev.loss, pingErr = pingOnce(ctx, ip) })
 
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		if w.target.Port == 0 {
-			ev.openPorts = commonPorts(ctx, ip)
+			ev.openPorts, portErr = commonPorts(ctx, ip)
 			ev.portScanned = true
 			ev.cut = expired(ctx)
 			return
 		}
 		ev.tcpOpen, ev.tcpRefused, ev.tcpElapsed, ev.tcpErr = dialTCP(ctx, ip, w.target.Port)
 		ev.cut = !ev.tcpOpen && !ev.tcpRefused && expired(ctx)
-	}()
+	})
 
 	if !w.opts.NoPath {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			defer func() { recover() }() // a probe failure must not take the walk down
+		wg.Go(func() {
+			defer func() { // a probe failure must not take the walk down
+				if p := recover(); p != nil {
+					ev.mtuErr = errProbeFailed
+				}
+			}()
 			o := path.DefaultOptions()
 			o.SkipHops = true // hops are only walked if L3 turns out to be broken
 			o.ProbeTimeout = 700 * time.Millisecond
@@ -493,16 +498,19 @@ func (w *walk) gather(ctx context.Context, ip string) evidence {
 			if err == nil {
 				ev.mtu, ev.mtuProbed = m, m.Probed
 			}
-		}()
+		})
 	}
 	wg.Wait()
+	if pingErr != nil || portErr != nil {
+		ev.icmpAvailable = ev.icmpOK
+	}
 	return ev
 }
 
 // pingOnce reuses the sweep engine against a single address so ICMP behaves
 // exactly as it does in `narc subnet` — same privilege handling, same interval
 // arithmetic, same cancellation.
-func pingOnce(ctx context.Context, ip string) (bool, time.Duration, float64) {
+func pingOnce(ctx context.Context, ip string) (ok bool, rtt time.Duration, loss float64, err error) {
 	o := scan.DefaultOptions()
 	o.Ports = nil // liveness only; the TCP half is measured separately
 	o.ResolveNames = false
@@ -511,13 +519,13 @@ func pingOnce(ctx context.Context, ip string) (bool, time.Duration, float64) {
 
 	sc, err := scan.New(ip, o)
 	if err != nil {
-		return false, 0, 100
+		return false, 0, 100, err
 	}
 	var h scan.Host
 	for got := range sc.Run(ctx) {
 		h = got
 	}
-	return h.ICMP, h.RTT, h.Loss
+	return h.ICMP, h.RTT, h.Loss, sc.Err()
 }
 
 // dialTCP makes one connection attempt and times it. The distinction that
@@ -536,21 +544,24 @@ func dialTCP(ctx context.Context, ip string, port int) (open, refused bool, elap
 	return false, errors.Is(err, syscall.ECONNREFUSED), elapsed, err
 }
 
-func commonPorts(ctx context.Context, ip string) []int {
+func commonPorts(ctx context.Context, ip string) ([]int, error) {
 	o := scan.DefaultOptions()
 	o.Ping = false
 	o.ResolveNames = false
 	sc, err := scan.New(ip, o)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	var open []int
 	for h := range sc.Run(ctx) {
 		open = append(open, h.OpenPorts...)
 	}
 	sort.Ints(open)
-	return open
+	return open, sc.Err()
 }
+
+// errProbeFailed stands for a panic in a probe.
+var errProbeFailed = errors.New("the probe failed inside narc")
 
 const notPast = "not reached — narc could not check the layers before it"
 
@@ -584,6 +595,9 @@ func classify(ev evidence, port int) (l3, l4 Layer) {
 			l3.Status, l3.Detail = OK, rttDetail()
 		case len(ev.openPorts) > 0:
 			l3.Status, l3.Detail = OK, "no ICMP reply, but TCP got through — pings are filtered, the host is not"
+			if !ev.icmpAvailable {
+				l3.Detail = "TCP got through; narc can't send pings here, so none was tried"
+			}
 		case ev.cut:
 			l3.Status, l3.Detail = Skipped, cutDetail
 		case !ev.icmpAvailable:
@@ -628,6 +642,9 @@ func classify(ev evidence, port int) (l3, l4 Layer) {
 		} else {
 			l3.Status = OK
 			l3.Detail = "no ICMP reply, but the TCP handshake completed — pings are filtered, the path is not"
+			if !ev.icmpAvailable {
+				l3.Detail = "the TCP handshake completed; narc can't send pings here, so none was tried"
+			}
 		}
 
 	case ev.tcpRefused:

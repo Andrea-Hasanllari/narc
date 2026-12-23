@@ -24,6 +24,7 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -135,6 +136,8 @@ type Report struct {
 
 	// ranOut is set when --timeout ended the walk before it had an answer.
 	ranOut bool
+	// failed is set when narc itself broke during the walk.
+	failed bool
 }
 
 // Options tunes a walk.
@@ -295,11 +298,35 @@ func Run(ctx context.Context, t Target, opts Options) *Report {
 	}
 
 	w := &walk{report: r, target: t, opts: opts, port: t.Port}
-	w.run(ctx)
+	w.runSafely(ctx)
 
 	r.Elapsed = time.Since(r.StartedAt)
 	r.Culprit, r.Verdict = verdict(r)
 	return r
+}
+
+// runSafely turns a panic into a layer that was not checked. What the walk had
+// found by then stands.
+func (w *walk) runSafely(ctx context.Context) {
+	defer func() {
+		if p := recover(); p != nil {
+			w.report.failed = true
+			for _, name := range []string{LayerDNS, LayerL3, LayerL4, LayerTLS, LayerApp, LayerDep} {
+				if w.report.layer(name) == nil {
+					w.add(Layer{Name: name, Subject: "—", Status: Skipped, Detail: fmt.Sprintf("narc failed internally: %v", p)})
+					break
+				}
+			}
+			w.unreachedFrom(LayerDNS)
+			// SELF was added on the way out, and is listed last.
+			ls := w.report.Layers
+			if i := slices.IndexFunc(ls, func(l Layer) bool { return l.Name == LayerSelf }); i >= 0 {
+				self := ls[i]
+				w.report.Layers = append(slices.Delete(ls, i, i+1), self)
+			}
+		}
+	}()
+	w.run(ctx)
 }
 
 // exitUnknown is cmd.ExitFailed: narc could not do the job.
@@ -333,7 +360,7 @@ func (r *Report) undecided() bool {
 			return true
 		}
 	}
-	return r.ranOut
+	return r.ranOut || r.failed
 }
 
 // layer returns the named layer, or nil.
@@ -386,7 +413,9 @@ func verdict(r *Report) (culprit, sentence string) {
 	}
 	if r.undecided() {
 		why := "nothing here is a sign of a fault, or of health"
-		if r.ranOut {
+		if r.failed {
+			why = "narc failed internally, so please report this: https://github.com/Andrea-Hasanllari/narc/issues"
+		} else if r.ranOut {
 			why = "its time ran out, so raise --timeout"
 		}
 		return "", fmt.Sprintf("narc can't tell whether %s works: it could not check %s. %s.",

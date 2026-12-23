@@ -16,6 +16,7 @@ import (
 
 	probing "github.com/prometheus-community/pro-bing"
 
+	"github.com/Andrea-Hasanllari/narc/internal/group"
 	"github.com/Andrea-Hasanllari/narc/internal/oui"
 	"github.com/Andrea-Hasanllari/narc/internal/words"
 )
@@ -286,6 +287,18 @@ type unsentProbes struct {
 	mu    sync.Mutex
 	n     int
 	first error
+	bug   error
+}
+
+// broke keeps the first host that narc itself failed on, so the sweep says that
+// one is missing.
+func (u *unsentProbes) broke(ip net.IP, p any) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.bug == nil {
+		u.bug = fmt.Errorf("narc failed on %s, which is missing here (%v) — "+
+			"please report this: https://github.com/Andrea-Hasanllari/narc/issues", ip, p)
+	}
 }
 
 func (u *unsentProbes) note(err error) {
@@ -304,6 +317,9 @@ func (u *unsentProbes) note(err error) {
 func (u *unsentProbes) err() error {
 	u.mu.Lock()
 	defer u.mu.Unlock()
+	if u.bug != nil {
+		return u.bug
+	}
 	if u.n == 0 {
 		return nil
 	}
@@ -356,6 +372,11 @@ func (s *Scanner) Run(ctx context.Context) <-chan Host {
 			go func(ip net.IP) {
 				defer wg.Done()
 				defer func() { <-sem }()
+				defer func() {
+					if p := recover(); p != nil {
+						s.unsent.broke(ip, p)
+					}
+				}()
 				h := probeHost(ctx, ip.String(), s.Opts, slots, &s.unsent)
 				select {
 				case out <- h:
@@ -378,26 +399,20 @@ func probeHost(ctx context.Context, ip string, o Options, slots chan struct{}, u
 	// deliberately does *not* join them — it's gated on liveness below so that
 	// dead addresses don't each pay for three more probes.
 	var (
-		wg     sync.WaitGroup
+		wg     group.Group
 		icmpOK bool
 		rtt    time.Duration
 		loss   = 100.0
 		ports  []int
 	)
 	if o.Ping {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			var err error
 			icmpOK, rtt, loss, err = pingHost(ctx, ip, o)
 			unsent.note(err)
-		}()
+		})
 	}
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		ports = tcpProbe(ctx, ip, o.Ports, o.Timeout, slots, unsent)
-	}()
+	wg.Go(func() { ports = tcpProbe(ctx, ip, o.Ports, o.Timeout, slots, unsent) })
 	wg.Wait()
 
 	if icmpOK {
@@ -465,13 +480,11 @@ func tcpProbe(ctx context.Context, ip string, ports []int, timeout time.Duration
 	var (
 		open []int
 		mu   sync.Mutex
-		wg   sync.WaitGroup
+		wg   group.Group
 	)
 	d := net.Dialer{Timeout: timeout}
 	for _, p := range ports {
-		wg.Add(1)
-		go func(p int) {
-			defer wg.Done()
+		wg.Go(func() {
 			select {
 			case slots <- struct{}{}:
 				defer func() { <-slots }()
@@ -487,7 +500,7 @@ func tcpProbe(ctx context.Context, ip string, ports []int, timeout time.Duration
 				return
 			}
 			unsent.note(err)
-		}(p)
+		})
 	}
 	wg.Wait()
 	sort.Ints(open)

@@ -6,9 +6,9 @@ import (
 	"net"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
+	"github.com/Andrea-Hasanllari/narc/internal/group"
 	"github.com/Andrea-Hasanllari/narc/internal/plain"
 )
 
@@ -27,15 +27,14 @@ func resolveName(ctx context.Context, ip string, o Options) (name, source string
 	to := o.Timeout
 
 	var (
-		wg       sync.WaitGroup
+		wg       group.Group
 		nb, md   string
 		ptr      string
 		ptrValid bool
 	)
-	wg.Add(3)
-	go func() { defer wg.Done(); nb = netbiosName(ip, to) }()
-	go func() { defer wg.Done(); md = mdnsName(ip, to) }()
-	go func() { defer wg.Done(); ptr, ptrValid = ptrName(ctx, ip, o.resolver(), to) }()
+	wg.Go(func() { nb = netbiosName(ip, to) })
+	wg.Go(func() { md = mdnsName(ip, to) })
+	wg.Go(func() { ptr, ptrValid = ptrName(ctx, ip, o.resolver(), to) })
 	wg.Wait()
 	return pickName(nb, md, ptr, ptrValid)
 }

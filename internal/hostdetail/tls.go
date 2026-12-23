@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Andrea-Hasanllari/narc/internal/group"
 	"github.com/Andrea-Hasanllari/narc/internal/plain"
 )
 
@@ -95,13 +96,11 @@ func scanCerts(ctx context.Context, ip, serverName string, ports []int, timeout 
 		mu       sync.Mutex
 		certs    []Cert
 		timedOut []int
-		wg       sync.WaitGroup
+		wg       group.Group
 	)
 	// A handshake is a kilobyte and a half the device did not ask for.
 	for _, port := range withoutOT(ports) {
-		wg.Add(1)
-		go func(port int) {
-			defer wg.Done()
+		wg.Go(func() {
 			c, ok, late := probeCert(ctx, ip, serverName, port, timeout)
 			mu.Lock()
 			defer mu.Unlock()
@@ -111,7 +110,7 @@ func scanCerts(ctx context.Context, ip, serverName string, ports []int, timeout 
 			case late:
 				timedOut = append(timedOut, port)
 			}
-		}(port)
+		})
 	}
 	wg.Wait()
 	sort.Ints(timedOut)

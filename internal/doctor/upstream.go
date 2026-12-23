@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/Andrea-Hasanllari/narc/internal/group"
 )
 
 // Beyond the gateway (DOC-CHK-01, DOC-CHK-02). A gateway that answers says the
@@ -44,11 +46,9 @@ type reach struct {
 func probeUpstream(ctx context.Context, addrs []string) reach {
 	r := reach{tried: true}
 	var mu sync.Mutex
-	var wg sync.WaitGroup
+	var wg group.Group
 	for _, a := range addrs {
-		wg.Add(1)
-		go func(a string) {
-			defer wg.Done()
+		wg.Go(func() {
 			d := net.Dialer{Timeout: upstreamTimeout}
 			start := time.Now()
 			c, err := d.DialContext(ctx, "tcp", net.JoinHostPort(a, "443"))
@@ -62,7 +62,7 @@ func probeUpstream(ctx context.Context, addrs []string) reach {
 				r.ok, r.via, r.rtt = true, a, rtt
 			}
 			mu.Unlock()
-		}(a)
+		})
 	}
 	wg.Wait()
 	return r

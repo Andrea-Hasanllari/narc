@@ -117,8 +117,8 @@ func (w *walk) reaches(ctx context.Context, ip string) reach {
 		open, refused, _, _ := dialTCP(cctx, ip, w.target.Port)
 		return reach{answered: open || refused, open: open, cut: !open && !refused && expired(ctx)}
 	}
-	ok, _, _ := pingOnce(ctx, ip)
-	return reach{answered: ok, cut: !ok && expired(ctx)}
+	ok, _, _, err := pingOnce(ctx, ip)
+	return reach{answered: ok, cut: !ok && (err != nil || expired(ctx))}
 }
 
 // refusedFamilyNote says that the preferred family refused and the walk

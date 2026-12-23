@@ -177,6 +177,9 @@ from source before it.
 - **A receiver that doesn't say what it has replayed is no longer judged by it.** A healthy
   `pg_receivewal` was flagged as lagging. Its lag is now what it has not received yet,
   and whether it saved or applied the rest is listed under "not checked".
+- **A fault inside narc costs one check, not the whole report.** A panic while reading an
+  answer from the network ended `doctor`, `why` or a sweep with exit 2, "broken". The
+  check now says that it failed, and a panic anywhere else exits 69.
 - **Two `doctor` lines no longer claim too much.** A conntrack table is CRITICAL, exit 2,
   only when it is full; from 80 % it is a warning, exit 1. It said that connections were
   being dropped from 95 %. And "no physical-layer errors" is only said when the counters

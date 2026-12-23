@@ -12,6 +12,7 @@ import (
 	"runtime/debug"
 
 	"github.com/Andrea-Hasanllari/narc/cmd"
+	"github.com/Andrea-Hasanllari/narc/internal/group"
 )
 
 // version is stamped at build time by build.sh:
@@ -86,6 +87,19 @@ func main() {
 		fmt.Fprint(os.Stderr, "\n      run `narc help` for the list\n")
 		os.Exit(cmd.ExitUsage)
 	}
+	// A panic in Go exits with 2, which here means "broken". A failure of narc
+	// is never a verdict.
+	defer func() {
+		if p := recover(); p != nil {
+			stack := debug.Stack()
+			if g, ok := p.(*group.Panic); ok {
+				stack = g.Stack
+			}
+			fmt.Fprintf(os.Stderr, "narc %s: failed internally: %v\n      please report this, with the lines below: "+
+				"https://github.com/Andrea-Hasanllari/narc/issues\n\n%s", name, p, stack)
+			os.Exit(cmd.ExitFailed)
+		}
+	}()
 	err := run(args)
 
 	// Asking for help is not a failure. The flag package reports it as an

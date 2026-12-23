@@ -11,9 +11,9 @@ import (
 	"os/exec"
 	"slices"
 	"sort"
-	"sync"
 	"time"
 
+	"github.com/Andrea-Hasanllari/narc/internal/group"
 	"github.com/Andrea-Hasanllari/narc/internal/words"
 )
 
@@ -144,13 +144,9 @@ func Probe(ctx context.Context, ip string, ports []int, opts Options) *Report {
 	}
 
 	r.Services = make([]Service, len(ports))
-	var wg sync.WaitGroup
+	var wg group.Group
 	for i, port := range ports {
-		wg.Add(1)
-		go func(i, port int) {
-			defer wg.Done()
-			r.Services[i] = identify(ctx, ip, port, opts, certFor[port])
-		}(i, port)
+		wg.Go(func() { r.Services[i] = identify(ctx, ip, port, opts, certFor[port]) })
 	}
 	wg.Wait()
 	sort.Slice(r.Services, func(i, j int) bool { return r.Services[i].Port < r.Services[j].Port })
