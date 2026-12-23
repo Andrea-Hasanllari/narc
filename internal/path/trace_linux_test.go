@@ -129,11 +129,32 @@ func TestSearchMTU(t *testing.T) {
 			}
 			return probeReplied, 0
 		}, 1420, false, nil},
+		{"a silent drop behind a hop that says so", context.Background(), func(size, _ int) (probeResult, uint32) {
+			switch {
+			case size > 1400:
+				return probeLost, 1400
+			case size > 1300:
+				return probeLost, 0
+			}
+			return probeReplied, 0
+		}, 1300, true, nil},
+		{"two hops that say so", context.Background(), func(size, _ int) (probeResult, uint32) {
+			switch {
+			case size > 1400:
+				return probeLost, 1400
+			case size > 1300:
+				return probeLost, 1300
+			}
+			return probeReplied, 0
+		}, 1300, false, nil},
 		{"out of time", cancelled, func(int, int) (probeResult, uint32) { return probeLost, 0 }, 0, false, context.Canceled},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			calls := map[int]int{}
-			m, err := searchMTU(tc.ctx, MTU{Interface: 1500, Ceiling: 1500}, ip4Floor, func(size int) (probeResult, uint32) {
+			// ProbeMTU sends the full size first and keeps what a hop said to it.
+			_, limit := tc.send(1500, 0)
+			start := MTU{Interface: 1500, Ceiling: 1500, Signalled: int(limit)}
+			m, err := searchMTU(tc.ctx, start, ip4Floor, func(size int) (probeResult, uint32) {
 				calls[size]++
 				return tc.send(size, calls[size])
 			})

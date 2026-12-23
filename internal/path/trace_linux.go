@@ -599,8 +599,8 @@ func ProbeMTU(ctx context.Context, ip string, opts Options) (MTU, error) {
 	if res, sig := send(m.Ceiling); res == probeReplied {
 		m.Probed, m.Measured = true, m.Ceiling
 		return classifyMTU(m), nil
-	} else if sig != 0 {
-		m.Signalled = int(sig)
+	} else {
+		m.signal(sig)
 	}
 
 	return searchMTU(ctx, m, floor, send)
@@ -619,9 +619,7 @@ func searchMTU(ctx context.Context, m MTU, floor int, send func(size int) (probe
 			}
 			mid := (lo + hi + 1) / 2
 			res, sig := send(mid)
-			if sig != 0 {
-				m.Signalled = int(sig)
-			}
+			m.signal(sig)
 			switch res {
 			case probeReplied:
 				lo = mid
@@ -635,7 +633,7 @@ func searchMTU(ctx context.Context, m MTU, floor int, send func(size int) (probe
 				hi = mid - 1
 			}
 		}
-		if lo >= m.Ceiling || m.Signalled != 0 || m.Untestable != 0 {
+		if lo >= m.Ceiling || m.explained(lo) || m.Untestable != 0 {
 			break // nothing left to call a blackhole
 		}
 		// Before that word: the next size up must fail again, and again.
@@ -645,8 +643,7 @@ func searchMTU(ctx context.Context, m MTU, floor int, send func(size int) (probe
 				return m, err
 			}
 			res, sig := send(lo + 1)
-			if sig != 0 {
-				m.Signalled = int(sig)
+			if m.signal(sig); m.explained(lo) {
 				break
 			}
 			if passed = res == probeReplied; passed {

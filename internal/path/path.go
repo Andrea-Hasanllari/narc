@@ -327,7 +327,7 @@ func classifyMTU(m MTU) MTU {
 			return m
 		}
 		m.Detail = fmt.Sprintf("carries the full %d-byte interface MTU", m.Interface)
-	case m.Signalled != 0:
+	case m.explained(m.Measured):
 		m.Detail = fmt.Sprintf("path MTU is %d, signalled correctly by a hop (interface is %d) — "+
 			"normal on a tunnel or PPPoE link", m.Measured, m.Interface)
 	case m.Untestable != 0 && m.Measured >= m.Untestable-1:
@@ -341,8 +341,25 @@ func classifyMTU(m MTU) MTU {
 		m.Detail = fmt.Sprintf("packets above %d bytes vanish and nothing reports why "+
 			"(interface MTU is %d) — %s is being filtered",
 			m.Measured, m.Ceiling, m.signalName())
+		if m.Signalled != 0 {
+			m.Detail += fmt.Sprintf("; a hop does report a limit, but of %d bytes, and those don't get through either", m.Signalled)
+		}
 	}
 	return m
+}
+
+// signal records the limit that a hop reported; 0 is none. With several hops,
+// the smallest is the one that counts.
+func (m *MTU) signal(limit uint32) {
+	if n := int(limit); n != 0 && (m.Signalled == 0 || n < m.Signalled) {
+		m.Signalled = n
+	}
+}
+
+// explained is true when the limit that was measured is the one a hop reported.
+// A report of 1400 says nothing about packets of 1350 that vanish (F144).
+func (m MTU) explained(measured int) bool {
+	return m.Signalled != 0 && measured >= m.Signalled
 }
 
 // signalName is the ICMP message whose absence makes a blackhole.

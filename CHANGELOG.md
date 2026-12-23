@@ -177,6 +177,9 @@ from source before it.
 - **A receiver that doesn't say what it has replayed is no longer judged by it.** A healthy
   `pg_receivewal` was flagged as lagging. Its lag is now what it has not received yet,
   and whether it saved or applied the rest is listed under "not checked".
+- **A blackhole behind a tunnel is found.** When one hop reported its smaller limit, `path`
+  and `why` called every smaller one "signalled correctly" too, exit 0, also when packets
+  below that limit vanished.
 - **`why` says "no DNS server answered" only when none does.** A dead first server and a few
   search domains can take a lookup past narc's 8 s, though the name resolves in the end.
   narc now asks each server directly, and says that the lookup did not finish: exit 69,
