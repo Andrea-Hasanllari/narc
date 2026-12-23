@@ -177,6 +177,10 @@ from source before it.
 - **A receiver that doesn't say what it has replayed is no longer judged by it.** A healthy
   `pg_receivewal` was flagged as lagging. Its lag is now what it has not received yet,
   and whether it saved or applied the rest is listed under "not checked".
+- **Packet loss is no longer mistaken for an MTU blackhole.** `narc path` and `why` took one
+  lost packet as a size that the path refuses, and could end in a false CRITICAL. Each
+  size now gets up to three packets, and the size that failed is tried again before narc
+  says "blackhole". Resizing the terminal counted as a lost packet too.
 - **A gateway that ignores ping is not a dead one.** Without direct internet behind it (a
   lab, a plant, a proxy) `narc doctor` called it CRITICAL. If it answers ARP it is there,
   and what narc reports is what it could not reach beyond it.

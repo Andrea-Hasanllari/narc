@@ -3,6 +3,8 @@
 package path
 
 import (
+	"context"
+	"errors"
 	"testing"
 	"time"
 )
@@ -86,6 +88,57 @@ func TestLoopbackBothFamilies(t *testing.T) {
 			}
 			if m.Blackhole || !m.Probed {
 				t.Errorf("loopback MTU = %+v", m)
+			}
+		})
+	}
+}
+
+// F110: a size that failed once was the limit, and a clean path a blackhole.
+func TestSearchMTU(t *testing.T) {
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	for _, tc := range []struct {
+		name  string
+		ctx   context.Context
+		send  func(size, calls int) (probeResult, uint32)
+		want  int
+		black bool
+		err   error
+	}{
+		{"every size fails its first try", context.Background(), func(_, calls int) (probeResult, uint32) {
+			if calls == 1 {
+				return probeLost, 0
+			}
+			return probeReplied, 0
+		}, 0, false, ErrLossy},
+		{"one unlucky size", context.Background(), func(size, calls int) (probeResult, uint32) {
+			if size == 1038 && calls == 1 {
+				return probeLost, 0
+			}
+			return probeReplied, 0
+		}, 1500, false, nil},
+		{"a blackhole above 1280", context.Background(), func(size, _ int) (probeResult, uint32) {
+			if size > 1280 {
+				return probeLost, 0
+			}
+			return probeReplied, 0
+		}, 1280, true, nil},
+		{"a hop that says so", context.Background(), func(size, _ int) (probeResult, uint32) {
+			if size > 1420 {
+				return probeLost, 1420
+			}
+			return probeReplied, 0
+		}, 1420, false, nil},
+		{"out of time", cancelled, func(int, int) (probeResult, uint32) { return probeLost, 0 }, 0, false, context.Canceled},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := map[int]int{}
+			m, err := searchMTU(tc.ctx, MTU{Interface: 1500, Ceiling: 1500}, ip4Floor, func(size int) (probeResult, uint32) {
+				calls[size]++
+				return tc.send(size, calls[size])
+			})
+			if m.Measured != tc.want || m.Blackhole != tc.black || !errors.Is(err, tc.err) {
+				t.Errorf("measured %d, blackhole %v, err %v", m.Measured, m.Blackhole, err)
 			}
 		})
 	}

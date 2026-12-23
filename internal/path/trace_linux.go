@@ -216,6 +216,11 @@ type reply struct {
 // very blackhole being looked for. It is recorded in late instead, because in a
 // walk it is still evidence: the destination was within that many hops.
 func (p *prober) recv(seq int, timeout time.Duration) reply {
+	return p.recvAny(seq, seq, timeout)
+}
+
+// recvAny is recv for a probe that was sent more than once, as first to last.
+func (p *prober) recvAny(first, last int, timeout time.Duration) reply {
 	proto, want := 1, icmp.Type(ipv4.ICMPTypeEchoReply)
 	if p.v6 {
 		proto, want = 58, ipv6.ICMPTypeEchoReply
@@ -230,6 +235,11 @@ func (p *prober) recv(seq int, timeout time.Duration) reply {
 		}
 		p.setTimeout(left)
 		n, _, err := unix.Recvfrom(p.fd, buf, 0)
+		if errors.Is(err, unix.EINTR) {
+			// A signal, such as the terminal being resized. It says nothing
+			// about the packet, and used to count as a lost one (F110).
+			continue
+		}
 		if err != nil {
 			r := p.recvErr()
 			r.late, r.lateAt = late, lateAt
@@ -243,7 +253,7 @@ func (p *prober) recv(seq int, timeout time.Duration) reply {
 		if !ok {
 			continue
 		}
-		if e.Seq == seq {
+		if e.Seq >= first && e.Seq <= last {
 			return reply{echoed: true, hop: p.dst, got: true, late: late, lateAt: lateAt}
 		}
 		if late == 0 {
@@ -456,6 +466,12 @@ func unreachText(code int) string {
 	}
 }
 
+const (
+	triesPerSize  = 3 // packets for one size before it counts as lost
+	confirmations = 2 // more failures at the final size before "blackhole"
+	maxRounds     = 3 // searches restarted by a size that passed after all
+)
+
 // ProbeMTU finds the largest packet the path will actually carry.
 //
 // IP_PMTUDISC_PROBE is the key: it sets DF *and* tells the kernel to ignore its
@@ -518,22 +534,35 @@ func ProbeMTU(ctx context.Context, ip string, opts Options) (MTU, error) {
 			return probeUnsendable, 0
 		}
 		p.drainErrors()
-		seq++
-		if err := p.send(seq, payload); err != nil {
-			if errors.Is(err, unix.EMSGSIZE) {
-				return probeTooBig, 0
+		// One lost packet is not a size the path refuses: at 5 % loss a single
+		// try per size made a blackhole of a good path in 2 of 60 runs. So each
+		// size gets three packets within the one timeout, and any answer counts.
+		// The second goes out only if the first is late.
+		first := seq + 1
+		for try := range triesPerSize {
+			seq++
+			if err := p.send(seq, payload); err != nil {
+				if try > 0 {
+					continue
+				}
+				if errors.Is(err, unix.EMSGSIZE) {
+					return probeTooBig, 0
+				}
+				return probeUnsendable, 0
 			}
-			return probeUnsendable, 0
+			wait := opts.ProbeTimeout / (triesPerSize + 1)
+			if try == triesPerSize-1 {
+				wait = opts.ProbeTimeout - (triesPerSize-1)*wait
+			}
+			r := p.recvAny(first, seq, wait)
+			if r.echoed {
+				return probeReplied, 0
+			}
+			if r.got && r.tooBig() {
+				return probeLost, r.info // a hop told us the next-hop MTU
+			}
 		}
-		r := p.recv(seq, opts.ProbeTimeout)
-		switch {
-		case r.echoed:
-			return probeReplied, 0
-		case r.got && r.tooBig():
-			return probeLost, r.info // a hop told us the next-hop MTU
-		default:
-			return probeLost, 0
-		}
+		return probeLost, 0
 	}
 
 	// Walk the ceiling down to something this kernel will actually emit. Loopback
@@ -565,45 +594,75 @@ func ProbeMTU(ctx context.Context, ip string, opts Options) (MTU, error) {
 			return m, ErrNoEcho
 		}
 	}
-	m.Probed = true
 
 	// If the ceiling itself gets through there is nothing to search for.
 	if res, sig := send(m.Ceiling); res == probeReplied {
-		m.Measured = m.Ceiling
+		m.Probed, m.Measured = true, m.Ceiling
 		return classifyMTU(m), nil
 	} else if sig != 0 {
 		m.Signalled = int(sig)
 	}
 
+	return searchMTU(ctx, m, floor, send)
+}
+
+// searchMTU finds the largest size send gets an answer for, between floor, which
+// got one, and m.Ceiling, which did not.
+func searchMTU(ctx context.Context, m MTU, floor int, send func(size int) (probeResult, uint32)) (MTU, error) {
 	// Binary search the largest size that survives. ~10 probes for a 1500-byte
 	// ceiling, and each one that succeeds costs only an RTT.
-	lo, hi := floor, m.Ceiling
-	for lo < hi {
-		select {
-		case <-ctx.Done():
-			m.Measured = lo
-			return classifyMTU(m), ctx.Err()
-		default:
-		}
-		mid := (lo + hi + 1) / 2
-		res, sig := send(mid)
-		if sig != 0 {
-			m.Signalled = int(sig)
-		}
-		switch res {
-		case probeReplied:
-			lo = mid
-		case probeUnsendable:
-			// Not evidence either way. Record it and keep the search below.
-			if m.Untestable == 0 || mid < m.Untestable {
-				m.Untestable = mid
+	lo, hi := floor, m.Ceiling-1
+	for round := 0; ; round++ {
+		for lo < hi {
+			if err := ctx.Err(); err != nil {
+				return m, err // half a search is no measurement
 			}
-			hi = mid - 1
-		default:
-			hi = mid - 1
+			mid := (lo + hi + 1) / 2
+			res, sig := send(mid)
+			if sig != 0 {
+				m.Signalled = int(sig)
+			}
+			switch res {
+			case probeReplied:
+				lo = mid
+			case probeUnsendable:
+				// Not evidence either way. Record it and keep the search below.
+				if m.Untestable == 0 || mid < m.Untestable {
+					m.Untestable = mid
+				}
+				hi = mid - 1
+			default:
+				hi = mid - 1
+			}
 		}
+		if lo >= m.Ceiling || m.Signalled != 0 || m.Untestable != 0 {
+			break // nothing left to call a blackhole
+		}
+		// Before that word: the next size up must fail again, and again.
+		passed := false
+		for range confirmations {
+			if err := ctx.Err(); err != nil {
+				return m, err
+			}
+			res, sig := send(lo + 1)
+			if sig != 0 {
+				m.Signalled = int(sig)
+				break
+			}
+			if passed = res == probeReplied; passed {
+				break
+			}
+		}
+		if !passed {
+			break
+		}
+		if round == maxRounds {
+			return m, ErrLossy
+		}
+		// It was loss that stopped the search there. Go on from what passed.
+		lo, hi = lo+1, m.Ceiling
 	}
-	m.Measured = lo
+	m.Probed, m.Measured = true, lo
 	return classifyMTU(m), nil
 }
 

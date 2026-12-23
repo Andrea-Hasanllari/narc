@@ -98,6 +98,10 @@ type Report struct {
 // is nothing to measure, which is not the same as a path that is fine.
 var ErrNoEcho = errors.New("target does not answer ICMP echo, so the path MTU can't be measured")
 
+// ErrLossy means that the same size got through once and failed another time,
+// again and again, so no size can be called the limit.
+var ErrLossy = errors.New("the path loses too many packets to measure its MTU")
+
 // Options tunes a walk.
 type Options struct {
 	MaxHops      int           // stop after this many (default 30)
