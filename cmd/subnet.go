@@ -117,6 +117,10 @@ flags:
 		opts.Ports = ports
 	}
 
+	if _, err := scan.New(cidr, opts); err != nil {
+		return UsageError{err} // before the panel or the batch run starts
+	}
+
 	// No terminal means no panel. A sweep piped into grep or redirected to a
 	// file gets the same batch run --json does, printed as a table: this used to
 	// fail with "could not open a new TTY", which is Bubble Tea's problem

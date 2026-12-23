@@ -80,7 +80,7 @@ flags:
 	// in muscle memory; the port is simply ignored here.
 	target, err := why.ParseTarget(positional[0])
 	if err != nil {
-		return err
+		return UsageError{err}
 	}
 	if *only4 && *only6 {
 		return usagef("-4 and -6 together: pick one family")
@@ -96,7 +96,7 @@ flags:
 			return err
 		}
 	} else if p := net.ParseIP(ip); p != nil && ((*only4 && p.To4() == nil) || (*only6 && p.To4() != nil)) {
-		return fmt.Errorf("%s is an address; -4 and -6 only choose between a name's addresses", ip)
+		return usagef("%s is an address; -4 and -6 only choose between a name's addresses", ip)
 	}
 
 	opts := path.DefaultOptions()

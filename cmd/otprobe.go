@@ -108,7 +108,7 @@ flags:
 		// port: this command decides its own ports by protocol.
 		t, err := why.ParseTarget(h)
 		if err != nil {
-			return err
+			return UsageError{err}
 		}
 		hosts = append(hosts, t.Host)
 	}

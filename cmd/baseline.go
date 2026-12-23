@@ -95,7 +95,7 @@ func baselineSave(args []string) error {
 	if *name, err = nameArg(positional, fs, "name"); err != nil {
 		return err
 	}
-	if err := baseline.ValidName(*name); err != nil {
+	if err := validNames(*name); err != nil {
 		return err
 	}
 	// Refuse before connecting, not after: a sweep run here would inventory
@@ -259,7 +259,7 @@ func sweepHosts(ctx context.Context, cidr string) ([]scan.Host, error) {
 	o.Privileged = os.Geteuid() == 0
 	sc, err := scan.New(cidr, o)
 	if err != nil {
-		return nil, err
+		return nil, UsageError{err}
 	}
 	var hosts []scan.Host
 	for h := range sc.Run(ctx) {
@@ -328,6 +328,9 @@ func baselineShow(args []string) error {
 	if len(names) == 1 {
 		name = names[0]
 	}
+	if err := validNames(name); err != nil {
+		return err
+	}
 	b, err := baseline.Load(name)
 	if err != nil {
 		return err
@@ -344,6 +347,9 @@ func baselineRemove(args []string) error {
 	}
 	if len(names) != 1 {
 		return usagef("need one baseline name: narc baseline rm <name>")
+	}
+	if err := validNames(names[0]); err != nil {
+		return err
 	}
 	if err := baseline.Remove(names[0]); err != nil {
 		return err
@@ -399,6 +405,9 @@ flags:
 		return err
 	}
 
+	if err := validNames(*name); err != nil {
+		return err
+	}
 	b, err := baseline.Load(*name)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "narc drift: %v\n", err)
@@ -557,6 +566,9 @@ flags:
 		return usagef("need two baseline names (got %d)", len(names))
 	}
 
+	if err := validNames(names...); err != nil {
+		return err
+	}
 	a, err := baseline.Load(names[0])
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "narc compare: %v\n", err)
@@ -630,4 +642,15 @@ func peerPhrasing(c baseline.Change, a, b *baseline.Baseline) string {
 	default:
 		return c.Detail
 	}
+}
+
+// validNames refuses a name that no baseline can have, as the typing mistake it
+// is: "none stored under that name" would be another answer.
+func validNames(names ...string) error {
+	for _, n := range names {
+		if err := baseline.ValidName(n); err != nil {
+			return UsageError{err}
+		}
+	}
+	return nil
 }

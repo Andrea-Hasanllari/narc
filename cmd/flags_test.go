@@ -326,3 +326,32 @@ func TestParseFlagsUsageContract(t *testing.T) {
 		t.Errorf("asked-for help is not on stdout")
 	}
 }
+
+// F125: these exited 69, "narc could not do the job", which is for a script to
+// try again.
+func TestAMistypedTargetIsAUsageError(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	for name, err := range map[string]error{
+		"path port":      Path([]string{"127.0.0.1:99999"}),
+		"path empty":     Path([]string{""}),
+		"path -6 on v4":  Path([]string{"-6", "127.0.0.1"}),
+		"subnet":         Subnet([]string{"notacidr"}),
+		"subnet too big": Subnet([]string{"10.0.0.0/8"}),
+		"ot port":        OTProbe([]string{"--yes", "127.0.0.1:99999"}),
+		"save":           Baseline([]string{"save", "a/b"}),
+		"show":           Baseline([]string{"show", "a/b"}),
+		"rm":             Baseline([]string{"rm", "a/b"}),
+		"drift":          Drift([]string{"--baseline", "a/b"}),
+		"compare":        Compare([]string{"a", "a/b"}),
+	} {
+		var ue UsageError
+		if !errors.As(err, &ue) {
+			t.Errorf("%s: %T %v", name, err, err)
+		}
+	}
+	// A right name with nothing behind it is not a typing mistake.
+	var ue UsageError
+	if err := Baseline([]string{"show", "a"}); err == nil || errors.As(err, &ue) {
+		t.Errorf("show a: %T %v", err, err)
+	}
+}
