@@ -89,7 +89,7 @@ func fetchProbe(ctx context.Context, u string) *webProbe {
 }
 
 func checkPortal(ctx context.Context, r *Report, _ Options) {
-	if _, _, ok := defaultRoute(); !ok {
+	if len(DefaultIfaces()) == 0 {
 		return // the gateway check reports a host with no route
 	}
 	f, ok := judgePortal(r.probeWeb(ctx))

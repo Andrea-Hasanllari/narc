@@ -82,6 +82,7 @@ const (
 	gateUnknown gateState = iota // narc could not ask (no ICMP here)
 	gateUp
 	gateSilent
+	gateNo4  // no IPv4 default route at all; IPv6 has one
 	gateNone // a default with no next hop (`default dev wg0`, tun, PPP, on-link): nothing to ping
 )
 
@@ -103,6 +104,8 @@ func judgeUpstream(f upstreamFacts) (findings []Finding, oks []string, skips []s
 	// IPv4 traffic getting out proves it is forwarding. IPv6 leaves through a
 	// different router, and working IPv6 says nothing about this one.
 	switch f.gate {
+	case gateNo4:
+		return judgeIPv6Only(f)
 	case gateNone:
 		oks = append(oks, fmt.Sprintf("default route has no gateway: traffic goes straight out %s, so there is no next hop to ping", f.iface))
 	case gateUp:
@@ -185,6 +188,28 @@ func judgeUpstream(f upstreamFacts) (findings []Finding, oks []string, skips []s
 			strings.Join(upstream6, ", "), upstreamTimeout))
 	}
 	return findings, oks, skips
+}
+
+// judgeIPv6Only is for a host whose only default route is IPv6. That is a
+// network built that way, or one where IPv4's DHCP failed, and from here the two
+// look the same.
+func judgeIPv6Only(f upstreamFacts) (findings []Finding, oks []string, skips []string) {
+	findings = append(findings, NewFinding(Info, "route",
+		"no IPv4 default route — the only way out of this host is IPv6",
+		"fine if the network is IPv6-only; if it should have IPv4, DHCP did not deliver: ip -4 addr show "+f.iface+"; ip -4 route"))
+	if f.v6.ok {
+		return findings, []string{fmt.Sprintf("IPv6 works (%s in %s)", f.v6.via, roundMs(f.v6.rtt))}, nil
+	}
+	sev, remedy := Warning, "check the router's IPv6 uplink, then the ISP: ip -6 route; ping -6 "+upstream6[0]
+	if f.proxy != "" {
+		sev = Info
+		remedy = "this host is configured for a proxy (" + f.proxy + "), so direct connections may be blocked by design — test through the proxy"
+	}
+	findings = append(findings, NewFinding(sev, "route",
+		"nothing beyond this host's network answers over IPv6, its only way out", remedy).
+		WithDetail("%s did not answer on tcp/443 in %s. if this network is meant to be offline (a lab, an OT cell), ignore this",
+			strings.Join(upstream6, ", "), upstreamTimeout))
+	return findings, nil, nil
 }
 
 func roundMs(d time.Duration) string {

@@ -49,6 +49,21 @@ func DefaultIfaces() []string {
 	return out
 }
 
+// pickDefault is the route the kernel uses: the lowest metric, the first
+// listed on a tie.
+func pickDefault(routes []defRoute) (iface, gateway string, ok bool) {
+	best := -1
+	for i, r := range routes {
+		if best < 0 || r.metric < routes[best].metric {
+			best = i
+		}
+	}
+	if best < 0 {
+		return "", "", false
+	}
+	return routes[best].iface, routes[best].gw, true
+}
+
 // egress is the interface the kernel would use to reach the internet.
 type egress struct {
 	iface string

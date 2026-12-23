@@ -238,6 +238,11 @@ func checkGateway(ctx context.Context, r *Report, _ Options) {
 			r.skip("gateway check: %s", detail)
 			return
 		}
+		if iface6, _, ok := pickDefault(defaultRoutes6()); ok {
+			// The host has a way out, just not over IPv4 (F109).
+			r.reportUpstream(upstreamFacts{gate: gateNo4, iface: iface6, proxy: proxyEnv(), v6: probeUpstream(ctx, upstream6)})
+			return
+		}
 		r.add(NewFinding(Critical, "route", "no default route on this host",
 			"check link and DHCP: ip route; ip link"))
 		return

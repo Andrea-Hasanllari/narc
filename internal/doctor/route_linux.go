@@ -19,21 +19,6 @@ func defaultRoute() (iface, gateway string, ok bool) {
 	return pickDefault(defaultRoutes4())
 }
 
-// pickDefault is the route the kernel uses: the lowest metric, the first
-// listed on a tie.
-func pickDefault(routes []defRoute) (iface, gateway string, ok bool) {
-	best := -1
-	for i, r := range routes {
-		if best < 0 || r.metric < routes[best].metric {
-			best = i
-		}
-	}
-	if best < 0 {
-		return "", "", false
-	}
-	return routes[best].iface, routes[best].gw, true
-}
-
 // decodeLEHexIP turns "0102A8C0" into "192.168.2.1".
 func decodeLEHexIP(s string) (string, bool) {
 	v, err := strconv.ParseUint(s, 16, 32)

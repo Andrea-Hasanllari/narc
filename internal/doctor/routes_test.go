@@ -208,3 +208,21 @@ func TestFineRTTNeverZero(t *testing.T) {
 		}
 	}
 }
+
+// F109: a host with only IPv6 was CRITICAL "no default route".
+func TestAnIPv6OnlyHostIsJudgedOnItsIPv6(t *testing.T) {
+	f := upstreamFacts{gate: gateNo4, iface: "eth0", v6: reach{tried: true, ok: true, via: "2001:db8::1"}}
+	fs, oks, _ := judgeUpstream(f)
+	if len(fs) != 1 || fs[0].Severity != Info || len(oks) != 1 {
+		t.Errorf("working IPv6: %s, ok %v", sevTitles(fs), oks)
+	}
+	f.v6.ok = false
+	fs, oks, _ = judgeUpstream(f)
+	if len(fs) != 2 || fs[1].Severity != Warning || len(oks) != 0 {
+		t.Errorf("dead IPv6: %s, ok %v", sevTitles(fs), oks)
+	}
+	f.proxy = "HTTPS_PROXY"
+	if fs, _, _ = judgeUpstream(f); len(fs) != 2 || fs[1].Severity != Info {
+		t.Errorf("behind a proxy: %s", sevTitles(fs))
+	}
+}
