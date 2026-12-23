@@ -52,6 +52,10 @@ var clientFirst = map[int]string{
 	6379: "redis",
 }
 
+// ClientFirst reports whether narc knows what to ask on this port, so that
+// silence there is no answer to a proper question.
+func ClientFirst(port int) bool { return clientFirst[port] != "" }
+
 // identify names what is listening on one port. cert is the certificate the TLS
 // probe got from that port, or nil if it is not TLS.
 func identify(ctx context.Context, ip string, port int, o Options, cert *Cert) (s Service) {

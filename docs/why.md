@@ -45,7 +45,7 @@ after it is a symptom, so narc marks those `not reached` rather than piling on.
 | `L3` | is the host reachable at all — and does the path silently eat large packets ([MTU blackhole](path.md#the-mtu-blackhole)): a warning when only pings vanish, the fault when TCP stalls too |
 | `L4` | is the port open, **refused**, or **filtered** — three different teams |
 | `TLS` | is there a certificate, and is it about to end your week |
-| `APP` | is something actually answering, or is the listener wedged behind an open socket — and for HTTP, one timed `GET`: status, redirect, and where the time went |
+| `APP` | is something actually answering, or is the listener wedged behind an open socket — and for HTTP, one timed `GET`: status, redirect, and where the time went. Silence on a port narc knows how to ask (web, TLS, PostgreSQL, Redis) is a warning; elsewhere it is "not checked" |
 | `DEP` | if the target is a database narc has credentials for: is *it* the problem |
 | `SELF` | what this host holds toward that peer — the far end can be healthy while you leak sockets at it |
 

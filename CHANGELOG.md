@@ -177,6 +177,11 @@ from source before it.
 - **A receiver that doesn't say what it has replayed is no longer judged by it.** A healthy
   `pg_receivewal` was flagged as lagging. Its lag is now what it has not received yet,
   and whether it saved or applied the rest is listed under "not checked".
+- **`why` no longer calls a service healthy that never answers.** A stuck process still accepts
+  connections, because the kernel does it. On a web, TLS, PostgreSQL or Redis port that
+  is now a warning, exit 1; on others APP is "not checked".
+- **`why` out of time during the web request exits 69,** not 0, and no longer calls a server
+  stuck that had less than its full wait.
 - **`why` calls the target's IPv4 broken only when it is.** It also did when this machine has
   no IPv4 itself, and, with no port named, when only ping was dropped.
 - **Dropped large pings alone are no longer a blackhole.** Many firewalls drop them while TCP

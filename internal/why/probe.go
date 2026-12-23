@@ -41,6 +41,8 @@ type walk struct {
 	// one named, or — with none named — the web port the scan found open
 	// (F45). Everything before L4 keeps using target.Port, which stays 0.
 	port int
+	// serviceWait is how long the TLS and service probes waited for an answer.
+	serviceWait time.Duration
 }
 
 func (w *walk) add(l Layer) {
@@ -246,8 +248,9 @@ func (w *walk) run(ctx context.Context) {
 		// handshake costs one round trip, which the ping measured.
 		handshake = ev.rtt
 	}
+	w.serviceWait = serviceBudget(handshake)
 	det := hostdetail.Probe(ctx, ip, []int{w.port}, hostdetail.Options{
-		Timeout:    serviceBudget(handshake),
+		Timeout:    w.serviceWait,
 		ServerName: w.target.Host,
 		Deep:       w.opts.Deep,
 	})
@@ -277,7 +280,12 @@ func (w *walk) run(ctx context.Context) {
 	// "it's slow" (F21).
 	if ok, overTLS := httpService(det); ok && tlsLayer.Status != Broken && appLayer.Status != Broken {
 		w.report.HTTP = probeHTTP(ctx, ip, w.port, w.target.Host, w.target.Path, overTLS, w.dnsTime)
-		judgeHTTP(&appLayer, w.report.HTTP, w.report.Target)
+		if h := w.report.HTTP; h.Status == 0 && h.Err != "" && expired(ctx) {
+			// The server had less than its wait, so silence is no verdict (F146).
+			appLayer = w.outOfTime(LayerApp, "GET "+pathOf(h.URL)+" had no answer yet")
+		} else {
+			judgeHTTP(&appLayer, h, w.report.Target)
+		}
 		w.confirmBlackhole(ev, w.report.HTTP.stalled())
 	}
 	w.add(appLayer)
@@ -931,6 +939,14 @@ func (w *walk) probeTLS(det *hostdetail.Report) Layer {
 		// healthy walk.
 		l.Status, l.Subject = Skipped, "—"
 		l.Detail = "the TLS handshake did not finish in time — the certificate was not read; the server is slow to answer, so try again or raise --timeout"
+		if conventionalTLSPort(w.port) {
+			f := doctor.NewFinding(doctor.Warning, "tls",
+				fmt.Sprintf("%s accepts connections and did not finish the TLS handshake in %s", portSubject(w.port), roundDur(w.serviceWait)),
+				fmt.Sprintf("a stuck process or a very slow one: on that host, ss -lnt 'sport = :%d' (a Recv-Q that stays above 0 means it does not accept), then its log", w.port))
+			l.Status, l.Finding, l.Detail = Degraded, &f, "the certificate was not read"
+			l.Verdict = fmt.Sprintf("the network is fine and %s accepts connections, but the TLS handshake was not finished after %s. "+
+				"the service is stuck or very slow, and its certificate was not read.", w.report.Target, roundDur(w.serviceWait))
+		}
 		return l
 	}
 	if len(det.Certs) == 0 {
@@ -1100,8 +1116,22 @@ func (w *walk) probeApp(det *hostdetail.Report) Layer {
 		l.Status, l.Finding, l.Detail = Degraded, &f, s.Banner
 	case s.State == "open" && s.Banner != "":
 		l.Status, l.Detail = OK, "answering: "+plain.Cut(s.Banner, 60)
-	case s.State == "open":
+	case s.State == "open" && s.Source != "port":
 		l.Status, l.Detail = OK, "accepting connections"
+	case s.State == "open" && hostdetail.IsOT(w.port):
+		l.Status, l.Detail = Skipped, "accepting connections; narc sends nothing to an industrial port"
+	case s.State == "open" && hostdetail.ClientFirst(w.port):
+		// The kernel completes the handshake for a process that never accepts, so
+		// an open port is no sign of life (F145).
+		f := doctor.NewFinding(doctor.Warning, "app",
+			fmt.Sprintf("%s accepts connections and answers nothing", portSubject(w.port)),
+			fmt.Sprintf("on that host, see if the process is stuck: ss -lnt 'sport = :%d' (a Recv-Q that stays above 0 means it does not accept), then its log", w.port))
+		l.Status, l.Finding = Degraded, &f
+		l.Verdict = fmt.Sprintf("the network is fine and %s accepts connections, but the service there gave no answer to narc's request. "+
+			"a process that is stuck looks like this, because the kernel accepts for it.", w.report.Target)
+	case s.State == "open":
+		// Also what a protocol looks like that narc does not speak.
+		l.Status, l.Detail = Skipped, "accepting connections, and silent to every question narc has: stuck, or a protocol narc does not know"
 	default:
 		// L4 has already completed a handshake on this port — probeApp doesn't
 		// run otherwise — so a probe that then finds it not-open is two
@@ -1110,10 +1140,10 @@ func (w *walk) probeApp(det *hostdetail.Report) Layer {
 		l.Status = Skipped
 		l.Detail = fmt.Sprintf("narc's second connection found the port %s though its first succeeded", s.State)
 	}
-	if l.Status == OK && s.Source == "port" && s.Name != "" && s.Name != "unknown" {
+	if s.State == "open" && s.Source == "port" && s.Name != "" && s.Name != "unknown" {
 		// Nothing identified it; the name is only what usually lives on this
 		// port. Say so rather than let a guess read as an observation.
-		l.Detail += " · not identified, named from the port number"
+		l.Detail = strings.TrimPrefix(l.Detail+" · not identified, named from the port number", " · ")
 	}
 	return l
 }
