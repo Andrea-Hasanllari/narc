@@ -233,10 +233,15 @@ func (c Counters) wireErrors() uint64 {
 	return c.RxCRCErrors + c.RxFrameErrors + c.RxLengthErrors
 }
 
-// hostDrops totals the counters that mean "the frame was fine, we lost it".
-func (c Counters) hostDrops() uint64 {
-	return c.RxDropped + c.RxFIFO + c.RxMissed + c.RxOver + c.RxNoHand
-}
+// ringDrops totals the counters that mean "the frame was fine, and there was no
+// room for it".
+func (c Counters) ringDrops() uint64 { return c.RxFIFO + c.RxMissed + c.RxOver }
+
+// unclaimed totals the counters that a healthy host raises too: the kernel adds
+// every frame that nothing here listens for to rx_dropped (LLDP from a switch,
+// a VLAN that is not set up), and those on a bond's standby port to
+// rx_nohandler.
+func (c Counters) unclaimed() uint64 { return c.RxDropped + c.RxNoHand }
 
 // sub returns b-a per counter, saturating at zero. Counters can go *backwards*
 // when a driver is reloaded or a counter wraps, and a wrapped subtraction would
@@ -419,19 +424,35 @@ func (r *Report) judgeDuplex(l Link, d Delta) {
 // symptom, completely different fix, and conflating them sends someone to
 // change a cable when the problem is a ring buffer.
 func (r *Report) judgeHostDrops(l Link, d Delta) {
-	n := d.Counters.hostDrops()
+	over := d.Over.Round(100 * time.Millisecond)
+	evidence := fmt.Sprintf("dropped=%d fifo=%d missed=%d over=%d nohandler=%d in %s",
+		d.Counters.RxDropped, d.Counters.RxFIFO, d.Counters.RxMissed,
+		d.Counters.RxOver, d.Counters.RxNoHand, over)
+	n := d.Counters.ringDrops()
 	if n == 0 {
+		// Two causes, one counter, and the harmless one is the common one: a
+		// note, and how to tell them apart (F122).
+		if u := d.Counters.unclaimed(); u > 0 {
+			r.add(Finding{
+				Severity: Info, Iface: l.Name, Kind: "unclaimed-frames",
+				Title: fmt.Sprintf("%s discarded %s in %s, with no sign of a full ring",
+					l.Name, words.Count(int(u), "received frame"), over),
+				Detail: "most often these are frames that nothing here listens for: a switch announcing itself (LLDP), " +
+					"a VLAN that is not set up. The kernel counts frames it had no time for in the same place.",
+				Evidence: evidence,
+				Remedy: fmt.Sprintf("see what they are: tcpdump -nei %s not ip and not ip6 and not arp — if nothing shows, "+
+					"see if the second column of /proc/net/softnet_stat grows: then the CPU can't keep up", l.Name),
+			})
+		}
 		return
 	}
 	r.add(Finding{
 		Severity: Warning, Iface: l.Name, Kind: "host-drops",
 		Title: fmt.Sprintf("%s is dropping received frames on the host — %d in %s",
-			l.Name, n, d.Over.Round(100*time.Millisecond)),
+			l.Name, n, over),
 		Detail: "the frames arrived intact and this machine failed to take them: the driver ring filled, " +
 			"or nothing drained it in time. This is not a cabling fault.",
-		Evidence: fmt.Sprintf("dropped=%d fifo=%d missed=%d over=%d nohandler=%d in %s",
-			d.Counters.RxDropped, d.Counters.RxFIFO, d.Counters.RxMissed,
-			d.Counters.RxOver, d.Counters.RxNoHand, d.Over.Round(100*time.Millisecond)),
+		Evidence: evidence,
 		Remedy: fmt.Sprintf("grow the receive ring (ethtool -G %s rx <n>) and check what is starving the "+
 			"CPU — a busy core, an interrupt pinned to it, or a capture process that can't keep up", l.Name),
 	})

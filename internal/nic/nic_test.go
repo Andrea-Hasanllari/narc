@@ -166,7 +166,7 @@ func TestDuplexJudgement(t *testing.T) {
 func TestHostDropsAreDistinctFromWireErrors(t *testing.T) {
 	a := up("eth0", 1_000_000)
 	b := up("eth0", 1_100_000)
-	b.Stats.RxDropped = 400
+	b.Stats.RxMissed = 400
 	r := mk(t, a, b)
 
 	f, ok := find(r, "host-drops")
@@ -380,5 +380,25 @@ func TestOneCarrierChangeIsNotAFlap(t *testing.T) {
 	r := mk(t, a, b)
 	if _, ok := find(r, "link-flap"); ok || len(r.Findings) != 1 || r.Findings[0].Severity != Info {
 		t.Errorf("got %+v", r.Findings)
+	}
+}
+
+// F122: rx_dropped also counts frames that nobody here listens for, so a switch
+// that sends LLDP made a healthy host lose frames.
+func TestUnclaimedFramesAreANote(t *testing.T) {
+	for name, set := range map[string]func(*Counters){
+		"dropped":    func(c *Counters) { c.RxDropped = 2 },
+		"no handler": func(c *Counters) { c.RxNoHand = 2 },
+	} {
+		a, b := up("eth0", 1000), up("eth0", 1100)
+		set(&b.Stats)
+		r := mk(t, a, b)
+		f, ok := find(r, "unclaimed-frames")
+		if !ok || f.Severity != Info || !strings.Contains(f.Detail, "LLDP") || !strings.Contains(f.Remedy, "softnet_stat") {
+			t.Errorf("%s: %+v", name, r.Findings)
+		}
+		if _, ring := find(r, "host-drops"); ring {
+			t.Errorf("%s: called a full ring", name)
+		}
 	}
 }

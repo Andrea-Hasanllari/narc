@@ -36,6 +36,7 @@ What it names:
 | **wire errors** | CRC / frame / length errors — damaged cable, connector, transceiver, or electrical interference | TCP retransmits around them, so the app sees latency and stalls, never errors |
 | **duplex mismatch** | late collisions, which cannot happen on a correctly negotiated link | works fine while idle, collapses under load — routinely misfiled as a software problem |
 | **host drops** | frames arrived intact and *this machine* lost them: ring buffer or CPU | same symptom as a wire error, completely different fix |
+| **unclaimed frames** (a note) | only `rx_dropped` or `rx_nohandler` rose | mostly frames nothing here listens for, such as a switch's LLDP; the note says how to rule out a CPU that can't keep up |
 | **link flap** | the link changed state twice or more while narc watched | each flap resets the switch's MAC table and drops every session through it |
 | **lost link** | up, no carrier, and it *had* carried traffic | critical when the host's default route goes through it or no default route is left; a warning on any other port, because an undocked laptop looks the same |
 

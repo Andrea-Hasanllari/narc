@@ -177,6 +177,9 @@ from source before it.
 - **A receiver that doesn't say what it has replayed is no longer judged by it.** A healthy
   `pg_receivewal` was flagged as lagging. Its lag is now what it has not received yet,
   and whether it saved or applied the rest is listed under "not checked".
+- **A switch that announces itself is no longer a full ring buffer.** `nic` and `doctor`
+  warned of lost frames, exit 1, when only `rx_dropped` or `rx_nohandler` rose. The
+  kernel also counts frames there that nothing listens for. That is now a note.
 - **A DNS resolver that answers with an error is not a dead one.** `doctor` called a
   resolver that said SERVFAIL "not answering", CRITICAL, exit 2, and took REFUSED for
   healthy. Both are now a warning that names the answer, exit 1. The question is sent
