@@ -177,6 +177,10 @@ from source before it.
 - **A receiver that doesn't say what it has replayed is no longer judged by it.** A healthy
   `pg_receivewal` was flagged as lagging. Its lag is now what it has not received yet,
   and whether it saved or applied the rest is listed under "not checked".
+- **A peer that vanished is told from one that is slow.** `narc conns` read unanswered
+  keepalive probes as "the peer's buffer is full, not the network". Such a connection is
+  now `dead-peer`, and `doctor` counts it. A full buffer, `zero-window`, was missed as
+  long as the peer answered, and is now flagged.
 - **Packet loss is no longer mistaken for an MTU blackhole.** `narc path` and `why` took one
   lost packet as a size that the path refuses, and could end in a false CRITICAL. Each
   size now gets up to three packets, and the size that failed is tried again before narc

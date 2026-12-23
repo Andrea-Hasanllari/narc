@@ -80,22 +80,35 @@ func TestDeadPeerNeedsBothRetriesAndSilence(t *testing.T) {
 	}
 }
 
-// A closed receive window is the peer's *application* being stuck, which is a
-// different fault with a different fix — it must not be reported as the peer
-// having vanished.
-func TestZeroWindowIsItsOwnFinding(t *testing.T) {
-	s := est(&TCPInfo{Probes: 4, Unacked: 0, LastAckRecv: 30_000})
-	if v := judgeTCPInfo(s, DefaultOptions()); v != peerStalled {
-		t.Fatalf("verdict = %v, want stalled", v)
-	}
-	if hasFlag(s, "dead-peer") {
-		t.Error("a stuck peer application was reported as a dead peer")
-	}
-	if !hasFlag(s, "zero-window") {
-		t.Errorf("flags = %v", s.Flags)
-	}
-	if !strings.Contains(s.Remedy, "not the network") {
-		t.Errorf("remedy should point away from the network: %q", s.Remedy)
+// The values are what Linux 7.3 reported for a staged peer (F111): one that
+// reads nothing, one that vanished under keepalive, and one that vanished while
+// its buffer was full.
+func TestProbesTellAFullBufferFromAPeerThatIsGone(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		tx      int
+		info    TCPInfo
+		flag    string
+		verdict peerVerdict
+	}{
+		{"buffer full, peer answers", 21336, TCPInfo{Backoff: 4, LastAckRecv: 1660}, "zero-window", peerStalled},
+		{"keepalive answered", 0, TCPInfo{LastAckRecv: 891}, "", peerFine},
+		{"keepalive unanswered", 0, TCPInfo{Probes: 14, LastAckRecv: 14914 + 1000}, "dead-peer", peerDead},
+		{"buffer full, then gone", 21336, TCPInfo{Probes: 3, Backoff: 7, LastAckRecv: 28000}, "dead-peer", peerDead},
+		{"buffer full, silent since a moment ago", 21336, TCPInfo{Probes: 2, Backoff: 6, LastAckRecv: 18688}, "peer-slow", peerStalled},
+		{"one probe on its way", 0, TCPInfo{Probes: 1, LastAckRecv: 7200000}, "", peerFine},
+		{"buffer full for a moment", 5000, TCPInfo{Backoff: 1, LastAckRecv: 200}, "", peerFine},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := est(&tc.info)
+			s.TxQueue = tc.tx
+			if got := judgeTCPInfo(s, DefaultOptions()); got != tc.verdict || (tc.flag != "" && !hasFlag(s, tc.flag)) || (tc.flag == "" && len(s.Flags) > 0) {
+				t.Errorf("verdict %v, flags %v", got, s.Flags)
+			}
+			if blamesApp := strings.Contains(s.Remedy, "not the network"); blamesApp != (tc.flag == "zero-window") {
+				t.Errorf("remedy: %q", s.Remedy)
+			}
+		})
 	}
 }
 

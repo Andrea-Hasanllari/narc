@@ -89,9 +89,12 @@ type TCPInfo struct {
 	// This resets on success, so a non-zero value means trouble right now
 	// rather than trouble at some point in the past.
 	Retransmits uint8 `json:"retransmits"`
-	// Probes is unanswered zero-window probes: the peer said "my buffer is
-	// full" and has not since said otherwise.
-	Probes  uint8 `json:"probes"`
+	// Probes is how many probes in a row got no answer: keepalives on an idle
+	// connection, window probes on one whose peer had a full buffer. Any ACK
+	// sets it back to 0, so a peer that is only slow never shows here.
+	Probes uint8 `json:"probes"`
+	// Backoff is how often the timer has doubled its wait. With nothing in
+	// flight and data waiting to be sent, that is a peer whose buffer is full.
 	Backoff uint8 `json:"backoff"`
 
 	RTO uint32 `json:"rto_us"`
@@ -276,6 +279,12 @@ const (
 	peerDead
 )
 
+// zeroWindowBackoff is how many doublings make a full buffer worth a flag. A
+// buffer that is full for a moment is flow control doing its job; three
+// doublings are at least 1.4 s at the kernel's smallest timeout. Reasoned, not
+// measured.
+const zeroWindowBackoff = 3
+
 // judgeTCPInfo is the half-open dead-peer check — the socket anomaly no
 // general-purpose tool reports, and the reason narc asks the kernel for
 // INET_DIAG_INFO at all.
@@ -292,7 +301,8 @@ const (
 // flagged those it would fire on every healthy server in existence and be turned
 // off within a day.
 //
-// The distinction is **Unacked**. A connection with nothing in flight is not
+// The distinction is **whether the peer was asked**, by data in flight (Unacked)
+// or by the kernel's own probes. A connection with nothing in flight is not
 // waiting on the peer for anything, so the peer's silence proves nothing — it
 // was never asked. Only when we have unacknowledged data *and* the kernel has
 // retried it *and* nothing has come back is the far end demonstrably gone. All
@@ -305,10 +315,30 @@ func judgeTCPInfo(s *Socket, o Options) peerVerdict {
 	}
 	i := s.Info
 
-	// The peer said "my buffer is full" and has not since said otherwise. That
-	// is the far *application* not reading its socket, which is a different
-	// fault from the peer being gone and gets its own flag.
-	if i.Probes > 0 {
+	silence := time.Duration(i.LastAckRecv) * time.Millisecond
+
+	// The kernel asked the peer whether it is still there, several times, and
+	// got nothing. An idle connection with keepalive ends up here when its peer
+	// is gone. It used to be reported as a peer with a full buffer: "the
+	// application on that side is stuck, not the network" (F111).
+	if i.Probes >= o.DeadPeerRetransmits && silence >= o.DeadPeerSilence {
+		s.Flags = append(s.Flags, "dead-peer")
+		s.Remedy = fmt.Sprintf("half-open: %s:%d has not answered the last %s, silent for %s. "+
+			"The peer is gone (powered off, firewall state dropped, NAT entry expired) but this side still reads "+
+			"ESTABLISHED. The kernel closes it when the probes run out; to free it now, restart the client",
+			s.RemoteAddr, s.RemotePort, words.Count(int(i.Probes), "probe"), silence.Round(time.Second))
+		return peerDead
+	}
+
+	// Data is waiting, nothing is in flight, and the timer keeps doubling: the
+	// peer answers, and each time says that its buffer is still full. That is
+	// the far *application* not reading its socket.
+	if s.TxQueue > 0 && i.Unacked == 0 && i.Backoff >= zeroWindowBackoff {
+		if i.Probes > 1 {
+			// It has stopped answering, too recently to call it gone.
+			s.Flags = append(s.Flags, "peer-slow")
+			return peerStalled
+		}
 		s.Flags = append(s.Flags, "zero-window")
 		s.Remedy = fmt.Sprintf("the peer at %s:%d has advertised a full receive buffer and stopped draining it "+
 			"— the application on that side is stuck or too slow, not the network", s.RemoteAddr, s.RemotePort)
@@ -322,7 +352,6 @@ func judgeTCPInfo(s *Socket, o Options) peerVerdict {
 		return peerFine
 	}
 
-	silence := time.Duration(i.LastAckRecv) * time.Millisecond
 	switch {
 	case i.Retransmits >= o.DeadPeerRetransmits && silence >= o.DeadPeerSilence:
 		s.Flags = append(s.Flags, "dead-peer")

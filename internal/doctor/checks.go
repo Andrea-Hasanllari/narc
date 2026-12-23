@@ -167,7 +167,7 @@ func checkSockets(ctx context.Context, r *Report, _ Options) {
 		}
 		r.add(NewFinding(sev, "sockets",
 			fmt.Sprintf("%s to %s %s half-open — ESTABLISHED here, no answer there", words.Count(n, "connection"), peer, words.Noun(n, "is", "are")),
-			fmt.Sprintf("the peer stopped answering with data in flight. Restart the client holding them, "+
+			fmt.Sprintf("the peer stopped answering data or keepalive probes. Restart the client holding them, "+
 				"or shorten detection: SO_KEEPALIVE on the socket, or net.ipv4.tcp_keepalive_time")).
 			WithDetail("they look healthy to the application and to ss, and hold a connection-pool slot " +
 				"until the kernel gives up — which can be 15 minutes or never"))

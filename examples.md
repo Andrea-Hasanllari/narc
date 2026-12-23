@@ -425,8 +425,9 @@ real, 25 seconds of silence each:
 | genuinely dead peer | 10 | 6 | 25011 ms | `dead-peer` |
 
 A connection with **nothing in flight was never asked anything**, so the peer's
-silence proves nothing about it. narc needs unacknowledged data *and* repeated
-retransmits *and* prolonged silence before it will call a peer dead. Reproduce
+silence proves nothing about it. narc calls a peer dead when it was asked, three
+times or more, by retransmitted data or by the kernel's keepalive probes, *and*
+has been silent for 15 seconds or more. Reproduce
 both with [`docs/demo/deadpeer.sh`](docs/demo/).
 
 A peer whose *application* has stopped reading (rather than vanished) is a
