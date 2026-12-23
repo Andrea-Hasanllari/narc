@@ -256,17 +256,17 @@ func (m *myCollector) collectPrepared(ctx context.Context, r *Report) {
 		return
 	}
 	defer rows.Close()
-	cols, _ := rows.Columns()
 	for rows.Next() {
-		// Columns: formatID, gtrid_length, bqual_length, data.
-		dest := make([]any, len(cols))
 		var formatID, gtridLen, bqualLen int64
 		var data string
-		dest[0], dest[1], dest[2], dest[3] = &formatID, &gtridLen, &bqualLen, &data
-		if err := rows.Scan(dest...); err != nil {
+		if err := rows.Scan(&formatID, &gtridLen, &bqualLen, &data); err != nil {
+			r.NotChecked = append(r.NotChecked, refused("prepared XA transactions", err, ""))
 			return
 		}
 		r.Prepared = append(r.Prepared, PreparedXact{GID: data})
+	}
+	if err := rows.Err(); err != nil {
+		r.NotChecked = append(r.NotChecked, refused("prepared XA transactions", err, ""))
 	}
 }
 
@@ -274,13 +274,13 @@ func (m *myCollector) collectPrepared(ctx context.Context, r *Report) {
 // Unlike Postgres (primary's view), MySQL exposes replay lag on the replica via
 // SHOW REPLICA STATUS (8.0.22+) / SHOW SLAVE STATUS.
 func (m *myCollector) collectReplication(ctx context.Context, r *Report) {
-	row, ok, err := m.replicaStatus(ctx)
+	channels, err := m.replicaStatus(ctx)
 	if err != nil {
 		r.NotChecked = append(r.NotChecked, refused("replication", err,
 			"GRANT REPLICATION CLIENT ON *.* TO "+m.account(ctx)+";"))
 		return
 	}
-	if ok {
+	for _, row := range channels {
 		r.addMySQLReplica(row)
 	}
 }
@@ -290,6 +290,11 @@ func (r *Report) addMySQLReplica(row map[string]string) {
 		App:   "source " + firstNonEmpty(row["Source_Host"], row["Master_Host"]),
 		State: replIOSQL(row),
 	}
+	forChannel := ""
+	if ch := row["Channel_Name"]; ch != "" {
+		rep.App += " (channel " + ch + ")"
+		forChannel = " FOR CHANNEL '" + strings.ReplaceAll(ch, "'", "''") + "'"
+	}
 	if v := firstNonEmpty(row["Seconds_Behind_Source"], row["Seconds_Behind_Master"]); v != "" {
 		if secs, err := strconv.ParseInt(v, 10, 64); err == nil {
 			rep.LagTime = time.Duration(secs) * time.Second
@@ -297,11 +302,11 @@ func (r *Report) addMySQLReplica(row map[string]string) {
 	}
 	r.Replicas = append(r.Replicas, rep)
 	if rep.State != "streaming" {
-		start := "START REPLICA;"
+		start := "START REPLICA"
 		if _, older := row["Slave_IO_Running"]; older {
-			start = "START SLAVE;"
+			start = "START SLAVE"
 		}
-		r.flag(stoppedReplication(rep, row), "unless someone stopped it on purpose, fix the error it names, then on this server: "+start)
+		r.flag(stoppedReplication(rep, row), "unless someone stopped it on purpose, fix the error it names, then on this server: "+start+forChannel+";")
 	}
 }
 
@@ -317,9 +322,10 @@ func stoppedReplication(rep ReplicaState, row map[string]string) string {
 }
 
 // replicaStatus runs SHOW REPLICA STATUS (falling back to the legacy spelling)
-// and returns its single row as a column→value map. The error is the first
-// spelling's, when neither was accepted.
-func (m *myCollector) replicaStatus(ctx context.Context) (map[string]string, bool, error) {
+// and returns one column→value map per replication channel. Only the first was
+// read once, so a channel that had stopped behind a healthy one was not seen
+// (F113). The error is the first spelling's, when neither was accepted.
+func (m *myCollector) replicaStatus(ctx context.Context) ([]map[string]string, error) {
 	var refusal error
 	for _, q := range []string{"SHOW REPLICA STATUS", "SHOW SLAVE STATUS"} {
 		rows, err := m.db.QueryContext(ctx, q)
@@ -329,11 +335,11 @@ func (m *myCollector) replicaStatus(ctx context.Context) (map[string]string, boo
 			}
 			continue
 		}
-		row, ok := scanOneRowMap(rows)
+		channels, err := scanRowMaps(rows)
 		rows.Close()
-		return row, ok, nil
+		return channels, err
 	}
-	return nil, false, refusal
+	return nil, refusal
 }
 
 // account is the user the server matched this login to, quoted for a GRANT.
@@ -416,25 +422,29 @@ func firstNonEmpty(ss ...string) string {
 	return ""
 }
 
-// scanOneRowMap reads the first row of a result set into a column→value map,
-// stringifying every column. Used for the wide, version-dependent SHOW REPLICA
-// STATUS output where the column set isn't known ahead of time.
-func scanOneRowMap(rows *sql.Rows) (map[string]string, bool) {
+// scanRowMaps reads a result set into one column→value map per row, with every
+// value as text. Used for the wide, version-dependent SHOW REPLICA STATUS output
+// where the column set isn't known ahead of time.
+func scanRowMaps(rows *sql.Rows) ([]map[string]string, error) {
 	cols, err := rows.Columns()
-	if err != nil || !rows.Next() {
-		return nil, false
+	if err != nil {
+		return nil, err
 	}
-	cells := make([]sql.RawBytes, len(cols))
-	dest := make([]any, len(cols))
-	for i := range cells {
-		dest[i] = &cells[i]
+	var out []map[string]string
+	for rows.Next() {
+		cells := make([]sql.RawBytes, len(cols))
+		dest := make([]any, len(cols))
+		for i := range cells {
+			dest[i] = &cells[i]
+		}
+		if err := rows.Scan(dest...); err != nil {
+			return nil, err
+		}
+		row := make(map[string]string, len(cols))
+		for i, c := range cols {
+			row[c] = string(cells[i])
+		}
+		out = append(out, row)
 	}
-	if err := rows.Scan(dest...); err != nil {
-		return nil, false
-	}
-	out := make(map[string]string, len(cols))
-	for i, c := range cols {
-		out[c] = string(cells[i])
-	}
-	return out, true
+	return out, rows.Err()
 }

@@ -177,6 +177,9 @@ from source before it.
 - **A receiver that doesn't say what it has replayed is no longer judged by it.** A healthy
   `pg_receivewal` was flagged as lagging. Its lag is now what it has not received yet,
   and whether it saved or applied the rest is listed under "not checked".
+- **`narc db mysql` reads every replication channel.** Only the first was looked at, so one
+  that had stopped behind a healthy one was missed. For MySQL and SQL Server, a list that
+  breaks off half way is now reported as not checked.
 - **`narc why` no longer reports another database's health as the target's.** `$NARC_DSN`
   was matched on the first part of the name, so 10.0.0.5 passed for 10.9.9.9, and
   db.one.example for db.two.example. A host in the DSN's `?host=` was not seen at all.

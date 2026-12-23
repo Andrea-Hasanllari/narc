@@ -234,10 +234,14 @@ WHERE transaction_state = 5`)
 		var x PreparedXact
 		var age int64
 		if err := rows.Scan(&x.GID, &age); err != nil {
+			r.NotChecked = append(r.NotChecked, refused("in-doubt distributed transactions", err, ""))
 			return
 		}
 		x.Age = time.Duration(age) * time.Second
 		r.Prepared = append(r.Prepared, x)
+	}
+	if err := rows.Err(); err != nil {
+		r.NotChecked = append(r.NotChecked, refused("in-doubt distributed transactions", err, ""))
 	}
 }
 
@@ -262,10 +266,14 @@ WHERE drs.is_local = 0`)
 		var rep ReplicaState
 		var lagSecs int64
 		if err := rows.Scan(&rep.App, &rep.State, &rep.LagBytes, &lagSecs); err != nil {
+			r.NotChecked = append(r.NotChecked, refused("Always On replicas", err, ""))
 			return
 		}
 		rep.LagTime = time.Duration(lagSecs) * time.Second
 		r.Replicas = append(r.Replicas, rep)
+	}
+	if err := rows.Err(); err != nil {
+		r.NotChecked = append(r.NotChecked, refused("Always On replicas", err, ""))
 	}
 }
 
