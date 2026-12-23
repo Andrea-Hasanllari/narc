@@ -56,6 +56,10 @@ and still break the two cross-builds — that has happened here. They are
 shipping targets; they catch a Linux facility added without a stub, which is
 otherwise invisible until someone tries to build it.
 
+`./scripts/vulncheck.sh` is separate: it lists known vulnerabilities that narc's
+code can reach. CI runs it weekly and before a release, not on every change,
+because its answer changes without one.
+
 ## Rules that are enforced, not just requested
 
 Some of narc's guarantees are asserted by tests, because a comment is one edit
