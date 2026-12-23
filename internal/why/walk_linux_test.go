@@ -59,3 +59,24 @@ func TestNoFreeFilesIsNoVerdictOnTheTarget(t *testing.T) {
 		}
 	}
 }
+
+// F138: SELF went on waiting for an address after the walk had failed.
+func TestAFailureInsideTheDNSStepEndsTheWalkAtOnce(t *testing.T) {
+	failed := false
+	start := time.Now()
+	r := Run(context.Background(), Target{Host: "127.0.0.1", Port: 1, IsAddr: true}, Options{
+		NoPath: true, Timeout: 20 * time.Second,
+		Progress: func(p Progress) {
+			if p.Active == LayerDNS && !failed {
+				failed = true
+				panic("staged")
+			}
+		},
+	})
+	if took := time.Since(start); !failed || took > 10*time.Second {
+		t.Errorf("staged %v, took %s", failed, took)
+	}
+	if r.ExitCode() != exitUnknown {
+		t.Errorf("exit %d: %s", r.ExitCode(), r.Verdict)
+	}
+}

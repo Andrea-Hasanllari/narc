@@ -101,6 +101,9 @@ func (w *walk) run(ctx context.Context) {
 		selfCh <- w.probeSelf(ctx, ipCh, markDumped)
 	}()
 	defer func() { w.add(<-selfCh) }()
+	// Runs before the wait above: when the walk panics before it has an address,
+	// SELF must not wait for one until the time is up (F138).
+	defer close(ipCh)
 
 	w.start(LayerDNS)
 	ip, ok := w.probeDNS(ctx)
@@ -1405,7 +1408,7 @@ func (w *walk) probeSelf(ctx context.Context, resolved <-chan string, dumped fun
 	case <-ctx.Done():
 	}
 	if ip == "" {
-		l.Status, l.Detail = Skipped, "target never resolved, nothing to correlate"
+		l.Status, l.Detail = Skipped, "the walk had no address to look for"
 		return l
 	}
 
