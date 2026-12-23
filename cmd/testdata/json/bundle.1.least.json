@@ -1,0 +1,23 @@
+{
+  "schema": "narc.bundle/v1",
+  "narc_version": "",
+  "collected_at": "0001-01-01T00:00:00Z",
+  "elapsed_ns": 0,
+  "os": "",
+  "arch": "",
+  "redacted": false,
+  "redaction_policy": "",
+  "collectors": [
+    {
+      "name": "",
+      "ok": false,
+      "elapsed_ns": 0
+    }
+  ],
+  "unknowns": [
+    {
+      "what": "",
+      "why": ""
+    }
+  ]
+}

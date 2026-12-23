@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -24,7 +25,7 @@ func TestHookGetsTheSameDocumentAsJSON(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(got) != string(want) || schemaOf(got) != "narc.why/1" {
+	if string(got) != string(want) || !strings.Contains(string(got), `"schema": "narc.why/1"`) {
 		t.Errorf("the hook read:\n%s\n--json prints:\n%s", got, want)
 	}
 }

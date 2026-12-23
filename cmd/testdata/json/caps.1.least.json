@@ -1,0 +1,13 @@
+{
+  "schema": "narc.caps/1",
+  "arch": "",
+  "capabilities": [
+    {
+      "name": "",
+      "available": false,
+      "detail": ""
+    }
+  ],
+  "os": "",
+  "supported_os": false
+}

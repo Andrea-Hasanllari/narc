@@ -1,0 +1,31 @@
+{
+  "schema": "narc.conns/1",
+  "collected_at": "0001-01-01T00:00:00Z",
+  "sockets": [
+    {
+      "proto": "",
+      "local_addr": "",
+      "local_port": 0,
+      "state": "",
+      "inode": 0,
+      "uid": 0,
+      "rx_queue": 0,
+      "tx_queue": 0,
+      "flags": [
+        ""
+      ]
+    }
+  ],
+  "pressure": [
+    {
+      "pid": 0,
+      "total": 0,
+      "flags": [
+        ""
+      ]
+    }
+  ],
+  "flags": [
+    ""
+  ]
+}

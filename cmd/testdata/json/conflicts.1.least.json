@@ -1,0 +1,19 @@
+{
+  "schema": "narc.conflicts/1",
+  "collected_at": "0001-01-01T00:00:00Z",
+  "interval_ns": 0,
+  "samples": 0,
+  "neighbors": 0,
+  "findings": [
+    {
+      "severity": "info",
+      "kind": "",
+      "subject": "",
+      "title": "",
+      "remedy": ""
+    }
+  ],
+  "skipped": [
+    ""
+  ]
+}

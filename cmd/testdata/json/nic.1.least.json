@@ -1,0 +1,80 @@
+{
+  "schema": "narc.nic/1",
+  "collected_at": "0001-01-01T00:00:00Z",
+  "interval_ns": 0,
+  "links": [
+    {
+      "name": "",
+      "mtu": 0,
+      "oper_state": "",
+      "carrier": false,
+      "admin_up": false,
+      "carrier_changes": 0,
+      "stats": {
+        "rx_packets": 0,
+        "tx_packets": 0,
+        "rx_bytes": 0,
+        "tx_bytes": 0,
+        "rx_crc_errors": 0,
+        "rx_frame_errors": 0,
+        "rx_length_errors": 0,
+        "rx_dropped": 0,
+        "rx_fifo_errors": 0,
+        "rx_missed_errors": 0,
+        "rx_over_errors": 0,
+        "rx_nohandler": 0,
+        "tx_dropped": 0,
+        "tx_fifo_errors": 0,
+        "tx_carrier_errors": 0,
+        "tx_aborted_errors": 0,
+        "tx_heartbeat_errors": 0,
+        "tx_window_errors": 0,
+        "collisions": 0,
+        "rx_errors": 0,
+        "tx_errors": 0
+      }
+    }
+  ],
+  "deltas": [
+    {
+      "name": "",
+      "over_ns": 0,
+      "counters": {
+        "rx_packets": 0,
+        "tx_packets": 0,
+        "rx_bytes": 0,
+        "tx_bytes": 0,
+        "rx_crc_errors": 0,
+        "rx_frame_errors": 0,
+        "rx_length_errors": 0,
+        "rx_dropped": 0,
+        "rx_fifo_errors": 0,
+        "rx_missed_errors": 0,
+        "rx_over_errors": 0,
+        "rx_nohandler": 0,
+        "tx_dropped": 0,
+        "tx_fifo_errors": 0,
+        "tx_carrier_errors": 0,
+        "tx_aborted_errors": 0,
+        "tx_heartbeat_errors": 0,
+        "tx_window_errors": 0,
+        "collisions": 0,
+        "rx_errors": 0,
+        "tx_errors": 0
+      },
+      "carrier_changes": 0
+    }
+  ],
+  "findings": [
+    {
+      "severity": "info",
+      "iface": "",
+      "kind": "",
+      "title": "",
+      "remedy": ""
+    }
+  ],
+  "skipped": [
+    ""
+  ]
+}

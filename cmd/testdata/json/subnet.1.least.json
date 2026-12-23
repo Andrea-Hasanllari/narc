@@ -1,0 +1,15 @@
+[
+  {
+    "ip": "",
+    "alive": false,
+    "icmp": false,
+    "rtt_ns": 0,
+    "loss": 0,
+    "open_ports": [
+      0
+    ],
+    "flags": [
+      ""
+    ]
+  }
+]

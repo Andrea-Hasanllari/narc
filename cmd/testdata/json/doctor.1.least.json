@@ -1,0 +1,22 @@
+{
+  "schema": "narc.doctor/1",
+  "resolvers": [
+    ""
+  ],
+  "started_at": "0001-01-01T00:00:00Z",
+  "elapsed_ns": 0,
+  "findings": [
+    {
+      "severity": "info",
+      "area": "",
+      "title": "",
+      "remedy": ""
+    }
+  ],
+  "ok": [
+    ""
+  ],
+  "skipped": [
+    ""
+  ]
+}

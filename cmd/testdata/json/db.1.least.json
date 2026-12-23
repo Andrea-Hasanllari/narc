@@ -1,0 +1,49 @@
+{
+  "schema": "narc.db/1",
+  "engine": "",
+  "collected_at": "0001-01-01T00:00:00Z",
+  "uptime_ns": 0,
+  "sessions": [
+    {
+      "pid": 0,
+      "xact_age_ns": 0,
+      "query_age_ns": 0,
+      "blocked_by": [
+        0
+      ],
+      "lock_wait_ns": 0,
+      "flags": [
+        ""
+      ]
+    }
+  ],
+  "blocking": [
+    {
+      "blocker_pid": 0,
+      "blocked_pid": 0
+    }
+  ],
+  "momentary_waits": 0,
+  "prepared": [
+    {
+      "gid": "",
+      "age_ns": 0
+    }
+  ],
+  "replicas": [
+    {
+      "lag_bytes": 0,
+      "lag_time_ns": 0
+    }
+  ],
+  "flags": [
+    ""
+  ],
+  "not_checked": [
+    {
+      "what": "",
+      "why": "",
+      "blind": false
+    }
+  ]
+}

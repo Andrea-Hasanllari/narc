@@ -1,0 +1,33 @@
+{
+  "schema": "narc.baseline/v1",
+  "name": "",
+  "captured": "0001-01-01T00:00:00Z",
+  "location": {
+    "resolvers": [
+      ""
+    ]
+  },
+  "links": [
+    {
+      "name": "",
+      "mtu": 0,
+      "speed_known": false,
+      "duplex_known": false,
+      "admin_up": false,
+      "carrier": false,
+      "wire_errors": 0,
+      "host_drops": 0,
+      "carrier_changes": 0
+    }
+  ],
+  "listeners": [
+    {
+      "proto": "",
+      "addr": "",
+      "port": 0
+    }
+  ],
+  "limits": [
+    ""
+  ]
+}

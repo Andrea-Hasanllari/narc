@@ -1,0 +1,31 @@
+{
+  "schema": "narc.path/1",
+  "target": "",
+  "hops": [
+    {
+      "ttl": 0
+    }
+  ],
+  "mtu": {
+    "interface": 0,
+    "ceiling": 0,
+    "kernel": 0,
+    "measured": 0,
+    "blackhole": false,
+    "probed": false
+  },
+  "resolvers": [
+    {
+      "server": "",
+      "addrs": [
+        ""
+      ]
+    }
+  ],
+  "disagree": false,
+  "started_at": "0001-01-01T00:00:00Z",
+  "elapsed_ns": 0,
+  "skipped": [
+    ""
+  ]
+}

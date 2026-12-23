@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"bytes"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -12,132 +13,181 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/Andrea-Hasanllari/narc/internal/baseline"
 	"github.com/Andrea-Hasanllari/narc/internal/bundle"
+	"github.com/Andrea-Hasanllari/narc/internal/conflict"
+	"github.com/Andrea-Hasanllari/narc/internal/doctor"
+	"github.com/Andrea-Hasanllari/narc/internal/nic"
+	"github.com/Andrea-Hasanllari/narc/internal/why"
 )
 
 var update = flag.Bool("update", false, "write testdata/json from the current types")
 
-// sample is the document with every field filled in, omitempty ones too, so
-// that no key can hide by being empty.
-func (d jsonDoc[T]) sample() ([]byte, error) {
+// sample is the document as narc would print it. full has every field filled in,
+// omitempty ones too, so no key can hide by being empty. The other one has one
+// empty element in each list and nothing else: the keys that are always there.
+func (d jsonDoc[T]) sample(full bool) ([]byte, error) {
 	v := reflect.New(reflect.TypeFor[T]()).Elem()
-	if err := fillSample(v, 0); err != nil {
+	doc := v
+	if v.Kind() == reflect.Pointer {
+		v.Set(reflect.New(v.Type().Elem()))
+		doc = v.Elem()
+	}
+	if err := fillSample(doc, full, 0); err != nil {
 		return nil, err
 	}
 	// The stored documents write their own schema.
 	for name, schema := range map[string]string{"baseline": baseline.Schema, "bundle": bundle.Schema} {
 		if d.name == name {
-			v.FieldByName("Schema").SetString(schema)
+			doc.FieldByName("Schema").SetString(schema)
 		}
 	}
 	return d.encode(v.Interface().(T))
 }
 
-func (d jsonDoc[T]) label() string { return d.name }
+func (d jsonDoc[T]) id() (string, int) { return d.name, d.version }
 
 type contractDoc interface {
-	label() string
-	sample() ([]byte, error)
+	id() (name string, version int)
+	sample(full bool) ([]byte, error)
 }
+
+var bundleManifest = jsonDoc[bundle.Manifest]{"bundle", 1}
 
 var contract = []contractDoc{
-	baselineListJSON, capsJSON, compareJSON, conflictsJSON, connsJSON, dbJSON, diffJSON, doctorJSON, driftJSON,
-	logJSON, nicJSON, otJSON, pathJSON, snapshotsJSON, subnetJSON, timelineJSON, whyJSON, storedBaseline, bundleManifest,
+	baselineJSON, baselineListJSON, capsJSON, compareJSON, conflictsJSON, connsJSON, dbJSON, diffJSON, doctorJSON,
+	driftJSON, logJSON, nicJSON, otJSON, pathJSON, snapshotsJSON, subnetJSON, timelineJSON, whyJSON, bundleManifest,
 }
 
-var (
-	storedBaseline = jsonDoc[baseline.Baseline]{"baseline", 1}
-	bundleManifest = jsonDoc[bundle.Manifest]{"bundle", 1}
-)
-
-// TestJSONContract holds every --json document to the keys and types in
-// testdata/json. A key that is gone, or has another type, breaks the scripts
-// that read it and needs a new version number. A new key only needs
+// TestJSONContract holds every --json document to testdata/json. A key that is
+// gone, no longer always there, or of another type breaks the scripts that read
+// it, and so does a value like "warning" that gets another name. That needs a new
+// version number, which is a new file here. A new key only needs
 //
 //	go test ./cmd -run TestJSONContract -update
 //
-// What it can't see is a key that keeps its name and type and changes meaning.
+// What it can't see is a key that keeps all that and changes meaning.
 func TestJSONContract(t *testing.T) {
 	for _, d := range contract {
-		t.Run(d.label(), func(t *testing.T) {
-			got, err := d.sample()
-			if err != nil {
-				t.Fatal(err)
-			}
-			file := filepath.Join("testdata", "json", d.label()+".json")
-			want, err := os.ReadFile(file)
-			if err != nil && !(*update && os.IsNotExist(err)) {
-				t.Fatal(err)
-			}
-			if len(want) > 0 {
-				gone, added := compareShapes(t, want, got)
-				// With a new version number the old keys may go.
-				if len(gone) > 0 && (!*update || schemaOf(want) == schemaOf(got)) {
-					t.Fatalf("this breaks scripts; put the keys back, or raise the document's version in json.go and run with -update:\n  %s",
-						strings.Join(gone, "\n  "))
-				}
-				if len(added) > 0 && !*update {
-					t.Fatalf("new, and not in %s; run with -update:\n  %s", file, strings.Join(added, "\n  "))
-				}
-			}
-			if *update {
-				if err := os.WriteFile(file, got, 0o644); err != nil {
+		name, version := d.id()
+		for kind, full := range map[string]bool{"full": true, "least": false} {
+			t.Run(name+"/"+kind, func(t *testing.T) {
+				got, err := d.sample(full)
+				if err != nil {
 					t.Fatal(err)
 				}
-			} else if string(want) != string(got) {
-				t.Errorf("the keys are the same but %s is not what narc writes now; run with -update and read the diff", file)
-			}
-		})
+				file := filepath.Join("testdata", "json", fmt.Sprintf("%s.%d.%s.json", name, version, kind))
+				want, err := os.ReadFile(file)
+				if err != nil && !(*update && os.IsNotExist(err)) {
+					t.Fatal(err)
+				}
+				if err == nil {
+					gone, added := compareShapes(t, want, got)
+					if len(gone) > 0 {
+						t.Fatalf("this breaks scripts; put it back, or raise the document's version in json.go "+
+							"(and its Schema, if it is stored) and run with -update:\n  %s", strings.Join(gone, "\n  "))
+					}
+					if len(added) > 0 && !*update {
+						t.Fatalf("new, and not in %s; run with -update:\n  %s", file, strings.Join(added, "\n  "))
+					}
+				}
+				if *update {
+					if err := os.WriteFile(file, got, 0o644); err != nil {
+						t.Fatal(err)
+					}
+				}
+			})
+		}
 	}
 }
 
-// Every document in json.go is in the contract, so a new one can't be forgotten.
+// Every document cmd declares is in the contract under a name of its own, and
+// nothing in cmd writes JSON around it.
 func TestEveryJSONDocumentIsInTheContract(t *testing.T) {
-	f, err := parser.ParseFile(token.NewFileSet(), "json.go", nil, 0)
+	known := map[string]bool{}
+	for _, d := range contract {
+		name, _ := d.id()
+		known[name] = true
+	}
+	files, err := filepath.Glob("*.go")
 	if err != nil {
 		t.Fatal(err)
 	}
-	known := map[string]bool{}
-	for _, d := range contract {
-		known[d.label()] = true
+	seen := map[string]bool{}
+	for _, file := range files {
+		if strings.HasSuffix(file, "_test.go") {
+			continue
+		}
+		f, err := parser.ParseFile(token.NewFileSet(), file, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ast.Inspect(f, func(n ast.Node) bool {
+			switch n := n.(type) {
+			case *ast.SelectorExpr:
+				switch call := fmt.Sprintf("%s.%s", n.X, n.Sel); call {
+				case "json.Marshal", "json.MarshalIndent", "json.NewEncoder", "jsonout.Marshal":
+					if file != "json.go" {
+						t.Errorf("%s calls %s: declare a jsonDoc in json.go and write through it", file, call)
+					}
+				}
+			case *ast.CompositeLit:
+				ix, ok := n.Type.(*ast.IndexExpr)
+				if !ok || fmt.Sprint(ix.X) != "jsonDoc" {
+					return true
+				}
+				name := strings.Trim(n.Elts[0].(*ast.BasicLit).Value, `"`)
+				if !known[name] || seen[name] {
+					t.Errorf("%s: %q is declared twice, or is not in the contract list in json_test.go", file, name)
+				}
+				seen[name] = true
+			}
+			return true
+		})
 	}
-	found := 0
-	ast.Inspect(f, func(n ast.Node) bool {
-		lit, ok := n.(*ast.CompositeLit)
-		if !ok {
-			return true
+	if len(seen) != len(contract)-1 { // all but the bundle's manifest
+		t.Errorf("found %d documents in cmd and %d in the contract", len(seen), len(contract)-1)
+	}
+}
+
+// Scripts select on these words, and a sample holds only one of each kind.
+func TestJSONWords(t *testing.T) {
+	severities := `["info","warning","critical"]`
+	for _, tc := range []struct {
+		values any
+		want   string
+	}{
+		{[]doctor.Severity{doctor.Info, doctor.Warning, doctor.Critical}, severities},
+		{[]nic.Severity{nic.Info, nic.Warning, nic.Critical}, severities},
+		{[]conflict.Severity{conflict.Info, conflict.Warning, conflict.Critical}, severities},
+		{[]why.Status{why.OK, why.NA, why.Skipped, why.Unreached, why.Degraded, why.Broken},
+			`["ok","n/a","skipped","unreached","degraded","broken"]`},
+	} {
+		if got, err := json.Marshal(tc.values); err != nil || string(got) != tc.want {
+			t.Errorf("%T: %s, want %s (%v)", tc.values, got, tc.want, err)
 		}
-		ix, ok := lit.Type.(*ast.IndexExpr)
-		if !ok || fmt.Sprint(ix.X) != "jsonDoc" {
-			return true
-		}
-		found++
-		if name := strings.Trim(lit.Elts[0].(*ast.BasicLit).Value, `"`); !known[name] {
-			t.Errorf("%q is not in the contract list in json_test.go", name)
-		}
-		return true
-	})
-	if found == 0 {
-		t.Error("no documents found in json.go: this test looks in the wrong place")
 	}
 }
 
 func TestShapesTellABreakFromAnAddition(t *testing.T) {
-	old := `{"a": 1, "list": [{"x": "s"}]}`
-	for _, tc := range []struct{ now, gone, added string }{
-		{`{"a": 2, "list": [{"x": "t"}]}`, "", ""},
-		{`{"a": 1, "list": [{"x": "s", "y": true}]}`, "", ".list[].y bool"},
-		{`{"a": 1, "list": [{}]}`, ".list[].x string", ""},
-		{`{"a": "1", "list": [{"x": "s"}]}`, ".a number", ".a string"},
+	old := `{"a": 1, "at": "2026-01-02T03:04:05Z", "list": [{"x": "warning"}]}`
+	for _, tc := range []struct{ name, now, gone, added string }{
+		{"same", old, "", ""},
+		{"a new key", `{"a": 1, "at": "2026-01-02T03:04:05Z", "list": [{"x": "warning", "y": true}]}`, "", ".list[].y bool"},
+		{"a key gone", `{"a": 1, "at": "2026-01-02T03:04:05Z", "list": [{}]}`, `.list[].x "warning"`, ""},
+		{"a fraction", `{"a": 1.5, "at": "2026-01-02T03:04:05Z", "list": [{"x": "warning"}]}`, ".a integer", ".a fraction"},
+		{"null", `{"a": null, "at": "2026-01-02T03:04:05Z", "list": [{"x": "warning"}]}`, ".a integer", ".a null"},
+		{"a time as text", `{"a": 1, "at": "text", "list": [{"x": "warning"}]}`, ".at time", `.at "text"`},
+		{"another word", `{"a": 1, "at": "2026-01-02T03:04:05Z", "list": [{"x": "warn"}]}`, `.list[].x "warning"`, `.list[].x "warn"`},
 	} {
 		gone, added := compareShapes(t, []byte(old), []byte(tc.now))
 		if strings.Join(gone, ",") != tc.gone || strings.Join(added, ",") != tc.added {
-			t.Errorf("%s: gone %q, added %q", tc.now, gone, added)
+			t.Errorf("%s: gone %q, added %q", tc.name, gone, added)
 		}
 	}
 }
@@ -145,65 +195,69 @@ func TestShapesTellABreakFromAnAddition(t *testing.T) {
 func compareShapes(t *testing.T, want, got []byte) (gone, added []string) {
 	t.Helper()
 	shape := func(b []byte) map[string]bool {
+		dec := json.NewDecoder(bytes.NewReader(b))
+		dec.UseNumber()
 		var v any
-		if err := json.Unmarshal(b, &v); err != nil {
+		if err := dec.Decode(&v); err != nil {
 			t.Fatal(err)
 		}
 		out := map[string]bool{}
 		walkShape("", v, out)
 		return out
 	}
+	missing := func(from, in map[string]bool) (out []string) {
+		for _, k := range slices.Sorted(maps.Keys(from)) {
+			if !in[k] {
+				out = append(out, k)
+			}
+		}
+		return out
+	}
 	w, g := shape(want), shape(got)
-	for _, k := range slices.Sorted(maps.Keys(w)) {
-		if !g[k] {
-			gone = append(gone, k)
-		}
-	}
-	for _, k := range slices.Sorted(maps.Keys(g)) {
-		if !w[k] {
-			added = append(added, k)
-		}
-	}
-	return gone, added
+	return missing(w, g), missing(g, w)
 }
 
 func walkShape(at string, v any, out map[string]bool) {
+	kind := "null"
 	switch v := v.(type) {
 	case map[string]any:
-		out[at+" object"] = true
+		kind = "object"
 		for k, e := range v {
 			walkShape(at+"."+k, e, out)
 		}
 	case []any:
-		out[at+" list"] = true
+		kind = "list"
 		for _, e := range v {
 			walkShape(at+"[]", e, out)
 		}
 	case string:
-		out[at+" string"] = true
-	case float64:
-		out[at+" number"] = true
+		kind = strconv.Quote(v)
+		if _, err := time.Parse(time.RFC3339, v); err == nil {
+			kind = "time"
+		}
+	case json.Number:
+		kind = "integer"
+		if strings.Contains(v.String(), ".") {
+			kind = "fraction"
+		}
 	case bool:
-		out[at+" bool"] = true
-	default:
-		out[at+" null"] = true
+		kind = "bool"
 	}
+	out[at+" "+kind] = true
 }
 
-func schemaOf(b []byte) string {
-	var v struct {
-		Schema string `json:"schema"`
-	}
-	_ = json.Unmarshal(b, &v) // a bare array has none, and so no version to raise
-	return v.Schema
-}
-
-func fillSample(v reflect.Value, depth int) error {
+func fillSample(v reflect.Value, full bool, depth int) error {
 	if depth > 12 {
 		return fmt.Errorf("%s is nested in itself: teach fillSample to stop", v.Type())
 	}
 	if v.Type() == reflect.TypeFor[time.Time]() {
+		if !full {
+			return nil
+		}
 		v.Set(reflect.ValueOf(time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)))
+		return nil
+	}
+	if !full && !slices.Contains([]reflect.Kind{reflect.Struct, reflect.Slice}, v.Kind()) {
 		return nil
 	}
 	switch v.Kind() {
@@ -219,22 +273,22 @@ func fillSample(v reflect.Value, depth int) error {
 		v.SetFloat(1.5)
 	case reflect.Pointer:
 		v.Set(reflect.New(v.Type().Elem()))
-		return fillSample(v.Elem(), depth+1)
+		return fillSample(v.Elem(), full, depth+1)
 	case reflect.Slice:
 		v.Set(reflect.MakeSlice(v.Type(), 1, 1))
-		return fillSample(v.Index(0), depth+1)
+		return fillSample(v.Index(0), full, depth+1)
 	case reflect.Array:
 		for i := range v.Len() {
-			if err := fillSample(v.Index(i), depth+1); err != nil {
+			if err := fillSample(v.Index(i), full, depth+1); err != nil {
 				return err
 			}
 		}
 	case reflect.Map:
 		k, e := reflect.New(v.Type().Key()).Elem(), reflect.New(v.Type().Elem()).Elem()
-		if err := fillSample(k, depth+1); err != nil {
+		if err := fillSample(k, full, depth+1); err != nil {
 			return err
 		}
-		if err := fillSample(e, depth+1); err != nil {
+		if err := fillSample(e, full, depth+1); err != nil {
 			return err
 		}
 		v.Set(reflect.MakeMap(v.Type()))
@@ -245,7 +299,10 @@ func fillSample(v reflect.Value, depth int) error {
 			if !f.IsExported() || f.Tag.Get("json") == "-" {
 				continue
 			}
-			if err := fillSample(v.Field(i), depth+1); err != nil {
+			if f.Type.Kind() == reflect.Slice && strings.Contains(f.Tag.Get("json"), "omitempty") {
+				return fmt.Errorf("%s is a list that is left out when empty, and jq '.x[]' fails on that: drop omitempty", f.Name)
+			}
+			if err := fillSample(v.Field(i), full, depth+1); err != nil {
 				return fmt.Errorf("%s: %w", f.Name, err)
 			}
 		}

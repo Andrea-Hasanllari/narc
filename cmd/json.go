@@ -22,8 +22,8 @@ import (
 )
 
 // jsonDoc is one document narc prints as --json: its name, its version and,
-// through T, the type it is made from. Every report leaves narc through one of
-// these, and they hold the output to three promises a script can rely on:
+// through T, the type it is made from. Every --json report leaves narc through one
+// of these (the files in a bundle do not), and they hold the output to three promises a script can rely on:
 //
 //  1. An array is always an array. A list with nothing in it is `[]`, never
 //     `null` and never a missing key, so `jq '.findings[]'` works on a healthy
@@ -36,13 +36,14 @@ import (
 //     keys does not bump it.
 //  3. Two-space indentation and a trailing newline.
 //
-// Commands whose output is a bare array (subnet, ot, timeline) keep that shape
+// Commands whose output is a bare array (subnet, ot, timeline, log, baseline
+// list) keep that shape
 // — wrapping them would break every existing `jq '.[]'` — so they carry no
 // schema key. Stored documents that already have their own (baseline, bundle)
 // keep theirs.
 //
 // The second promise is held by TestJSONContract, which compares every document
-// below with its file in testdata/json.
+// below with its files in testdata/json.
 type jsonDoc[T any] struct {
 	name    string
 	version int

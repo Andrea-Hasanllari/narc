@@ -1,0 +1,26 @@
+{
+  "schema": "narc.why/1",
+  "target": "",
+  "host": "",
+  "addresses": [
+    ""
+  ],
+  "started_at": "0001-01-01T00:00:00Z",
+  "elapsed_ns": 0,
+  "layers": [
+    {
+      "name": "",
+      "status": "ok",
+      "extra": [
+        {
+          "severity": "info",
+          "area": "",
+          "title": "",
+          "remedy": ""
+        }
+      ]
+    }
+  ],
+  "culprit": "",
+  "verdict": ""
+}

@@ -1,0 +1,18 @@
+{
+  "schema": "narc.diff/1",
+  "cidr": "",
+  "from": "0001-01-01T00:00:00Z",
+  "to": "0001-01-01T00:00:00Z",
+  "new": 0,
+  "gone": 0,
+  "changed": 0,
+  "deltas": [
+    {
+      "ip": "",
+      "change": "",
+      "lines": [
+        ""
+      ]
+    }
+  ]
+}
