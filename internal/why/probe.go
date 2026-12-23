@@ -947,12 +947,17 @@ func (w *walk) probeDep(ctx context.Context, ip string, det *hostdetail.Report) 
 	// this wrong would be the worst class of bug this command can have: a
 	// confident, precise, wrong answer. The port is checked as well as the host,
 	// because two engines on one box is normal.
-	if haveDSN && !sameHost(dsnH, w.target.Host, ip) {
+	if !haveDSN {
+		l.Status = Skipped
+		l.Detail = "can't tell which server $NARC_DSN points at, so narc won't report its health as this one's"
+		return l
+	}
+	if !sameHost(dsnH, w.target.Host, ip) {
 		l.Status = Skipped
 		l.Detail = fmt.Sprintf("$NARC_DSN points at %s, not %s — narc won't report another server's health here", dsnH, w.target.Host)
 		return l
 	}
-	if haveDSN && dsnP != 0 && dsnP != w.port {
+	if dsnP != 0 && dsnP != w.port {
 		l.Status = Skipped
 		l.Detail = fmt.Sprintf("$NARC_DSN points at port %d, not %d — same host, different server", dsnP, w.port)
 		return l
@@ -1161,7 +1166,21 @@ func databaseEngine(port int, det *hostdetail.Report) (db.Engine, bool) {
 
 // dsnHostPort is db.ServerAddr: `narc db` names the server it couldn't reach
 // with the same parser the target-mismatch guard uses.
-func dsnHostPort(dsn string) (host string, port int, ok bool) { return db.ServerAddr(dsn) }
+func dsnHostPort(dsn string) (host string, port int, ok bool) {
+	host, port, ok = db.ServerAddr(dsn)
+	if ok && port == 0 {
+		// The driver will use the default, so that is the server it means.
+		switch db.EngineFromDSN(dsn) {
+		case "mysql", "mariadb":
+			port = 3306
+		case "sqlserver", "mssql":
+			if !strings.Contains(host, `\\`) { // a named instance has a port of its own
+				port = 1433
+			}
+		}
+	}
+	return host, port, ok
+}
 
 // sameHost is deliberately generous: a DSN saying "localhost" while the target
 // was typed as "127.0.0.1" is the same server, and refusing that would make the
@@ -1173,19 +1192,25 @@ func sameHost(dsnHost, targetHost, targetIP string) bool {
 		return true
 	}
 	loopback := func(s string) bool {
-		if s == "localhost" {
+		if s == "localhost" || strings.HasPrefix(s, "/") { // a Unix socket
+
 			return true
 		}
 		ip := net.ParseIP(s)
-		return ip != nil && ip.IsLoopback()
+		return ip != nil && (ip.Equal(net.IPv4(127, 0, 0, 1)) || ip.Equal(net.IPv6loopback))
 	}
 	if loopback(d) && (loopback(t) || loopback(norm(targetIP))) {
 		return true
 	}
-	// A short name against its own FQDN, in either direction.
-	dShort, _, _ := strings.Cut(d, ".")
-	tShort, _, _ := strings.Cut(t, ".")
-	return dShort != "" && dShort == tShort
+	// A short name against its own FQDN, in either direction. Two full names, or
+	// two addresses, that only begin alike are two servers: 10.0.0.5 and
+	// 10.9.9.9 passed as one (F112).
+	if net.ParseIP(d) != nil || net.ParseIP(t) != nil {
+		return false
+	}
+	dShort, _, dFull := strings.Cut(d, ".")
+	tShort, _, tFull := strings.Cut(t, ".")
+	return dShort != "" && dShort == tShort && dFull != tFull
 }
 
 // ---- SELF ------------------------------------------------------------------

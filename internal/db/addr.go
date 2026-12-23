@@ -4,6 +4,8 @@ import (
 	"net"
 	"strconv"
 	"strings"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // ServerAddr pulls the server address out of any of the three DSN grammars narc
@@ -11,8 +13,12 @@ import (
 // password is never touched, only skipped past.
 //
 // port is 0 when the DSN relies on the engine default; callers treat that as
-// "unknown", not as a mismatch.
+// "unknown", not as a mismatch. host is a path for a PostgreSQL Unix socket. ok
+// is false when the DSN doesn't say, or names several servers.
 func ServerAddr(dsn string) (host string, port int, ok bool) {
+	if host, port, ok, sure := postgresAddr(dsn); sure {
+		return host, port, ok
+	}
 	split := func(hostport string) (string, int, bool) {
 		hostport = strings.TrimSpace(hostport)
 		if hostport == "" {
@@ -72,6 +78,30 @@ func ServerAddr(dsn string) (host string, port int, ok bool) {
 		return kvHost, kvPort, true
 	}
 	return "", 0, false
+}
+
+// postgresAddr asks the driver, because a PostgreSQL DSN has more than one
+// place for the host: "postgres:///app?host=db2" and "postgres://db1/app?host=db2"
+// both go to db2, and reading the part before the slash gave db1, or nothing
+// (F112). sure is false for a DSN that isn't PostgreSQL's.
+func postgresAddr(dsn string) (host string, port int, ok, sure bool) {
+	scheme, _, isURL := strings.Cut(dsn, "://")
+	switch {
+	case isURL && scheme != "postgres" && scheme != "postgresql":
+		return "", 0, false, false
+	case !isURL && !strings.Contains(dsn, "host=") && !strings.Contains(dsn, "dbname="):
+		return "", 0, false, false
+	}
+	cfg, err := pgx.ParseConfig(dsn)
+	if err != nil {
+		return "", 0, false, false
+	}
+	for _, f := range cfg.Fallbacks { // also the same server without TLS
+		if f.Host != cfg.Host || f.Port != cfg.Port {
+			return "", 0, false, true
+		}
+	}
+	return cfg.Host, int(cfg.Port), cfg.Host != "", true
 }
 
 // EngineFromDSN reads the engine off a connection string's scheme or grammar,

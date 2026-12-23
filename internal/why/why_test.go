@@ -326,7 +326,7 @@ func TestDSNHostPort(t *testing.T) {
 		wantOK   bool
 	}{
 		{name: "url", dsn: "postgres://user:pass@db-prod:5432/app?sslmode=require", wantHost: "db-prod", wantPort: 5432, wantOK: true},
-		{name: "url without port", dsn: "postgres://user:pass@db-prod/app", wantHost: "db-prod", wantOK: true},
+		{name: "url without port", dsn: "postgres://user:pass@db-prod/app", wantHost: "db-prod", wantPort: 5432, wantOK: true},
 		// A password containing '@' must not be mistaken for the host separator.
 		{name: "password with an at-sign", dsn: "postgres://user:p@ss@db-prod:5432/app", wantHost: "db-prod", wantPort: 5432, wantOK: true},
 		{name: "mysql native", dsn: "user:pass@tcp(mysql-1:3306)/app", wantHost: "mysql-1", wantPort: 3306, wantOK: true},
@@ -334,6 +334,10 @@ func TestDSNHostPort(t *testing.T) {
 		{name: "mssql host,port", dsn: "server=sqlbox,1433;user id=sa", wantHost: "sqlbox", wantPort: 1433, wantOK: true},
 		{name: "libpq keyvalue", dsn: "host=pg1 port=5432 user=narc", wantHost: "pg1", wantPort: 5432, wantOK: true},
 		{name: "ipv6 url", dsn: "postgres://user@[::1]:5432/app", wantHost: "::1", wantPort: 5432, wantOK: true},
+		{name: "postgres host in the query", dsn: "postgres:///app?host=pg2", wantHost: "pg2", wantPort: 5432, wantOK: true},
+		{name: "postgres host overridden", dsn: "postgres://u:p@pg1/app?host=pg2&port=6432", wantHost: "pg2", wantPort: 6432, wantOK: true},
+		{name: "postgres with two servers", dsn: "postgres://pg1,pg2/app", wantOK: false},
+		{name: "mysql url without port", dsn: "mysql://u:p@my1/app", wantHost: "my1", wantPort: 3306, wantOK: true},
 		{name: "nonsense", dsn: "not-a-dsn", wantOK: false},
 		{name: "empty", dsn: "", wantOK: false},
 	}
@@ -369,6 +373,11 @@ func TestSameHost(t *testing.T) {
 		{"db-replica", "db-prod", "10.0.0.5", false},      // a different server
 		{"10.0.0.6", "db-prod", "10.0.0.5", false},        //
 		{"localhost", "db-prod", "10.0.0.5", false},       //
+		{"10.0.0.5", "10.9.9.9", "10.9.9.9", false},       // F112: alike up to the first dot
+		{"db.one.example", "db.two.example", "192.0.2.9", false},
+		{"10", "10.9.9.9", "10.9.9.9", false},
+		{"127.9.9.9", "localhost", "127.0.0.1", false},
+		{"/var/run/postgresql", "localhost", "127.0.0.1", true},
 	}
 	for _, tc := range tests {
 		got := sameHost(tc.dsnHost, tc.target, tc.targetIP)

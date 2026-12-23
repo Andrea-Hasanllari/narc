@@ -177,6 +177,10 @@ from source before it.
 - **A receiver that doesn't say what it has replayed is no longer judged by it.** A healthy
   `pg_receivewal` was flagged as lagging. Its lag is now what it has not received yet,
   and whether it saved or applied the rest is listed under "not checked".
+- **`narc why` no longer reports another database's health as the target's.** `$NARC_DSN`
+  was matched on the first part of the name, so 10.0.0.5 passed for 10.9.9.9, and
+  db.one.example for db.two.example. A host in the DSN's `?host=` was not seen at all.
+  When narc can't tell which server the DSN means, the DEP row is skipped.
 - **A peer that vanished is told from one that is slow.** `narc conns` read unanswered
   keepalive probes as "the peer's buffer is full, not the network". Such a connection is
   now `dead-peer`, and `doctor` counts it. A full buffer, `zero-window`, was missed as
