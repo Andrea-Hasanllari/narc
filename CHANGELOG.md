@@ -130,6 +130,8 @@ may still change; anything that would break a script is called out explicitly.
   now quotes the server's error. **Can break a script:** it exits 1 there.
 - **MySQL's own replication threads are no longer "long-running queries".** Every healthy
   replica was flagged, exit 1, a minute after it had caught up.
+- **`limits` in a baseline and `unchecked` in `drift` and `compare` are always in the
+  JSON**, as `[]` when there is nothing to list.
 - **A receiver that doesn't say what it has replayed is no longer judged by it.** A healthy
   `pg_receivewal` was flagged as lagging. Its lag is now what it has not received yet,
   and whether it saved or applied the rest is listed under "not checked".

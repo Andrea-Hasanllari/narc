@@ -110,7 +110,7 @@ type Baseline struct {
 	// posture has fewer facts than a local one (no pid, no systemd unit), and
 	// that has to travel with the data rather than be rediscovered by whoever
 	// compares it later.
-	Limits []string `json:"limits,omitempty"`
+	Limits []string `json:"limits"`
 }
 
 // Kind classifies a difference.
@@ -147,7 +147,7 @@ type Report struct {
 	// Unchecked lists comparisons narc could not make, so a short list of
 	// changes never reads as "nothing drifted" when it means "narc only looked
 	// at half of it".
-	Unchecked []string `json:"unchecked,omitempty"`
+	Unchecked []string `json:"unchecked"`
 }
 
 // Capture reads the current posture into a Baseline. The sweep is only included
