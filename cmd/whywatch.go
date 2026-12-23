@@ -11,7 +11,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/Andrea-Hasanllari/narc/internal/jsonout"
 	"github.com/Andrea-Hasanllari/narc/internal/why"
 )
 
@@ -162,7 +161,7 @@ func runHook(ctx context.Context, w watchSpec, rep, prev *why.Report) {
 		"NARC_WHY_EXIT="+strconv.Itoa(rep.ExitCode()),
 		"NARC_WHY_PREVIOUS_EXIT="+strconv.Itoa(prev.ExitCode()),
 	)
-	if b, err := jsonout.Marshal(rep); err == nil {
+	if b, err := whyJSON.encode(rep); err == nil {
 		c.Stdin = bytes.NewReader(b)
 	}
 	// stdout stays the watch's own when it is JSON; the hook writes to stderr then.

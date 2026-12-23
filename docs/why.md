@@ -162,7 +162,8 @@ narc why db-prod:5432 --every 1m --json >> why.jsonl       # one report per chan
 
 `--exec` runs through `/bin/sh` on each change (not on the first walk), with
 `NARC_WHY_TARGET`, `_ANSWER`, `_PREVIOUS`, `_CULPRIT`, `_VERDICT`, `_EXIT` and
-`_PREVIOUS_EXIT` set and the new report as JSON on stdin. Nothing from the
+`_PREVIOUS_EXIT` set and the new report on stdin, the same
+document `--json` prints. Nothing from the
 report is put into the command line. A hook is killed after a minute (or the
 interval, if longer). Interrupted, the watch exits with the last answer's status.
 
