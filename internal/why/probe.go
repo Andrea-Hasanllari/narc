@@ -994,11 +994,13 @@ func (w *walk) probeDep(ctx context.Context, ip string, det *hostdetail.Report) 
 				l.Detail = "connected; not checked: " + g.String()
 			}
 		}
+		l.Extra = gapNotes(rep, false)
 		return l
 	}
 	if len(rep.Flags) == 0 {
 		l.Status = OK
 		l.Detail = fmt.Sprintf("%s, %d sessions, no blocking", rep.Server, len(rep.Sessions))
+		l.Extra = gapNotes(rep, true)
 		return l
 	}
 
@@ -1020,6 +1022,7 @@ func (w *walk) probeDep(ctx context.Context, ip string, det *hostdetail.Report) 
 	if l.Finding == nil && len(l.Extra) > 0 {
 		l.Finding, l.Extra = &l.Extra[0], l.Extra[1:]
 	}
+	l.Extra = append(l.Extra, gapNotes(rep, true)...)
 	// Name the root of the lock graph outright — that's the line worth copying
 	// out of the report, and it's the whole point of walking to this layer.
 	if root, holding, cyclic := rootBlocker(rep.Blocking); root != 0 && l.Finding != nil {
@@ -1039,6 +1042,24 @@ func (w *walk) probeDep(ctx context.Context, ip string, det *hostdetail.Report) 
 		}
 	}
 	return l
+}
+
+// gapNotes lists what the database would not or could not tell, so that a layer
+// that looks fine does not pass over it: a standby cut off from its primary was
+// just "no blocking" here (F96). blind includes the hidden sessions.
+func gapNotes(rep *db.Report, blind bool) []doctor.Finding {
+	var out []doctor.Finding
+	for _, g := range rep.NotChecked {
+		if g.Blind && !blind {
+			continue
+		}
+		fix := g.Fix
+		if fix == "" {
+			fix = "see the whole report: narc db " + string(rep.Engine)
+		}
+		out = append(out, doctor.NewFinding(doctor.Info, "database", "not checked: "+g.What+" ("+g.Why+")", fix))
+	}
+	return out
 }
 
 // rootBlocker finds the session at the head of the lock graph and how many

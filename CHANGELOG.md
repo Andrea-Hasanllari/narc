@@ -128,6 +128,9 @@ may still change; anything that would break a script is called out explicitly.
 - **MySQL replication that has stopped is flagged.** The server gives no lag for a replica
   that stands still, so one stopped by an error read "no red flags", exit 0. `narc db`
   now quotes the server's error. **Can break a script:** it exits 1 there.
+- **`narc why` says what it could not check in a database.** It did so only when sessions
+  were hidden, so a standby cut off from its primary was "no blocking" and nothing more.
+  `doctor` no longer calls such a database healthy.
 - **A replica's name can no longer make a finding critical.** `doctor` and `why` looked for
   the word "blocking" in the text, so a lagging replica called `nonblocking-1` was
   CRITICAL. Replication findings also have a remedy of their own, where they said to

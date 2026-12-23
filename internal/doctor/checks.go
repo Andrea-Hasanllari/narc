@@ -486,6 +486,10 @@ func checkDatabase(ctx context.Context, r *Report, opts Options) {
 	if len(rep.Flags) == 0 && rep.Blind() {
 		return // the gap is the answer
 	}
+	if len(rep.Flags) == 0 && len(rep.NotChecked) > 0 {
+		r.ok("%s %s: no blocking, no idle transactions — but not everything was checked", engine, rep.Server)
+		return
+	}
 	if len(rep.Flags) == 0 {
 		r.ok("%s %s healthy — no blocking, no idle transactions", engine, rep.Server)
 		return
