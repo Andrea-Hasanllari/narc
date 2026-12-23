@@ -112,6 +112,10 @@ from source before it.
   server errors as they came, escape sequences included, so any user of the database
   could retitle the window or repaint lines during an incident. Control characters
   and text-reordering marks are now removed, on screen and in `--json`.
+- **A password in a URL is not printed.** `narc why postgres://user:password@host/db`
+  showed it, in `--json` too, and then said the name does not resolve. User and password
+  are now dropped. A database URL that can't be read, because of a `/` or a bare `%` in
+  the password, is refused without quoting it, in `narc db` and `doctor`.
 
 ### Fixed
 

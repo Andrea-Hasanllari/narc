@@ -193,6 +193,12 @@ func ParseTarget(s string) (Target, error) {
 	// Strip a scheme so `narc why https://host` does something sensible rather
 	// than treating "https" as the hostname.
 	var reqPath string
+	// With an "@" there may be a password in what was typed, and then no error
+	// may quote it.
+	quoted := fmt.Sprintf(" in %q", s)
+	if strings.Contains(s, "@") {
+		quoted = ""
+	}
 	if scheme, rest, ok := strings.Cut(s, "://"); ok {
 		s = rest
 		if i := strings.IndexAny(s, "/?#"); i >= 0 {
@@ -203,8 +209,13 @@ func ParseTarget(s string) (Target, error) {
 			}
 		}
 		if l := strings.ToLower(scheme); l != "http" && l != "https" {
+			if strings.Contains(reqPath, "@") && !strings.Contains(s, "@") {
+				// "user:pa/ss@host": cut at the slash, "user" would be the host.
+				return Target{}, fmt.Errorf("can't tell the password from the host in this URL — leave them out: %s://<host>", scheme)
+			}
 			reqPath = "" // a database name or the like, not something to GET
 		}
+		s = withoutUser(s)
 		if _, _, err := net.SplitHostPort(s); err != nil {
 			// No port in the URL: the scheme's own. Trimming the brackets
 			// first keeps https://[::1] from becoming "[[::1]]:443".
@@ -214,6 +225,8 @@ func ParseTarget(s string) (Target, error) {
 		}
 	}
 
+	s = withoutUser(s)
+
 	host, portStr, err := net.SplitHostPort(s)
 	if err != nil {
 		// No port, or an unbracketed IPv6 literal — both land here.
@@ -222,17 +235,30 @@ func ParseTarget(s string) (Target, error) {
 			return Target{Host: host, IsAddr: true}, nil
 		}
 		if strings.ContainsAny(host, " /\\") {
+			if quoted == "" {
+				return Target{}, fmt.Errorf("that doesn't look like a host or host:port")
+			}
 			return Target{}, fmt.Errorf("%q doesn't look like a host or host:port", s)
 		}
 		return Target{Host: host}, nil
 	}
 	port, err := strconv.Atoi(portStr)
 	if err != nil || port < 1 || port > 65535 {
-		return Target{}, fmt.Errorf("invalid port %q in %q", portStr, s)
+		if quoted == "" {
+			return Target{}, fmt.Errorf("the port is not a number from 1 to 65535")
+		}
+		return Target{}, fmt.Errorf("invalid port %q%s", portStr, quoted)
 	}
 	t := Target{Host: host, Port: port, Path: reqPath}
 	t.IsAddr = net.ParseIP(host) != nil
 	return t, nil
+}
+
+// withoutUser drops "user:password@". Which layer broke doesn't depend on who
+// logs in, and the target is printed, stored and handed to other commands. The
+// last "@" ends it: a password can hold one too.
+func withoutUser(s string) string {
+	return s[strings.LastIndex(s, "@")+1:]
 }
 
 // schemePorts lets a pasted URL work without the user editing it into host:port.

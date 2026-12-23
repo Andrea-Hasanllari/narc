@@ -1,6 +1,7 @@
 package db
 
 import (
+	"errors"
 	"net/url"
 	"strconv"
 	"strings"
@@ -82,6 +83,30 @@ func rawURLPassword(conn string) string {
 		return "" // user with no password
 	}
 	return pass
+}
+
+// errBadURL quotes nothing. What does not parse can't be split into the part
+// that is secret and the part that isn't, and the parser's own words hold pieces
+// of the password too: with "a/b", it is `invalid port ":a"`.
+var errBadURL = errors.New("the connection URL can't be read (it is not shown, because it may hold a password) — " +
+	"in a user name or password, write % as %25, / as %2F, # as %23, ? as %3F, @ as %40 and [ as %5B")
+
+// checkURL refuses a URL whose user name and password can't be told from the
+// rest, before a driver sees it and quotes it (F102).
+func checkURL(conn string) error {
+	if !strings.Contains(conn, "://") {
+		return nil
+	}
+	u, err := url.Parse(conn)
+	if err != nil {
+		return errBadURL
+	}
+	// "scheme://root:12/rest@host/db" parses: as host root, port 12.
+	beforeParams, _, _ := strings.Cut(u.RawQuery, "=")
+	if u.User == nil && strings.Contains(u.Path+u.Fragment+beforeParams, "@") {
+		return errBadURL
+	}
+	return nil
 }
 
 // Redact returns conn with every secret masked — safe to print, log, or paste

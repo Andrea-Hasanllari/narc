@@ -176,6 +176,9 @@ func Open(ctx context.Context, engine Engine, conn string, opts Options) (Collec
 }
 
 func open(ctx context.Context, engine Engine, conn string, opts Options) (Collector, error) {
+	if err := checkURL(conn); err != nil {
+		return nil, err
+	}
 	switch engine {
 	case Postgres:
 		return openPostgres(ctx, conn, opts)

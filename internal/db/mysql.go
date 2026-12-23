@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"net"
 	"net/url"
 	"strconv"
 	"strings"
@@ -64,14 +65,14 @@ func mysqlDSN(conn string) (dsn, addr string, err error) {
 	if strings.Contains(conn, "://") {
 		u, err := url.Parse(conn)
 		if err != nil {
-			return "", "", fmt.Errorf("mysql url: %w", err)
+			return "", "", errBadURL
 		}
 		host := u.Hostname()
 		port := u.Port()
 		if port == "" {
 			port = "3306"
 		}
-		addr = host + ":" + port
+		addr = net.JoinHostPort(host, port)
 		cred := u.User.Username()
 		if pass, ok := u.User.Password(); ok {
 			cred += ":" + pass
@@ -85,7 +86,7 @@ func mysqlDSN(conn string) (dsn, addr string, err error) {
 	}
 	cfg, err := mysql.ParseDSN(conn)
 	if err != nil {
-		return "", "", fmt.Errorf("mysql dsn: %w", err)
+		return "", "", scrub(conn, fmt.Errorf("mysql dsn: %w", err))
 	}
 	return conn, cfg.Addr, nil
 }

@@ -1,6 +1,7 @@
 package db
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -90,6 +91,33 @@ func TestScrubRewritesDriverErrorText(t *testing.T) {
 	}
 	if !strings.Contains(got.Error(), "timeout") {
 		t.Errorf("scrub lost the actual cause: %v", got)
+	}
+}
+
+// A password with a character that means something in a URL breaks the parsing,
+// and a parser quotes what it could not read (F102).
+func TestOpenNeverPrintsAPasswordItCannotParse(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel() // nothing is dialled
+	for engine, scheme := range map[Engine]string{Postgres: "postgres", MySQL: "mysql", MSSQL: "sqlserver"} {
+		for _, pass := range []string{"zq%ssx", "zq/ssx", "zq#ssx", "zq?ssx", "zq[ssx", "zq@ssx", "12/ssx", "12?ssx", "12#ssx"} {
+			_, err := Open(ctx, engine, scheme+"://root:"+pass+"@127.0.0.1:1/db", Options{})
+			if err == nil {
+				t.Fatalf("%s %s: opened without a server", engine, pass)
+			}
+			for _, piece := range []string{"zq", "ssx", ":12"} {
+				if strings.Contains(err.Error(), piece) {
+					t.Errorf("%s %s: the error holds %q: %v", engine, pass, piece, err)
+				}
+			}
+		}
+	}
+}
+
+func TestMySQLURLKeepsAnIPv6Host(t *testing.T) {
+	_, addr, err := mysqlDSN("mysql://root:x@[::1]:3307/db")
+	if err != nil || addr != "[::1]:3307" {
+		t.Errorf("addr = %q, %v, want [::1]:3307", addr, err)
 	}
 }
 

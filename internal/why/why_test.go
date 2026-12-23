@@ -36,6 +36,14 @@ func TestParseTarget(t *testing.T) {
 		// An unknown scheme leaves the port unset rather than guessing.
 		{in: "gopher://host", wantHost: "host"},
 
+		// Who logs in is not part of where it is (F102).
+		{in: "postgres://app:s3cret@db-prod:5433/app", wantHost: "db-prod", wantPort: 5433},
+		{in: "postgres://app:s3@cret@db-prod/app?x=a@b", wantHost: "db-prod", wantPort: 5432},
+		{in: "https://bob:s3cret@api.internal/", wantHost: "api.internal", wantPort: 443},
+		{in: "https://api.internal/@bob", wantHost: "api.internal", wantPort: 443},
+		{in: "mysql://root:s3cret@[::1]/db", wantHost: "::1", wantPort: 3306, wantAddr: true},
+		{in: "root@10.0.0.5", wantHost: "10.0.0.5", wantAddr: true},
+
 		{in: "", wantErr: true},
 		{in: "host:0", wantErr: true},
 		{in: "host:70000", wantErr: true},
@@ -59,6 +67,25 @@ func TestParseTarget(t *testing.T) {
 					tc.in, got, tc.wantHost, tc.wantPort, tc.wantAddr)
 			}
 		})
+	}
+}
+
+// An error about a pasted URL is printed, and mailed by cron (F102).
+func TestParseTargetErrorsKeepThePassword(t *testing.T) {
+	for _, in := range []string{
+		"postgres://app:s3/cret@db:5432/app", "postgres://app:s3#cret@db/app", "mysql://root:12/cret@db/app",
+		"https://bob:s3cret@db:cret/", "bob:s3cret@db:99999", "bob:s3cret@some host",
+	} {
+		_, err := ParseTarget(in)
+		if err == nil {
+			t.Errorf("ParseTarget(%q) should be refused", in)
+			continue
+		}
+		for _, secret := range []string{"s3", "cret", "12"} {
+			if strings.Contains(err.Error(), secret) {
+				t.Errorf("ParseTarget(%q): the error holds a piece of the password: %v", in, err)
+			}
+		}
 	}
 }
 
