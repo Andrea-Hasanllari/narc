@@ -412,6 +412,11 @@ func verdict(r *Report) (culprit, sentence string) {
 			r.Target, strings.Join(degraded, " and "))
 	}
 	if r.undecided() {
+		for _, l := range r.Layers {
+			if l.Status == Skipped && l.Verdict != "" {
+				return "", l.Verdict
+			}
+		}
 		why := "nothing here is a sign of a fault, or of health"
 		if r.failed {
 			why = "narc failed internally, so please report this: https://github.com/Andrea-Hasanllari/narc/issues"

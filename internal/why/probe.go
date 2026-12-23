@@ -394,6 +394,7 @@ func (w *walk) probeDNS(ctx context.Context) (string, bool) {
 
 	cctx, cancel := context.WithTimeout(ctx, LookupTime)
 	defer cancel()
+	servers := w.askServersIfSlow(cctx, ctx)
 	t0 := time.Now()
 	addrs, err := net.DefaultResolver.LookupHost(cctx, w.target.Host)
 	w.dnsTime = time.Since(t0)
@@ -405,6 +406,13 @@ func (w *walk) probeDNS(ctx context.Context) (string, bool) {
 		if local := scan.CanSend(); local != nil {
 			w.add(Layer{Name: LayerDNS, Subject: w.target.Host, Status: Skipped,
 				Detail: fmt.Sprintf("not looked up: %s", noMeans(local))})
+			return "", false
+		}
+	}
+	if err != nil && cctx.Err() != nil {
+		// narc stopped it. The servers are what can tell a dead DNS from a slow one.
+		if s := <-servers; len(s.all) == 0 || len(s.silent) < len(s.all) {
+			w.add(unfinishedLookup(w.target.Host, s))
 			return "", false
 		}
 	}
@@ -429,6 +437,40 @@ const LookupTime = 8 * time.Second
 // slowLookup is longer than any lookup that a DNS server answered at once, and
 // shorter than the 5 s that a dead one costs. Reasoned, not measured.
 const slowLookup = 4 * time.Second
+
+// dnsServers is what this host's DNS servers said to a direct question.
+type dnsServers struct{ silent, all []string }
+
+// askServersIfSlow asks each DNS server directly once the lookup has taken
+// slowLookup, so that the answer is there when the lookup's time is up. A lookup
+// that takes long is no proof of a dead DNS: it waits 5 s for each dead server,
+// and does so again for each search domain (F142).
+func (w *walk) askServersIfSlow(lookup, walk context.Context) <-chan dnsServers {
+	ch := make(chan dnsServers, 1)
+	go func() {
+		var s dnsServers
+		defer func() { _ = recover(); ch <- s }()
+		select {
+		case <-time.After(slowLookup):
+			s.silent, s.all = doctor.SilentResolvers(walk)
+		case <-lookup.Done():
+		}
+	}()
+	return ch
+}
+
+func unfinishedLookup(host string, s dnsServers) Layer {
+	l := Layer{Name: LayerDNS, Subject: host, Status: Skipped,
+		Detail: fmt.Sprintf("the lookup had not finished after %s", roundDur(LookupTime))}
+	if len(s.silent) > 0 {
+		silent := fmt.Sprintf("%d of %s did not answer (%s)", len(s.silent),
+			words.Count(len(s.all), "DNS server", "DNS servers"), strings.Join(s.silent, ", "))
+		l.Detail += " · " + silent
+		l.Verdict = fmt.Sprintf("narc can't tell whether %s works: looking it up had not finished after %s. "+
+			"%s, and every program here waits for that on each lookup: narc doctor.", host, roundDur(LookupTime), silent)
+	}
+	return l
+}
 
 func noAddress(host string, err error) Layer {
 	l := Layer{Name: LayerDNS, Subject: host, Status: Broken}

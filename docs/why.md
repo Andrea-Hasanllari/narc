@@ -62,6 +62,11 @@ And the rule inherited from `doctor`: **if narc couldn't send ICMP, it says so
 rather than guessing.** An unanswered probe from a tool that was never able to
 ask is not evidence of anything.
 
+A name gets 8 s. If the lookup takes longer than 4 s, narc also asks each DNS server
+of this host directly, with `doctor`'s test question (`narc-probe.invalid.`). Only
+when none of them answers is DNS the culprit; otherwise the lookup is reported as
+not finished, with the silent servers named, and the exit status is 69.
+
 ## "It's slow"
 
 When the port speaks HTTP, narc makes one `GET` (the path of a pasted URL, or

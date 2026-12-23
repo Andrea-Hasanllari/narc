@@ -267,14 +267,32 @@ func checkDNS(ctx context.Context, r *Report, _ Options) {
 		r.skip("dns: no nameservers found in /etc/resolv.conf")
 		return
 	}
-	// Side by side: three dead ones in a row would use up doctor's whole time.
-	said := make([]dnsReply, len(r.Resolvers))
+	judgeDNS(r, askResolvers(ctx, r.Resolvers))
+}
+
+// askResolvers asks side by side: three dead ones in a row would use up
+// doctor's whole time.
+func askResolvers(ctx context.Context, servers []string) []dnsReply {
+	said := make([]dnsReply, len(servers))
 	var wg group.Group
-	for i, ns := range r.Resolvers {
+	for i, ns := range servers {
 		wg.Go(func() { said[i] = askResolver(ctx, net.JoinHostPort(ns, "53")) })
 	}
 	wg.Wait()
-	judgeDNS(r, said)
+	return said
+}
+
+// SilentResolvers asks each DNS server of this host doctor's test question, and
+// returns the ones that did not answer beside all of them. One that narc had no
+// time or no means to ask is not silent.
+func SilentResolvers(ctx context.Context) (silent, all []string) {
+	all = resolvers()
+	for i, d := range askResolvers(ctx, all) {
+		if !d.answered && !d.cut && d.unsent == nil {
+			silent = append(silent, all[i])
+		}
+	}
+	return silent, all
 }
 
 // dnsReply is what a resolver said to the test question. The zero value is
