@@ -177,6 +177,9 @@ from source before it.
 - **A receiver that doesn't say what it has replayed is no longer judged by it.** A healthy
   `pg_receivewal` was flagged as lagging. Its lag is now what it has not received yet,
   and whether it saved or applied the rest is listed under "not checked".
+- **Output sent to `/dev/null` is not a terminal.** `narc subnet <CIDR> >/dev/null`, as in
+  a cron job, tried to open the live panel and exited 69. It now runs as it does into a
+  file or a pipe.
 - **No command ignores an argument.** `narc snapshots purge --yes 192.0.2.0/24` deleted
   the sweeps of every network, and `narc doctor db01` answered about this host. Commands
   that take no argument, or got one too many, now exit 64 and say what to type. To

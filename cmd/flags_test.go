@@ -384,3 +384,16 @@ func TestAnArgumentIsNeverDropped(t *testing.T) {
 		t.Errorf("db: %v", err)
 	}
 }
+
+func TestDevNullIsNoTerminal(t *testing.T) {
+	null, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := os.Stdout
+	os.Stdout = null
+	defer func() { os.Stdout = old; null.Close() }()
+	if stdoutIsTTY() {
+		t.Error("a sweep with its output thrown away would open the panel")
+	}
+}

@@ -8,6 +8,8 @@ import (
 	"os"
 	"sort"
 	"strings"
+
+	"github.com/charmbracelet/x/term"
 )
 
 // ExitUsage is the exit status for a mistake in how narc was called (sysexits'
@@ -117,10 +119,13 @@ func printFlags(fs *flag.FlagSet) {
 // — as it used to be — an error about /dev/tty.
 //
 // A variable so a test can stand in for a terminal it does not have.
-var stdoutIsTTY = func() bool {
-	fi, err := os.Stdout.Stat()
-	return err == nil && fi.Mode()&os.ModeCharDevice != 0
-}
+//
+// It asks the terminal, not the file mode: /dev/null is a character device too,
+// and a sweep from cron with its output sent there failed on /dev/tty (F133).
+var stdoutIsTTY = func() bool { return term.IsTerminal(os.Stdout.Fd()) }
+
+// OnTerminal is stdoutIsTTY for main.
+func OnTerminal() bool { return stdoutIsTTY() }
 
 // needTTY is the refusal for a live panel with nowhere to draw.
 func needTTY(what, instead string) error {

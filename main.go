@@ -49,7 +49,7 @@ func main() {
 	if len(os.Args) < 2 {
 		// On a terminal, bare `narc` is the live console. Anywhere else —
 		// a script, a pipe — it is the usage on stderr, and a usage error.
-		if fi, err := os.Stdout.Stat(); err == nil && fi.Mode()&os.ModeCharDevice != 0 {
+		if cmd.OnTerminal() {
 			os.Args = append(os.Args, "ui")
 		} else {
 			usage(os.Stderr)
