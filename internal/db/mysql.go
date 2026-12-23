@@ -191,9 +191,19 @@ func (m *myCollector) collectSessions(ctx context.Context, r *Report) error {
 		if cmd == "Query" {
 			s.QueryAge = time.Duration(timeSecs) * time.Second
 		}
+		s.ifReplicationThread()
 		r.Sessions = append(r.Sessions, s)
 	}
 	return rows.Err()
+}
+
+// ifReplicationThread sets the server's own replication threads apart. They wait for
+// work as a "Query" for as long as they run, which read as a long query on every
+// healthy replica. They stay in the list: one can be stuck behind a lock.
+func (s *Session) ifReplicationThread() {
+	if s.User == "system user" && s.Client == "" {
+		s.State, s.QueryAge = "replication", 0
+	}
 }
 
 // collectBlocking reads sys.innodb_lock_waits, which already resolves lock
