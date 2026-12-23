@@ -105,7 +105,7 @@ func resolveTarget(ctx context.Context, target string) (string, error) {
 	if ip := net.ParseIP(strings.Trim(target, "[]")); ip != nil {
 		return ip.String(), nil
 	}
-	cctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	cctx, cancel := context.WithTimeout(ctx, why.LookupTime)
 	defer cancel()
 	addrs, err := net.DefaultResolver.LookupHost(cctx, target)
 	if err != nil || len(addrs) == 0 {

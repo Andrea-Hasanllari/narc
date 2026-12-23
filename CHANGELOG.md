@@ -177,6 +177,10 @@ from source before it.
 - **A receiver that doesn't say what it has replayed is no longer judged by it.** A healthy
   `pg_receivewal` was flagged as lagging. Its lag is now what it has not received yet,
   and whether it saved or applied the rest is listed under "not checked".
+- **A dead first DNS server no longer means that a name does not exist.** `why` gave a
+  lookup 3 s, and the system asks the second server only after 5 s. The limit is now
+  8 s, and a lookup of 4 s or more is a warning, exit 1. When no server answered at
+  all, `why` says that, and not "does not resolve".
 - **`doctor` reports port exhaustion that no process owns.** Thousands of sockets in
   TIME_WAIT, or a full SYN backlog, were left out unless a process was flagged as well,
   and the line said "no leaks, port pressure". They are now a warning, exit 1, as in

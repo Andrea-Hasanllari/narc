@@ -821,3 +821,29 @@ func TestAWalkWithoutTimeDecidesNothing(t *testing.T) {
 		}
 	}
 }
+
+// F130: with a dead first DNS server and a working second, every program here
+// gets its answer after 5 s, and why said that the name does not exist.
+func TestLookups(t *testing.T) {
+	if LookupTime < 6*time.Second {
+		t.Errorf("%s ends before the system asks the second DNS server", LookupTime)
+	}
+	if l := resolved("db.example", "192.0.2.1", 5*time.Second); l.Status != Degraded || !strings.Contains(layerText(l), "5s") {
+		t.Errorf("slow: %+v", l)
+	}
+	if l := resolved("db.example", "192.0.2.1", 90*time.Millisecond); l.Status != OK || l.Detail != "192.0.2.1" {
+		t.Errorf("quick: %+v", l)
+	}
+	for _, tc := range []struct {
+		err        error
+		want, wont string
+	}{
+		{&net.DNSError{Err: "no such host", IsNotFound: true}, "does not resolve", "answered"},
+		{&net.DNSError{Err: "i/o timeout", IsTimeout: true}, "no DNS server answered", "does not resolve"},
+		{nil, "does not resolve", "answered"},
+	} {
+		if l := noAddress("db.example", tc.err); l.Status != Broken || !strings.Contains(layerText(l), tc.want) || strings.Contains(layerText(l), tc.wont) {
+			t.Errorf("%v: %s", tc.err, layerText(l))
+		}
+	}
+}

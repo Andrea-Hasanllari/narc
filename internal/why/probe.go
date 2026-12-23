@@ -388,7 +388,7 @@ func (w *walk) probeDNS(ctx context.Context) (string, bool) {
 		return w.target.Host, true
 	}
 
-	cctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	cctx, cancel := context.WithTimeout(ctx, LookupTime)
 	defer cancel()
 	t0 := time.Now()
 	addrs, err := net.DefaultResolver.LookupHost(cctx, w.target.Host)
@@ -398,14 +398,7 @@ func (w *walk) probeDNS(ctx context.Context) (string, bool) {
 		return "", false
 	}
 	if err != nil || len(addrs) == 0 {
-		f := doctor.NewFinding(doctor.Critical, "dns",
-			fmt.Sprintf("%s does not resolve", w.target.Host),
-			"check the name, then the resolvers: narc doctor; cat /etc/resolv.conf",
-		)
-		if err != nil {
-			f = f.WithDetail("%v", err)
-		}
-		w.add(Layer{Name: LayerDNS, Subject: w.target.Host, Status: Broken, Finding: &f})
+		w.add(noAddress(w.target.Host, err))
 		return "", false
 	}
 
@@ -413,8 +406,49 @@ func (w *walk) probeDNS(ctx context.Context) (string, bool) {
 	pick, alt := pickFamily(addrs, routable)
 	w.alt = alt
 	detail := dnsDetail(pick, addrs)
-	w.add(Layer{Name: LayerDNS, Subject: w.target.Host, Status: OK, Detail: detail})
+	w.add(resolved(w.target.Host, detail, w.dnsTime))
 	return pick, true
+}
+
+// LookupTime is how long a name gets. The system waits 5 s for a DNS server
+// that is dead and then asks the next (resolv.conf(5), "timeout"), so a shorter
+// limit calls a name dead that every program here can still use (F130).
+const LookupTime = 8 * time.Second
+
+// slowLookup is longer than any lookup that a DNS server answered at once, and
+// shorter than the 5 s that a dead one costs. Reasoned, not measured.
+const slowLookup = 4 * time.Second
+
+func noAddress(host string, err error) Layer {
+	l := Layer{Name: LayerDNS, Subject: host, Status: Broken}
+	title := host + " does not resolve"
+	var dnsErr *net.DNSError
+	if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &dnsErr) && dnsErr.IsTimeout) {
+		// Silence is not "there is no such name".
+		title = "no DNS server answered for " + host
+		l.Verdict = fmt.Sprintf("no DNS server answered for %s. this is DNS — the service may be perfectly fine.", host)
+	}
+	f := doctor.NewFinding(doctor.Critical, "dns", title,
+		"check the name, then the resolvers: narc doctor; cat /etc/resolv.conf")
+	if err != nil {
+		f = f.WithDetail("%v", err)
+	}
+	l.Finding = &f
+	return l
+}
+
+func resolved(host, detail string, took time.Duration) Layer {
+	l := Layer{Name: LayerDNS, Subject: host, Status: OK, Detail: detail}
+	if took < slowLookup {
+		return l
+	}
+	f := doctor.NewFinding(doctor.Warning, "dns",
+		fmt.Sprintf("looking the name up took %s", roundDur(took)),
+		"a DNS server in /etc/resolv.conf is likely dead, and the next one is asked only after a wait: narc doctor names it")
+	l.Status, l.Finding = Degraded, &f
+	l.Verdict = fmt.Sprintf("nothing between here and %s is down, but looking its name up took %s, "+
+		"and every program here waits for that before it connects.", host, roundDur(took))
+	return l
 }
 
 // expired is true once the time for the whole walk is over. The deadline is
