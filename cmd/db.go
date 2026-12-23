@@ -67,6 +67,10 @@ func DB(args []string) error {
 		return usagef("need an engine (pg|mysql|mssql)")
 	}
 
+	if len(positional) > 2 {
+		// Counted, not quoted: one of them may hold a password.
+		return usagef("an engine and one connection string, and got %d arguments", len(positional))
+	}
 	engine, err := db.ParseEngine(positional[0])
 	if err != nil {
 		return UsageError{err}

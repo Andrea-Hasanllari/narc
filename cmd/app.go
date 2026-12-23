@@ -36,7 +36,7 @@ flags:
 `)
 		printFlags(fs)
 	}
-	if err := parseFlags(fs, args); err != nil {
+	if err := parseNoArgs(fs, args, "to walk to a host: narc why <host>"); err != nil {
 		return err
 	}
 	if !stdoutIsTTY() {

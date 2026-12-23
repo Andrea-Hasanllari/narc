@@ -355,3 +355,32 @@ func TestAMistypedTargetIsAUsageError(t *testing.T) {
 		t.Errorf("show a: %T %v", err, err)
 	}
 }
+
+func TestAnArgumentIsNeverDropped(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	for name, run := range map[string]func() error{
+		"doctor":      func() error { return Doctor([]string{"db01", "--json"}) },
+		"conflicts":   func() error { return Conflicts([]string{"x"}) },
+		"nic":         func() error { return Nic([]string{"eth0"}) },
+		"conns":       func() error { return Conns([]string{"x"}) },
+		"caps":        func() error { return Caps([]string{"x"}) },
+		"bundle":      func() error { return Bundle([]string{"x"}) },
+		"ui":          func() error { return App([]string{"x"}) },
+		"timeline":    func() error { return Timeline([]string{"x"}) },
+		"baseline ls": func() error { return Baseline([]string{"list", "x"}) },
+		"ls":          func() error { return Snapshots([]string{"ls", "x"}) },
+		"prune":       func() error { return Snapshots([]string{"prune", "192.0.2.0/24"}) },
+		"purge":       func() error { return Snapshots([]string{"purge", "--yes", "192.0.2.0/24"}) },
+		"path":        func() error { return Path([]string{"127.0.0.1", "127.0.0.2"}) },
+		"subnet":      func() error { return Subnet([]string{"127.0.0.1", "127.0.0.2"}) },
+	} {
+		var ue UsageError
+		if err := run(); !errors.As(err, &ue) {
+			t.Errorf("%s: %T %v", name, err, err)
+		}
+	}
+	err := DB([]string{"pg", "postgres://u:hunter2@db.example/x", "more"})
+	if err == nil || strings.Contains(err.Error(), "hunter2") {
+		t.Errorf("db: %v", err)
+	}
+}

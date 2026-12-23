@@ -181,6 +181,21 @@ func parseInterleaved(fs *flag.FlagSet, args []string) ([]string, error) {
 	}
 }
 
+// parseNoArgs is parseFlags for a command that takes no argument. One that was
+// dropped changed the answer: `narc doctor db01` was about this host, and
+// `narc snapshots purge --yes 10.0.0.0/24` deleted every network (F131).
+// instead says what to type for what was probably meant.
+func parseNoArgs(fs *flag.FlagSet, args []string, instead string) error {
+	positional, err := parseInterleaved(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(positional) > 0 {
+		return usagef("it takes no argument, and got %q — %s", strings.Join(positional, " "), instead)
+	}
+	return nil
+}
+
 // nameArg reconciles a name given as a positional with the same name given as
 // a flag. Either works; both must agree; anything more is refused rather than
 // dropped — dropping it is how `narc baseline save known-good` used to save,

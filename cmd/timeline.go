@@ -366,7 +366,7 @@ flags:
 `)
 		printFlags(fs)
 	}
-	if err := parseFlags(fs, args); err != nil {
+	if err := parseNoArgs(fs, args, "it covers everything stored. For one network: narc log <network>"); err != nil {
 		return err
 	}
 

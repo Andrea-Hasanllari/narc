@@ -60,7 +60,7 @@ flags:
 `)
 		printFlags(fs)
 	}
-	if err := parseFlags(fs, args); err != nil {
+	if err := parseNoArgs(fs, args, "it watches the network this host is on"); err != nil {
 		return err
 	}
 

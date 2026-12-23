@@ -64,7 +64,7 @@ func Doctor(args []string) error {
 			"exit status: 0 clean · 1 warnings · 2 critical\n\nflags:\n")
 		printFlags(fs)
 	}
-	if err := parseFlags(fs, args); err != nil {
+	if err := parseNoArgs(fs, args, "it looks at this host. For another one: narc why <host>"); err != nil {
 		return err
 	}
 

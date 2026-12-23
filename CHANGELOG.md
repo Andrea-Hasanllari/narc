@@ -177,6 +177,10 @@ from source before it.
 - **A receiver that doesn't say what it has replayed is no longer judged by it.** A healthy
   `pg_receivewal` was flagged as lagging. Its lag is now what it has not received yet,
   and whether it saved or applied the rest is listed under "not checked".
+- **No command ignores an argument.** `narc snapshots purge --yes 192.0.2.0/24` deleted
+  the sweeps of every network, and `narc doctor db01` answered about this host. Commands
+  that take no argument, or got one too many, now exit 64 and say what to type. To
+  purge one network: `--cidr 192.0.2.0/24`.
 - **A dead first DNS server no longer means that a name does not exist.** `why` gave a
   lookup 3 s, and the system asks the second server only after 5 s. The limit is now
   8 s, and a lookup of 4 s or more is a warning, exit 1. When no server answered at

@@ -282,7 +282,7 @@ func baselineList(args []string) error {
 	fs := flag.NewFlagSet("baseline list", flag.ContinueOnError)
 	jsonOut := fs.Bool("json", false, "machine-readable")
 	fs.Usage = func() { baselineUsage(); subFlags(fs) }
-	if err := parseFlags(fs, args); err != nil {
+	if err := parseNoArgs(fs, args, "to see one baseline: narc baseline show <name>"); err != nil {
 		return err
 	}
 	entries, err := baseline.List()

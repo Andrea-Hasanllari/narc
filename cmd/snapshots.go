@@ -61,7 +61,7 @@ func snapshotsList(args []string) error {
 	fs := flag.NewFlagSet("snapshots ls", flag.ContinueOnError)
 	jsonOut := fs.Bool("json", false, "print JSON instead of the table")
 	fs.Usage = func() { snapshotsUsage(); subFlags(fs) }
-	if err := parseFlags(fs, args); err != nil {
+	if err := parseNoArgs(fs, args, "to see one network: narc log <network>"); err != nil {
 		return err
 	}
 
@@ -107,7 +107,7 @@ func snapshotsPrune(args []string) error {
 		dryRun    = fs.Bool("dry-run", false, "print what would be deleted and delete nothing")
 	)
 	fs.Usage = func() { snapshotsUsage(); subFlags(fs) }
-	if err := parseFlags(fs, args); err != nil {
+	if err := parseNoArgs(fs, args, "to limit it to one network: --cidr <network>"); err != nil {
 		return err
 	}
 	if *keep < 0 {
@@ -152,7 +152,7 @@ func snapshotsPurge(args []string) error {
 		yes  = fs.Bool("yes", false, "required: confirm the deletion")
 	)
 	fs.Usage = func() { snapshotsUsage(); subFlags(fs) }
-	if err := parseFlags(fs, args); err != nil {
+	if err := parseNoArgs(fs, args, "to limit it to one network: --cidr <network>"); err != nil {
 		return err
 	}
 	// Purge is unrecoverable and takes the "latest" pointers with it, so the

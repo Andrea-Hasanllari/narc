@@ -70,7 +70,7 @@ flags:
 `)
 		printFlags(fs)
 	}
-	if err := parseFlags(fs, args); err != nil {
+	if err := parseNoArgs(fs, args, "it collects from this host. To name the file: -o <file>"); err != nil {
 		return err
 	}
 

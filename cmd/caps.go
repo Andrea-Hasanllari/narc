@@ -21,7 +21,7 @@ func Caps(args []string) error {
 			"this host provides it. Linux is the supported target.\n\nflags:\n")
 		printFlags(fs)
 	}
-	if err := parseFlags(fs, args); err != nil {
+	if err := parseNoArgs(fs, args, "it is about this host"); err != nil {
 		return err
 	}
 

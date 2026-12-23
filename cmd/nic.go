@@ -60,7 +60,7 @@ flags:
 `)
 		printFlags(fs)
 	}
-	if err := parseFlags(fs, args); err != nil {
+	if err := parseNoArgs(fs, args, "it lists every interface"); err != nil {
 		return err
 	}
 

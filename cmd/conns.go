@@ -52,7 +52,7 @@ func Conns(args []string) error {
 			"exit status: 0 no red flags · 1 worth knowing · 2 broken now: a leak, or a peer that is gone\n\nflags:\n")
 		printFlags(fs)
 	}
-	if err := parseFlags(fs, args); err != nil {
+	if err := parseNoArgs(fs, args, "it lists every connection. For one peer: narc why <host>"); err != nil {
 		return err
 	}
 

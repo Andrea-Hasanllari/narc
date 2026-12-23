@@ -76,6 +76,10 @@ flags:
 		return usagef("need a target, e.g. `narc path db-prod.corp.lan`")
 	}
 
+	if len(positional) > 1 {
+		return usagef("one target at a time (got %d: %s)", len(positional), strings.Join(positional, " "))
+	}
+
 	// Accept the same target grammar as `narc why` so the two are interchangeable
 	// in muscle memory; the port is simply ignored here.
 	target, err := why.ParseTarget(positional[0])

@@ -91,6 +91,9 @@ flags:
 		fs.Usage()
 		return usagef("missing CIDR/IP argument")
 	}
+	if len(positional) > 1 {
+		return usagef("one network at a time (got %d: %s)", len(positional), strings.Join(positional, " "))
+	}
 	cidr := positional[0]
 	if *concurrency < 1 {
 		return usagef("-c %d: need at least 1 host at a time", *concurrency)
