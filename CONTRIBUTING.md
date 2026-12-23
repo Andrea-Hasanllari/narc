@@ -93,10 +93,10 @@ If you extend one of these areas, add to the test rather than weakening it to fi
   uninstalled.
 - **Judge change, not totals.** Four million CRC errors over 400 days is noise;
   200 in the last ten seconds is the fault.
-- **Probe packages return measurements, never `doctor.Finding`s.** `scan`,
-  `path`, `conns`, `nic`, `conflict` and `otprobe` each carry their own severity
-  type, so `doctor` can consume any of them without an import cycle and each stays
-  usable alone.
+- **Probe packages return measurements, never `doctor.Finding`s.** Where a package
+  has to judge, because its own command needs an exit status, it has a type of its
+  own: `nic` and `conflict` a severity, `conns` a list of faults. `doctor` reads that
+  and does not judge a second time. No probe package imports `doctor`.
 - **Platform code lives behind a build-tagged file pair.** Never a
   `runtime.GOOS` branch in otherwise-portable code. See [PORTING.md](PORTING.md).
 

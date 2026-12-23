@@ -8,6 +8,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/Andrea-Hasanllari/narc/internal/conns"
 )
 
 // The invariant the whole package exists to enforce: a finding without a remedy
@@ -129,22 +131,6 @@ func TestSeverityMarshalsAsAName(t *testing.T) {
 	}
 }
 
-func TestSplitRemedy(t *testing.T) {
-	title, remedy := splitRemedy("time-wait: 4000 sockets — widen net.ipv4.ip_local_port_range")
-	if title != "time-wait: 4000 sockets" {
-		t.Errorf("title = %q", title)
-	}
-	if remedy != "widen net.ipv4.ip_local_port_range" {
-		t.Errorf("remedy = %q", remedy)
-	}
-	// No separator: must still yield a non-empty remedy, or it would violate the
-	// package invariant.
-	title, remedy = splitRemedy("something odd")
-	if title != "something odd" || remedy == "" {
-		t.Errorf("fallback broke the invariant: title=%q remedy=%q", title, remedy)
-	}
-}
-
 // F73: a second run that is given the first one's refusal reports it and does
 // not log in. Through Run, because the runs' parts are merged there and a first
 // version of this lost the refusal in the merge.
@@ -194,5 +180,21 @@ func TestRefusedLoginIsNotTriedAgain(t *testing.T) {
 	}
 	if database(second) != 1 || second.LoginRefused == nil {
 		t.Error("the second run lost the finding: that reads as fixed")
+	}
+}
+
+func TestJudgeSockets(t *testing.T) {
+	r := &Report{}
+	judgeSockets(r, &conns.Report{Pressure: []conns.ProcPressure{
+		{Process: "app", PID: 7, CloseWait: 60, Flags: []string{"close-wait-pileup"}, Remedy: "restart it"},
+		{Process: "hog", PID: 8, Total: 900, Flags: []string{"socket-hog"}, Remedy: "look for a leak"},
+	}})
+	if len(r.Findings) != 2 || r.Findings[0].Severity != Critical || r.Findings[1].Severity != Warning ||
+		r.Findings[0].Remedy != "restart it" || len(r.OK) != 0 {
+		t.Errorf("got %+v, ok %q", r.Findings, r.OK)
+	}
+	r = &Report{}
+	if judgeSockets(r, &conns.Report{}); len(r.OK) != 1 || len(r.Findings) != 0 {
+		t.Errorf("a quiet host: %+v, ok %q", r.Findings, r.OK)
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -118,33 +119,18 @@ func Conns(args []string) error {
 	return nil
 }
 
-// connsExitCode is doctor's reading of the same report: a leak, a peer that
-// can't be reached and a host that took several connections with it are broken
-// now; anything else flagged is worth knowing.
+// connsExitCode is 2 for a fault that is broken now, as doctor judges it, and 1
+// for anything else that is flagged.
 func connsExitCode(r *conns.Report) int {
 	code := 0
-	if len(r.Flags) > 0 {
+	if len(r.Flags) > 0 || slices.ContainsFunc(r.Sockets, func(s conns.Socket) bool { return len(s.Flags) > 0 }) {
 		code = 1
 	}
-	dead := map[string]int{}
-	for _, s := range r.Sockets {
-		for _, f := range s.Flags {
-			code = max(code, 1)
-			if f == "dead-peer" {
-				if dead[s.RemoteAddr]++; dead[s.RemoteAddr] >= 3 {
-					return 2
-				}
-			}
+	for _, f := range r.Faults() {
+		if f.Broken {
+			return 2
 		}
-	}
-	for _, p := range r.Pressure {
-		for _, f := range p.Flags {
-			switch f {
-			case "close-wait-pileup", "syn-sent-storm", "syn-sent-local":
-				return 2
-			}
-			code = max(code, 1)
-		}
+		code = 1
 	}
 	return code
 }

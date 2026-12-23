@@ -127,6 +127,19 @@ type ProcPressure struct {
 	// LocalPort is set with the syn-sent-local flag: the port on this host the
 	// stuck connects are aimed at.
 	LocalPort int `json:"local_port,omitempty"`
+	// remedies has one per flag. Remedy is the first of them.
+	remedies map[string]string
+}
+
+func (p *ProcPressure) flag(name, remedy string) {
+	p.Flags = append(p.Flags, name)
+	if p.Remedy == "" {
+		p.Remedy = remedy
+	}
+	if p.remedies == nil {
+		p.remedies = map[string]string{}
+	}
+	p.remedies[name] = remedy
 }
 
 // Report is one socket-inspector snapshot.
@@ -145,6 +158,7 @@ type Report struct {
 	listeners []Socket
 	local     func(addr string) bool
 	attribute func([]Socket) // fills PID/Process on listeners, on demand
+	hostWide  []Fault        // the ones that belong to no process
 }
 
 // Options tunes what counts as a red flag and what to include.
@@ -427,8 +441,7 @@ func (r *Report) analyze(o Options) {
 			CloseWait: a.closeWait, SynSent: a.synSent, Established: a.estab}
 
 		if a.closeWait >= o.CloseWait {
-			p.Flags = append(p.Flags, "close-wait-pileup")
-			p.Remedy = "app is not close()ing sockets — restart it: " + restartAdvice(pid, a.unit, a.cgroup)
+			p.flag("close-wait-pileup", "app is not close()ing sockets — restart it: "+restartAdvice(pid, a.unit, a.cgroup))
 			for _, i := range a.idx {
 				if r.Sockets[i].State == "CLOSE_WAIT" {
 					r.Sockets[i].Flags = append(r.Sockets[i].Flags, "close-wait")
@@ -449,28 +462,19 @@ func (r *Report) analyze(o Options) {
 				// The far end is this host. Nothing between two machines can be
 				// at fault, and "check route + firewall" sent the reader to the
 				// network for a service that is not accepting.
-				p.Flags = append(p.Flags, "syn-sent-local")
 				why := r.localListenerReason(port)
-				if p.Remedy == "" {
-					p.Remedy = why
-				}
+				p.flag("syn-sent-local", why)
 				p.LocalPort = port
 				r.Flags = append(r.Flags, fmt.Sprintf("syn-sent to this host: %s ×%d to :%d (%s)",
 					ownerLabel(a.proc, pid, a.unit), n, port, shortReason(why)))
 			} else {
-				p.Flags = append(p.Flags, "syn-sent-storm")
-				if p.Remedy == "" {
-					p.Remedy = fmt.Sprintf("%d half-open connects — peer unreachable/filtered: check route + firewall to the remote ports", a.synSent)
-				}
+				p.flag("syn-sent-storm", fmt.Sprintf("%d half-open connects — peer unreachable/filtered: check route + firewall to the remote ports", a.synSent))
 				r.Flags = append(r.Flags, fmt.Sprintf("syn-sent storm: %s ×%d (path likely broken)",
 					ownerLabel(a.proc, pid, a.unit), a.synSent))
 			}
 		}
 		if a.total >= o.SocketHog {
-			p.Flags = append(p.Flags, "socket-hog")
-			if p.Remedy == "" {
-				p.Remedy = fmt.Sprintf("holding %d sockets — check for an fd/connection-pool leak; ulimit -n and lsof -p %d", a.total, pid)
-			}
+			p.flag("socket-hog", fmt.Sprintf("holding %d sockets — check for an fd/connection-pool leak; ulimit -n and lsof -p %d", a.total, pid))
 			r.Flags = append(r.Flags, fmt.Sprintf("socket hog: %s holds %d sockets",
 				ownerLabel(a.proc, pid, a.unit), a.total))
 		}
@@ -480,7 +484,8 @@ func (r *Report) analyze(o Options) {
 	}
 
 	if timeWait >= o.TimeWait {
-		r.Flags = append(r.Flags, fmt.Sprintf("time-wait: %d sockets — ephemeral-port pressure; widen net.ipv4.ip_local_port_range or enable net.ipv4.tcp_tw_reuse", timeWait))
+		r.wholeHost(fmt.Sprintf("time-wait: %d sockets", timeWait),
+			"ephemeral-port pressure; widen net.ipv4.ip_local_port_range or enable net.ipv4.tcp_tw_reuse")
 	}
 	if deadPeers > 0 {
 		r.Flags = append(r.Flags, fmt.Sprintf(
@@ -488,10 +493,17 @@ func (r *Report) analyze(o Options) {
 				"they look healthy to the application and to ss, and will hold a pool slot until the kernel gives up", words.Count(deadPeers, "connection")))
 	}
 	if synRecv >= o.SynRecv {
-		r.Flags = append(r.Flags, fmt.Sprintf("syn-recv: %d half-open inbound — accept() backlog stall or SYN flood; check the listener + net.ipv4.tcp_max_syn_backlog", synRecv))
+		r.wholeHost(fmt.Sprintf("syn-recv: %d half-open inbound", synRecv),
+			"accept() backlog stall or SYN flood; check the listener + net.ipv4.tcp_max_syn_backlog")
 	}
 
 	sort.Slice(r.Pressure, func(i, j int) bool { return r.Pressure[i].Total > r.Pressure[j].Total })
+}
+
+// wholeHost records a fault that no single process owns.
+func (r *Report) wholeHost(title, remedy string) {
+	r.Flags = append(r.Flags, title+" — "+remedy)
+	r.hostWide = append(r.hostWide, Fault{Title: title, Remedy: remedy})
 }
 
 // localSynTarget reports whether most of these SYN_SENT sockets are aimed at

@@ -148,87 +148,25 @@ func checkSockets(ctx context.Context, r *Report, _ Options) {
 		return
 	}
 
-	// Half-open connections are per-socket, not per-process, so they are counted
-	// separately — the early return below used to skip them entirely, and a host
-	// with a dead peer and no leak was reported as "no leaks or port pressure".
-	// True, and the wrong answer.
-	dead := map[string]int{}
-	for _, s := range rep.Sockets {
-		for _, f := range s.Flags {
-			if f == "dead-peer" {
-				dead[s.RemoteAddr]++
-			}
-		}
-	}
-	for peer, n := range dead {
-		// One is a broken connection the application does not know about.
-		// Several to the same peer is that host having gone away and taken its
-		// connections with it, which is systemic rather than incidental.
-		sev := Warning
-		if n >= 3 {
-			sev = Critical
-		}
-		r.add(NewFinding(sev, "sockets",
-			fmt.Sprintf("%s to %s %s half-open — ESTABLISHED here, no answer there", words.Count(n, "connection"), peer, words.Noun(n, "is", "are")),
-			fmt.Sprintf("the peer stopped answering data or keepalive probes. Restart the client holding them, "+
-				"or shorten detection: SO_KEEPALIVE on the socket, or net.ipv4.tcp_keepalive_time")).
-			WithDetail("they look healthy to the application and to ss, and hold a connection-pool slot " +
-				"until the kernel gives up — which can be 15 minutes or never"))
-	}
-
-	if len(rep.Pressure) == 0 {
-		if len(dead) == 0 {
-			r.ok("%d sockets, no leaks, port pressure or half-open peers", len(rep.Sockets))
-		}
-		return
-	}
-	for _, p := range rep.Pressure {
-		for _, flag := range p.Flags {
-			sev, title := Warning, ""
-			switch flag {
-			case "close-wait-pileup":
-				// An app that stops close()ing sockets does not recover on its
-				// own — it climbs until it runs out of fds. Broken now.
-				sev = Critical
-				title = fmt.Sprintf("%s(%d) is leaking sockets — %d in CLOSE_WAIT",
-					p.Process, p.PID, p.CloseWait)
-			case "syn-sent-storm":
-				sev = Critical
-				title = fmt.Sprintf("%s(%d) can't reach its peer — %d connections stuck in SYN_SENT",
-					p.Process, p.PID, p.SynSent)
-			case "syn-sent-local":
-				// The far end is this host, so nothing on the network is at
-				// fault; conns's remedy names the listener and why it drops.
-				sev = Critical
-				title = fmt.Sprintf("%s(%d) can't connect to this host's own :%d — %d connections stuck in SYN_SENT",
-					p.Process, p.PID, p.LocalPort, p.SynSent)
-			case "socket-hog":
-				title = fmt.Sprintf("%s(%d) holds %d sockets", p.Process, p.PID, p.Total)
-			default:
-				title = fmt.Sprintf("%s(%d): %s", p.Process, p.PID, flag)
-			}
-			r.add(NewFinding(sev, "sockets", title, p.Remedy))
-		}
-	}
-	// Host-wide pressure (TIME_WAIT exhaustion, SYN_RECV backlog) is reported on
-	// the report rather than per-process; conns already embeds the remedy in the
-	// sentence, so keep it whole rather than re-deriving it.
-	for _, flag := range rep.Flags {
-		if strings.HasPrefix(flag, "time-wait:") || strings.HasPrefix(flag, "syn-recv:") {
-			title, remedy := splitRemedy(flag)
-			r.add(NewFinding(Warning, "sockets", title, remedy))
-		}
-	}
+	judgeSockets(r, rep)
 }
 
-// splitRemedy pulls the advice half out of one of conns's combined sentences
-// ("thing is wrong — do this"), so a doctor finding can keep them in separate
-// fields without conns having to change shape.
-func splitRemedy(s string) (title, remedy string) {
-	if i := strings.Index(s, " — "); i >= 0 {
-		return s[:i], s[i+len(" — "):]
+func judgeSockets(r *Report, rep *conns.Report) {
+	faults := rep.Faults()
+	for _, f := range faults {
+		sev := Warning
+		if f.Broken {
+			sev = Critical
+		}
+		nf := NewFinding(sev, "sockets", f.Title, f.Remedy)
+		if f.Detail != "" {
+			nf = nf.WithDetail("%s", f.Detail)
+		}
+		r.add(nf)
 	}
-	return s, "see `narc conns` for detail"
+	if len(faults) == 0 {
+		r.ok("%d sockets, no leaks, port pressure or half-open peers", len(rep.Sockets))
+	}
 }
 
 // checkGateway confirms the default route actually answers. If this is broken,
