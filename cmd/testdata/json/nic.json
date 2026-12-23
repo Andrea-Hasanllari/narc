@@ -1,0 +1,87 @@
+{
+  "schema": "narc.nic/1",
+  "host": "text",
+  "collected_at": "2026-01-02T03:04:05Z",
+  "interval_ns": 1,
+  "links": [
+    {
+      "name": "text",
+      "mac": "text",
+      "mtu": 1,
+      "oper_state": "text",
+      "carrier": true,
+      "admin_up": true,
+      "carrier_changes": 1,
+      "speed_mbps": 1,
+      "duplex": "text",
+      "wireless": true,
+      "stats": {
+        "rx_packets": 1,
+        "tx_packets": 1,
+        "rx_bytes": 1,
+        "tx_bytes": 1,
+        "rx_crc_errors": 1,
+        "rx_frame_errors": 1,
+        "rx_length_errors": 1,
+        "rx_dropped": 1,
+        "rx_fifo_errors": 1,
+        "rx_missed_errors": 1,
+        "rx_over_errors": 1,
+        "rx_nohandler": 1,
+        "tx_dropped": 1,
+        "tx_fifo_errors": 1,
+        "tx_carrier_errors": 1,
+        "tx_aborted_errors": 1,
+        "tx_heartbeat_errors": 1,
+        "tx_window_errors": 1,
+        "collisions": 1,
+        "rx_errors": 1,
+        "tx_errors": 1
+      }
+    }
+  ],
+  "deltas": [
+    {
+      "name": "text",
+      "over_ns": 1,
+      "counters": {
+        "rx_packets": 1,
+        "tx_packets": 1,
+        "rx_bytes": 1,
+        "tx_bytes": 1,
+        "rx_crc_errors": 1,
+        "rx_frame_errors": 1,
+        "rx_length_errors": 1,
+        "rx_dropped": 1,
+        "rx_fifo_errors": 1,
+        "rx_missed_errors": 1,
+        "rx_over_errors": 1,
+        "rx_nohandler": 1,
+        "tx_dropped": 1,
+        "tx_fifo_errors": 1,
+        "tx_carrier_errors": 1,
+        "tx_aborted_errors": 1,
+        "tx_heartbeat_errors": 1,
+        "tx_window_errors": 1,
+        "collisions": 1,
+        "rx_errors": 1,
+        "tx_errors": 1
+      },
+      "carrier_changes": 1
+    }
+  ],
+  "findings": [
+    {
+      "severity": "warning",
+      "iface": "text",
+      "kind": "text",
+      "title": "text",
+      "detail": "text",
+      "evidence": "text",
+      "remedy": "text"
+    }
+  ],
+  "skipped": [
+    "text"
+  ]
+}

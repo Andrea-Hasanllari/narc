@@ -1,0 +1,20 @@
+{
+  "schema": "narc.drift/1",
+  "baseline": "text",
+  "against": "text",
+  "mode": "text",
+  "since": "2026-01-02T03:04:05Z",
+  "age": "text",
+  "changes": [
+    {
+      "kind": "text",
+      "area": "text",
+      "subject": "text",
+      "detail": "text",
+      "why": "text"
+    }
+  ],
+  "unchecked": [
+    "text"
+  ]
+}

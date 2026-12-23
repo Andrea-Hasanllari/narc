@@ -68,6 +68,7 @@ away from being untrue and nobody re-reads comments.
 | One connection, one request per device | `TestProbeOpensOneConnectionAndSendsOneRequest` counts them against a real listener |
 | Completions cover every command | `TestEveryCommandIsCompletable` reads `main.go`'s dispatch |
 | …and every flag | `TestEveryFlagIsCompletable` builds narc and checks each flag in its `--help` against all three shells. The files are generated: `go build -o narc . && go run ./completions/gen ./narc` |
+| `--json` keeps its keys and their types | `TestJSONContract` compares every document with `cmd/testdata/json`, all fields filled in. A new key: run it with `-update`. A key that goes or changes type: raise the document's version in `cmd/json.go` first |
 | `--help` never shows a boolean as taking a value | `TestFlagUsageHasNoBackquotes` (the flag package turns a backquoted word into the argument's name) |
 
 If you extend one of these areas, add to the test rather than weakening it to fit.

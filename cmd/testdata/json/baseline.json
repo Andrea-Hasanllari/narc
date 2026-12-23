@@ -1,0 +1,68 @@
+{
+  "schema": "narc.baseline/v1",
+  "name": "text",
+  "note": "text",
+  "host": "text",
+  "narc_version": "text",
+  "captured": "2026-01-02T03:04:05Z",
+  "location": {
+    "iface": "text",
+    "subnet": "text",
+    "gateway": "text",
+    "resolvers": [
+      "text"
+    ]
+  },
+  "links": [
+    {
+      "name": "text",
+      "mac": "text",
+      "mtu": 1,
+      "speed_mbps": 1,
+      "speed_known": true,
+      "duplex": "text",
+      "duplex_known": true,
+      "admin_up": true,
+      "carrier": true,
+      "wire_errors": 1,
+      "host_drops": 1,
+      "carrier_changes": 1
+    }
+  ],
+  "listeners": [
+    {
+      "proto": "text",
+      "addr": "text",
+      "port": 1,
+      "process": "text",
+      "unit": "text"
+    }
+  ],
+  "sweep": {
+    "cidr": "text",
+    "hosts": [
+      {
+        "ip": "text",
+        "hostname": "text",
+        "name_src": "text",
+        "mac": "text",
+        "vendor": "text",
+        "alive": true,
+        "icmp": true,
+        "rtt_ns": 1,
+        "loss": 1.5,
+        "open_ports": [
+          1
+        ],
+        "flags": [
+          "text"
+        ],
+        "role": "text"
+      }
+    ]
+  },
+  "source": "text",
+  "limits": [
+    "text"
+  ]
+}

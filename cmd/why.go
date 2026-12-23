@@ -120,7 +120,7 @@ flags:
 	}
 
 	if *jsonOut {
-		if err := writeJSON("why", rep); err != nil {
+		if err := whyJSON.write(rep); err != nil {
 			return err
 		}
 	} else {

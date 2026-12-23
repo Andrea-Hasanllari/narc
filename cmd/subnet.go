@@ -248,7 +248,7 @@ func runBatch(cidr string, opts scan.Options, deadline time.Duration, record, as
 		if hosts == nil {
 			hosts = []scan.Host{} // "[]", never "null": jq's length works on one
 		}
-		if err := writeJSON("subnet", hosts); err != nil {
+		if err := subnetJSON.write(hosts); err != nil {
 			return err
 		}
 	} else {

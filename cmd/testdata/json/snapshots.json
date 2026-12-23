@@ -1,0 +1,14 @@
+{
+  "schema": "narc.snapshots/1",
+  "dir": "text",
+  "snapshots": [
+    {
+      "path": "text",
+      "cidr": "text",
+      "time": "2026-01-02T03:04:05Z",
+      "hosts": 1,
+      "size": 1
+    }
+  ],
+  "total_bytes": 1
+}

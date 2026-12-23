@@ -71,20 +71,9 @@ flags:
 		hist = hist[:*limit]
 	}
 
-	type entry struct {
-		Time    time.Time        `json:"time"`
-		Hosts   int              `json:"hosts"`
-		New     int              `json:"new"`
-		Gone    int              `json:"gone"`
-		Changed int              `json:"changed"`
-		First   bool             `json:"first,omitempty"` // nothing older to compare against
-		Deltas  []snapshot.Delta `json:"deltas"`
-		Err     string           `json:"err,omitempty"`
-	}
-
-	out := make([]entry, 0, len(hist))
+	out := make([]logEntry, 0, len(hist))
 	for i, e := range hist {
-		row := entry{Time: e.Time, Hosts: e.Hosts}
+		row := logEntry{Time: e.Time, Hosts: e.Hosts}
 		cur, err := snapshot.Load(e.Path)
 		if err != nil {
 			row.Err = err.Error()
@@ -112,7 +101,7 @@ flags:
 	}
 
 	if *jsonOut {
-		return writeJSON("log", out)
+		return logJSON.write(out)
 	}
 
 	fmt.Printf("%s %s %s   %s\n", dTitle.Render("narc"), dDim.Render("· log ·"), dCyan.Render(cidr),
@@ -244,15 +233,7 @@ flags:
 		if deltas == nil {
 			deltas = []snapshot.Delta{}
 		}
-		return writeJSON("diff", struct {
-			CIDR    string           `json:"cidr"`
-			From    time.Time        `json:"from"`
-			To      time.Time        `json:"to"`
-			New     int              `json:"new"`
-			Gone    int              `json:"gone"`
-			Changed int              `json:"changed"`
-			Deltas  []snapshot.Delta `json:"deltas"`
-		}{cidr, from.Time, to.Time, added, gone, changed, deltas})
+		return diffJSON.write(diffReport{cidr, from.Time, to.Time, added, gone, changed, deltas})
 	}
 
 	fmt.Printf("%s %s %s\n", dTitle.Render("narc"), dDim.Render("· diff ·"), dCyan.Render(cidr))
@@ -399,7 +380,7 @@ flags:
 	}
 
 	if *jsonOut {
-		return writeJSON("timeline", events)
+		return timelineJSON.write(events)
 	}
 	printTimeline(events)
 	return nil

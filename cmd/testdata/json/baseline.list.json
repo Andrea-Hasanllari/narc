@@ -1,0 +1,12 @@
+[
+  {
+    "name": "text",
+    "host": "text",
+    "note": "text",
+    "captured": "2026-01-02T03:04:05Z",
+    "size_bytes": 1,
+    "sweep": "text",
+    "links": 1,
+    "listeners": 1
+  }
+]

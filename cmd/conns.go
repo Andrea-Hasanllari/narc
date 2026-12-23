@@ -106,7 +106,7 @@ func Conns(args []string) error {
 	}
 
 	if *jsonOut {
-		if err := writeJSON("conns", report); err != nil {
+		if err := connsJSON.write(report); err != nil {
 			return err
 		}
 	} else {

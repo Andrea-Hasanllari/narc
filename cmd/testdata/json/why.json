@@ -1,0 +1,54 @@
+{
+  "schema": "narc.why/1",
+  "target": "text",
+  "host": "text",
+  "ip": "text",
+  "addresses": [
+    "text"
+  ],
+  "port": 1,
+  "walked_port": 1,
+  "started_at": "2026-01-02T03:04:05Z",
+  "elapsed_ns": 1,
+  "layers": [
+    {
+      "name": "text",
+      "subject": "text",
+      "status": "n/a",
+      "detail": "text",
+      "finding": {
+        "severity": "warning",
+        "area": "text",
+        "title": "text",
+        "detail": "text",
+        "remedy": "text"
+      },
+      "extra": [
+        {
+          "severity": "warning",
+          "area": "text",
+          "title": "text",
+          "detail": "text",
+          "remedy": "text"
+        }
+      ],
+      "verdict": "text"
+    }
+  ],
+  "culprit": "text",
+  "verdict": "text",
+  "http": {
+    "url": "text",
+    "status": 1,
+    "proto": "text",
+    "location": "text",
+    "dns_ns": 1,
+    "connect_ns": 1,
+    "tls_ns": 1,
+    "first_byte_ns": 1,
+    "transfer_ns": 1,
+    "bytes": 1,
+    "truncated": true,
+    "err": "text"
+  }
+}

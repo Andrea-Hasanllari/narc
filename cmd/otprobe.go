@@ -148,7 +148,7 @@ flags:
 	}
 
 	if *jsonOut {
-		if err := writeJSON("ot", results); err != nil {
+		if err := otJSON.write(results); err != nil {
 			return err
 		}
 	} else {

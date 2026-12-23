@@ -118,7 +118,7 @@ func DB(args []string) error {
 	}
 
 	if *jsonOut {
-		if err := writeJSON("db", report); err != nil {
+		if err := dbJSON.write(report); err != nil {
 			return err
 		}
 	} else {

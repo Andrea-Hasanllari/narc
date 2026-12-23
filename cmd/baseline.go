@@ -261,7 +261,7 @@ func baselineList(args []string) error {
 		return err
 	}
 	if *jsonOut {
-		return writeJSON("baseline.list", entries)
+		return baselineListJSON.write(entries)
 	}
 	if len(entries) == 0 {
 		fmt.Println("no baselines stored")
@@ -303,7 +303,7 @@ func baselineShow(args []string) error {
 	if err != nil {
 		return err
 	}
-	return writeJSON("baseline", b)
+	return baselineJSON.write(b)
 }
 
 func baselineRemove(args []string) error {
@@ -399,7 +399,7 @@ flags:
 	rep := b.Compare(links, listeners, hosts)
 
 	if *jsonOut {
-		if err := writeJSON("drift", rep); err != nil {
+		if err := driftJSON.write(rep); err != nil {
 			return err
 		}
 	} else {
@@ -524,7 +524,7 @@ flags:
 	rep := a.ComparePeer(b)
 
 	if *jsonOut {
-		if err := writeJSON("compare", rep); err != nil {
+		if err := compareJSON.write(rep); err != nil {
 			return err
 		}
 	} else {

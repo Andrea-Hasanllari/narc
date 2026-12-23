@@ -109,7 +109,7 @@ flags:
 	rep := path.Run(context.Background(), target.Host, ip, opts)
 
 	if *jsonOut {
-		if err := writeJSON("path", rep); err != nil {
+		if err := pathJSON.write(rep); err != nil {
 			return err
 		}
 	} else {

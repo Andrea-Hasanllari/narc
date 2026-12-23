@@ -1,0 +1,20 @@
+[
+  {
+    "ip": "text",
+    "hostname": "text",
+    "name_src": "text",
+    "mac": "text",
+    "vendor": "text",
+    "alive": true,
+    "icmp": true,
+    "rtt_ns": 1,
+    "loss": 1.5,
+    "open_ports": [
+      1
+    ],
+    "flags": [
+      "text"
+    ],
+    "role": "text"
+  }
+]

@@ -1,0 +1,58 @@
+{
+  "schema": "narc.conns/1",
+  "host": "text",
+  "collected_at": "2026-01-02T03:04:05Z",
+  "sockets": [
+    {
+      "proto": "text",
+      "local_addr": "text",
+      "local_port": 1,
+      "remote_addr": "text",
+      "remote_port": 1,
+      "state": "text",
+      "inode": 1,
+      "uid": 1,
+      "rx_queue": 1,
+      "tx_queue": 1,
+      "pid": 1,
+      "process": "text",
+      "unit": "text",
+      "flags": [
+        "text"
+      ],
+      "remedy": "text",
+      "tcp_info": {
+        "ca_state": 1,
+        "retransmits": 1,
+        "probes": 1,
+        "backoff": 1,
+        "rto_us": 1,
+        "rtt_us": 1,
+        "unacked": 1,
+        "retrans": 1,
+        "total_retrans": 1,
+        "last_data_sent_ms": 1,
+        "last_data_recv_ms": 1,
+        "last_ack_recv_ms": 1
+      }
+    }
+  ],
+  "pressure": [
+    {
+      "pid": 1,
+      "process": "text",
+      "total": 1,
+      "close_wait": 1,
+      "syn_sent": 1,
+      "established": 1,
+      "flags": [
+        "text"
+      ],
+      "remedy": "text",
+      "local_port": 1
+    }
+  ],
+  "flags": [
+    "text"
+  ]
+}

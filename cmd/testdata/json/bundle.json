@@ -1,0 +1,27 @@
+{
+  "schema": "narc.bundle/v1",
+  "narc_version": "text",
+  "host": "text",
+  "collected_at": "2026-01-02T03:04:05Z",
+  "elapsed_ns": 1,
+  "os": "text",
+  "arch": "text",
+  "redacted": true,
+  "redaction_policy": "text",
+  "collectors": [
+    {
+      "name": "text",
+      "file": "text",
+      "ok": true,
+      "elapsed_ns": 1,
+      "error": "text"
+    }
+  ],
+  "unknowns": [
+    {
+      "what": "text",
+      "why": "text",
+      "fix": "text"
+    }
+  ]
+}

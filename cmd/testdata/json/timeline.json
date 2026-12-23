@@ -1,0 +1,14 @@
+[
+  {
+    "at": "2026-01-02T03:04:05Z",
+    "kind": "text",
+    "subject": "text",
+    "summary": "text",
+    "hosts": 1,
+    "changes": {
+      "new": 1,
+      "gone": 1,
+      "changed": 1
+    }
+  }
+]

@@ -74,7 +74,7 @@ func Doctor(args []string) error {
 	rep := doctor.Run(context.Background(), opts)
 
 	if *jsonOut {
-		if err := writeJSON("doctor", rep); err != nil {
+		if err := doctorJSON.write(rep); err != nil {
 			return err
 		}
 	} else {

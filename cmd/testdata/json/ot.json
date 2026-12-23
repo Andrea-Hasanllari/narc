@@ -1,0 +1,12 @@
+[
+  {
+    "ip": "text",
+    "port": 1,
+    "protocol": "text",
+    "spoke": true,
+    "identity": "text",
+    "fault": "text",
+    "detail": "text",
+    "elapsed_ns": 1
+  }
+]

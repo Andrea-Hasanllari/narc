@@ -1,0 +1,43 @@
+{
+  "schema": "narc.path/1",
+  "target": "text",
+  "ip": "text",
+  "hops": [
+    {
+      "ttl": 1,
+      "ip": "text",
+      "name": "text",
+      "rtt_ns": 1,
+      "silent": true,
+      "dest": true,
+      "unreach": "text"
+    }
+  ],
+  "mtu": {
+    "family": "text",
+    "interface": 1,
+    "ceiling": 1,
+    "kernel": 1,
+    "measured": 1,
+    "signalled": 1,
+    "untestable": 1,
+    "blackhole": true,
+    "detail": "text",
+    "probed": true
+  },
+  "resolvers": [
+    {
+      "server": "text",
+      "addrs": [
+        "text"
+      ],
+      "err": "text"
+    }
+  ],
+  "disagree": true,
+  "started_at": "2026-01-02T03:04:05Z",
+  "elapsed_ns": 1,
+  "skipped": [
+    "text"
+  ]
+}

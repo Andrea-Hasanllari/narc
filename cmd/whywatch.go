@@ -130,7 +130,7 @@ func exitFor(r *why.Report) error {
 // per change, back to back — `jq` reads the stream as it is.
 func (w watchSpec) report(rep, prev *why.Report) error {
 	if w.json {
-		return writeJSON("why", rep)
+		return whyJSON.write(rep)
 	}
 	stamp := rep.StartedAt.Format("15:04:05")
 	if prev == nil {

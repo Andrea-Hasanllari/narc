@@ -1,0 +1,67 @@
+{
+  "schema": "narc.db/1",
+  "engine": "text",
+  "server": "text",
+  "version": "text",
+  "collected_at": "2026-01-02T03:04:05Z",
+  "uptime_ns": 1,
+  "sessions": [
+    {
+      "pid": 1,
+      "user": "text",
+      "db": "text",
+      "client": "text",
+      "app": "text",
+      "state": "text",
+      "wait": "text",
+      "xact_age_ns": 1,
+      "query_age_ns": 1,
+      "query": "text",
+      "blocked_by": [
+        1
+      ],
+      "lock_wait_ns": 1,
+      "flags": [
+        "text"
+      ]
+    }
+  ],
+  "blocking": [
+    {
+      "blocker_pid": 1,
+      "blocked_pid": 1,
+      "blocker": "text",
+      "blocked": "text",
+      "blocker_type": "text"
+    }
+  ],
+  "momentary_waits": 1,
+  "prepared": [
+    {
+      "gid": "text",
+      "owner": "text",
+      "db": "text",
+      "age_ns": 1
+    }
+  ],
+  "replicas": [
+    {
+      "client": "text",
+      "app": "text",
+      "state": "text",
+      "lag_bytes": 1,
+      "lag_time_ns": 1
+    }
+  ],
+  "flags": [
+    "text"
+  ],
+  "not_checked": [
+    {
+      "what": "text",
+      "why": "text",
+      "fix": "text",
+      "blind": true
+    }
+  ]
+}

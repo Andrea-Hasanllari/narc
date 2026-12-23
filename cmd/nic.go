@@ -84,7 +84,7 @@ flags:
 	}
 
 	if *jsonOut {
-		if err := writeJSON("nic", rep); err != nil {
+		if err := nicJSON.write(rep); err != nil {
 			return err
 		}
 	} else {

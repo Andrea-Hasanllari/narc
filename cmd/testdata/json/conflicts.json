@@ -1,0 +1,23 @@
+{
+  "schema": "narc.conflicts/1",
+  "collected_at": "2026-01-02T03:04:05Z",
+  "interval_ns": 1,
+  "samples": 1,
+  "iface": "text",
+  "subnet": "text",
+  "neighbors": 1,
+  "findings": [
+    {
+      "severity": "warning",
+      "kind": "text",
+      "subject": "text",
+      "title": "text",
+      "detail": "text",
+      "evidence": "text",
+      "remedy": "text"
+    }
+  ],
+  "skipped": [
+    "text"
+  ]
+}

@@ -28,11 +28,11 @@ func Caps(args []string) error {
 	caps := platform.Capabilities()
 
 	if *jsonOut {
-		return writeJSON("caps", map[string]any{
-			"os":           runtime.GOOS,
-			"arch":         runtime.GOARCH,
-			"supported_os": platform.Supported(),
-			"capabilities": caps,
+		return capsJSON.write(capsReport{
+			OS:           runtime.GOOS,
+			Arch:         runtime.GOARCH,
+			SupportedOS:  platform.Supported(),
+			Capabilities: caps,
 		})
 	}
 

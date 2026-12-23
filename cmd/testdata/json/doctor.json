@@ -1,0 +1,27 @@
+{
+  "schema": "narc.doctor/1",
+  "host": "text",
+  "iface": "text",
+  "subnet": "text",
+  "gateway": "text",
+  "resolvers": [
+    "text"
+  ],
+  "started_at": "2026-01-02T03:04:05Z",
+  "elapsed_ns": 1,
+  "findings": [
+    {
+      "severity": "warning",
+      "area": "text",
+      "title": "text",
+      "detail": "text",
+      "remedy": "text"
+    }
+  ],
+  "ok": [
+    "text"
+  ],
+  "skipped": [
+    "text"
+  ]
+}

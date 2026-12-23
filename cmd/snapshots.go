@@ -75,11 +75,7 @@ func snapshotsList(args []string) error {
 		for _, e := range entries {
 			total += e.Size
 		}
-		return writeJSON("snapshots", struct {
-			Dir       string           `json:"dir"`
-			Snapshots []snapshot.Entry `json:"snapshots"`
-			Bytes     int64            `json:"total_bytes"`
-		}{snapshot.Dir(), entries, total})
+		return snapshotsJSON.write(snapshotsReport{snapshot.Dir(), entries, total})
 	}
 	fmt.Printf("%s %s   %s\n", dTitle.Render("narc"), dDim.Render("· snapshots"), dDim.Render(snapshot.Dir()))
 	if len(entries) == 0 {

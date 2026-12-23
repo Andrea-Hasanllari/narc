@@ -83,7 +83,7 @@ flags:
 	rep := conflict.Collect(ctx, o)
 
 	if *jsonOut {
-		if err := writeJSON("conflicts", rep); err != nil {
+		if err := conflictsJSON.write(rep); err != nil {
 			return err
 		}
 	} else {
