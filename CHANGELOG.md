@@ -177,6 +177,9 @@ from source before it.
 - **A receiver that doesn't say what it has replayed is no longer judged by it.** A healthy
   `pg_receivewal` was flagged as lagging. Its lag is now what it has not received yet,
   and whether it saved or applied the rest is listed under "not checked".
+- **`why` no longer reports another SQL Server instance's health.** A `$NARC_DSN` that names
+  an instance and no port (`sqlserver://db1/SALES`) was taken for the server on 1433,
+  and the driver connected to the instance's own port. Put the port in the DSN.
 - **Output sent to `/dev/null` is not a terminal.** `narc subnet <CIDR> >/dev/null`, as in
   a cron job, tried to open the live panel and exited 69. It now runs as it does into a
   file or a pipe.

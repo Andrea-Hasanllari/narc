@@ -1082,6 +1082,11 @@ func (w *walk) probeDep(ctx context.Context, ip string, det *hostdetail.Report) 
 		l.Detail = fmt.Sprintf("$NARC_DSN points at %s, not %s — narc won't report another server's health here", dsnH, w.target.Host)
 		return l
 	}
+	if name := db.UnportedInstance(w.opts.DSN); name != "" {
+		l.Status = Skipped
+		l.Detail = fmt.Sprintf("$NARC_DSN names the instance %s and no port, so narc can't tell if that is the server on %d — put its port in the DSN", name, w.port)
+		return l
+	}
 	if dsnP != 0 && dsnP != w.port {
 		l.Status = Skipped
 		l.Detail = fmt.Sprintf("$NARC_DSN points at port %d, not %d — same host, different server", dsnP, w.port)
@@ -1302,7 +1307,7 @@ func dsnHostPort(dsn string) (host string, port int, ok bool) {
 		case "mysql", "mariadb":
 			port = 3306
 		case "sqlserver", "mssql":
-			if !strings.Contains(host, `\\`) { // a named instance has a port of its own
+			if db.UnportedInstance(dsn) == "" {
 				port = 1433
 			}
 		}

@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/microsoft/go-mssqldb/msdsn"
 )
 
 // ServerAddr pulls the server address out of any of the three DSN grammars narc
@@ -18,6 +19,9 @@ import (
 func ServerAddr(dsn string) (host string, port int, ok bool) {
 	if host, port, ok, sure := postgresAddr(dsn); sure {
 		return host, port, ok
+	}
+	if cfg, isMSSQL := mssqlConfig(dsn); isMSSQL {
+		return cfg.Host, int(cfg.Port), cfg.Host != ""
 	}
 	split := func(hostport string) (string, int, bool) {
 		hostport = strings.TrimSpace(hostport)
@@ -102,6 +106,28 @@ func postgresAddr(dsn string) (host string, port int, ok, sure bool) {
 		}
 	}
 	return cfg.Host, int(cfg.Port), cfg.Host != "", true
+}
+
+// mssqlConfig asks SQL Server's driver. "sqlserver://db1/SALES" and
+// "server=db1\SALES" name an instance, not a database.
+func mssqlConfig(dsn string) (msdsn.Config, bool) {
+	switch EngineFromDSN(dsn) {
+	case "sqlserver", "mssql":
+	default:
+		return msdsn.Config{}, false
+	}
+	cfg, err := msdsn.Parse(dsn)
+	return cfg, err == nil
+}
+
+// UnportedInstance is the SQL Server instance that a DSN names without a port,
+// or "". The driver then asks the server where the instance listens, so the DSN
+// alone does not say which port it goes to (F134).
+func UnportedInstance(dsn string) string {
+	if cfg, ok := mssqlConfig(dsn); ok && cfg.Port == 0 {
+		return cfg.Instance
+	}
+	return ""
 }
 
 // EngineFromDSN reads the engine off a connection string's scheme or grammar,
