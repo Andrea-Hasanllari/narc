@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"net"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -339,6 +340,9 @@ func (m *ConnsModel) connsInspect() string {
 		cCyan.Render(hostPortStr(s.LocalAddr, s.LocalPort)+" → "+hostPortStr(s.RemoteAddr, s.RemotePort)) + "\n")
 
 	owner := "no owning process (closed, or another user's — run as root to attribute)"
+	if slices.Contains(s.Flags, "not-accepted") {
+		owner = "no owning process: the service has not accepted it"
+	}
 	if s.PID != 0 {
 		owner = fmt.Sprintf("%s  pid %d  uid %d", dashE(s.Process), s.PID, s.UID)
 		if s.Unit != "" {

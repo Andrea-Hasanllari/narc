@@ -12,7 +12,9 @@ package conns
 import (
 	"context"
 	"fmt"
+	"maps"
 	"net"
+	"net/netip"
 	"slices"
 	"sort"
 	"strconv"
@@ -161,6 +163,9 @@ type Report struct {
 	local     func(addr string) bool
 	attribute func([]Socket) // fills PID/Process on listeners, on demand
 	hostWide  []Fault        // the ones that belong to no process
+	// again reads the table a second time, a moment later, and has the ends of
+	// every connection that is still waiting to be accepted. Nil without one.
+	again func() map[[2]string]bool
 }
 
 // Options tunes what counts as a red flag and what to include.
@@ -180,6 +185,10 @@ type Options struct {
 	// DeadPeerSilence is how long the far end must have gone without acking
 	// data that is in flight. Both conditions are required.
 	DeadPeerSilence time.Duration
+
+	// OneLook leaves out the second look at a service that does not accept: for a
+	// caller that has no use for the verdict and no time to wait for it.
+	OneLook bool
 
 	// Dumped, when set, is called once the kernel's socket table has been
 	// read and before the slow attribution to processes begins. It lets a
@@ -447,7 +456,8 @@ func (r *Report) analyze(o Options) {
 		}
 	}
 
-	for pid, a := range byPID {
+	for _, pid := range slices.Sorted(maps.Keys(byPID)) { // the same order on each run
+		a := byPID[pid]
 		p := ProcPressure{PID: pid, Process: a.proc, Total: a.total,
 			CloseWait: a.closeWait, SynSent: a.synSent, Established: a.estab}
 
@@ -469,15 +479,15 @@ func (r *Report) analyze(o Options) {
 					r.Sockets[i].Flags = append(r.Sockets[i].Flags, "syn-sent")
 				}
 			}
-			if port, n, ok := r.localSynTarget(a.idx); ok {
+			if at, n, ok := r.localSynTarget(a.idx); ok {
 				// The far end is this host. Nothing between two machines can be
 				// at fault, and "check route + firewall" sent the reader to the
 				// network for a service that is not accepting.
-				why := r.localListenerReason(port)
+				why := r.localListenerReason(at)
 				p.flag("syn-sent-local", why)
-				p.LocalPort = port
+				p.LocalPort = int(at.Port())
 				r.Flags = append(r.Flags, fmt.Sprintf("syn-sent to this host: %s ×%d to :%d (%s)",
-					ownerLabel(a.proc, pid, a.unit), n, port, shortReason(why)))
+					ownerLabel(a.proc, pid, a.unit), n, at.Port(), shortReason(why)))
 			} else {
 				p.flag("syn-sent-storm", fmt.Sprintf("%d half-open connects — peer unreachable/filtered: check route + firewall to the remote ports", a.synSent))
 				r.Flags = append(r.Flags, fmt.Sprintf("syn-sent storm: %s ×%d (path likely broken)",
@@ -510,7 +520,12 @@ func (r *Report) analyze(o Options) {
 			"accept() backlog stall or SYN flood; check the listener + net.ipv4.tcp_max_syn_backlog")
 	}
 
-	sort.Slice(r.Pressure, func(i, j int) bool { return r.Pressure[i].Total > r.Pressure[j].Total })
+	sort.Slice(r.Pressure, func(i, j int) bool {
+		if r.Pressure[i].Total != r.Pressure[j].Total {
+			return r.Pressure[i].Total > r.Pressure[j].Total
+		}
+		return r.Pressure[i].PID < r.Pressure[j].PID
+	})
 }
 
 // unowned judges the sockets whose process narc may not see: another user's,
@@ -524,13 +539,13 @@ func (r *Report) unowned(o Options) {
 	}
 	type key struct{ state, who string }
 	groups := map[key][]int{}
-	waiting := map[int][]int{} // by port: nobody has accepted them, so they have no owner at all
+	waiting := map[netip.AddrPort][]int{} // by address: nobody has accepted them, so they have no owner at all
 	for i, s := range r.Sockets {
-		if s.PID != 0 || (s.State != "CLOSE_WAIT" && s.State != "SYN_SENT") {
+		if s.PID != 0 || (s.State != "CLOSE_WAIT" && s.State != "SYN_SENT" && !s.neverAccepted()) {
 			continue
 		}
-		if s.State == "CLOSE_WAIT" && s.Inode == 0 {
-			waiting[s.LocalPort] = append(waiting[s.LocalPort], i)
+		if s.neverAccepted() {
+			waiting[localEnd(s)] = append(waiting[localEnd(s)], i)
 			continue
 		}
 		who := s.Unit
@@ -565,6 +580,9 @@ func (r *Report) unowned(o Options) {
 			f.Title = fmt.Sprintf("%s can't reach its peer — %d connections stuck in SYN_SENT", k.who, len(idx))
 			f.Remedy = fmt.Sprintf("the peer is unreachable or filtered: narc why %s",
 				net.JoinHostPort(first.RemoteAddr, strconv.Itoa(first.RemotePort)))
+			if at, _, own := r.localSynTarget(idx); own {
+				f.Remedy = r.localListenerReason(at)
+			}
 		default:
 			continue
 		}
@@ -574,11 +592,7 @@ func (r *Report) unowned(o Options) {
 		}
 		found = append(found, f)
 	}
-	for port, idx := range waiting {
-		if len(idx) >= o.CloseWait {
-			found = append(found, r.notAccepted(port, idx))
-		}
-	}
+	found = append(found, r.notAccepted(waiting, o.CloseWait)...)
 	slices.SortFunc(found, func(a, b Fault) int { return strings.Compare(a.Title, b.Title) })
 	for _, f := range found {
 		r.Flags = append(r.Flags, f.Title+" ("+f.Detail+")")
@@ -586,58 +600,228 @@ func (r *Report) unowned(o Options) {
 	r.hostWide = append(r.hostWide, found...)
 }
 
-// stuckAfter is how long a connection must have waited to be accepted before the
-// service counts as stuck and not just busy. Reasoned, not measured.
-const stuckAfter = 5 * time.Second
+// stuckAfter is how long a connection must have waited to be accepted before
+// narc looks a second time, and secondLook is how long after. Reasoned, not
+// measured.
+const (
+	stuckAfter = 5 * time.Second
+	secondLook = 3 * time.Second
+	// shortWait is what a client may wait to be accepted without that being worth
+	// a word: a server that empties its queue in batches has a queue in between.
+	shortWait = time.Second
+)
 
 // notAccepted is the fault of a service whose clients connected, waited and went
 // away before it called accept(). The kernel holds those sockets and no process
 // does, so "leaking" is the wrong word and root can't name an owner (F158).
-func (r *Report) notAccepted(port int, idx []int) Fault {
-	var longest time.Duration
+//
+// A long wait alone only shows a queue: a service that takes one client a second
+// has one too. It is stuck when none of them has left by the second look (F165).
+func (r *Report) notAccepted(waiting map[netip.AddrPort][]int, enough int) []Fault {
+	var at []netip.AddrPort
+	for a, idx := range waiting {
+		if r.justArrived(idx) {
+			continue
+		}
+		// A short queue is full with fewer clients than the threshold (F172).
+		l, ok := r.listenerAt(a)
+		if len(idx) >= enough || ok && l.TxQueue > 0 && l.RxQueue >= l.TxQueue && r.longestWait(idx) >= stuckAfter {
+			at = append(at, a)
+		}
+	}
+	slices.SortFunc(at, netip.AddrPort.Compare)
+
+	// The names first: looking them up is quick, and the second look, one for
+	// all of them, may use up the time there is.
+	type service struct{ who, remedy string }
+	names := make([]service, len(at))
+	look := false
+	for i, a := range at {
+		names[i].who, names[i].remedy = r.serviceAt(a)
+		look = look || r.longestWait(waiting[a]) >= stuckAfter
+	}
+	var later map[[2]string]bool
+	if look && r.again != nil {
+		later = r.again()
+	}
+
+	var out []Fault
+	for i, a := range at {
+		idx := waiting[a]
+		who, remedy, longest := names[i].who, names[i].remedy, r.longestWait(idx)
+		idle := longest >= stuckAfter && !slices.ContainsFunc(idx, func(i int) bool { return !later[ends(r.Sockets[i])] })
+		// A service that takes one client at a time and works on each for longer
+		// than the second look accepts none in it either, and a restart would throw
+		// that work away. Only a full queue is an outage by itself: the kernel turns
+		// new clients away.
+		l, ok := r.listenerAt(a)
+		full := ok && l.TxQueue > 0 && l.RxQueue > l.TxQueue
+		f := Fault{
+			Broken: idle && full,
+			Title:  fmt.Sprintf("%s accepted no client in %s — %s", who, secondLook, r.clients(idx)),
+			Detail: fmt.Sprintf("the longest has waited %s: stuck, or busy with each client for longer than %s", longest.Round(time.Second), secondLook),
+			Remedy: "if its log shows that it still finishes requests, it is overloaded and needs more workers; if not, " + remedy,
+		}
+		if f.Broken {
+			f.Title = fmt.Sprintf("%s turns new clients away, its queue is full — %s", who, r.clients(idx))
+			f.Detail = fmt.Sprintf("the longest has waited %s, and in %s it accepted none", longest.Round(time.Second), secondLook)
+		}
+		if !idle {
+			f.Title = fmt.Sprintf("%s is slow to accept connections — %s", who, r.clients(idx))
+			f.Detail = "busy for a moment, too slow for its clients, or stuck"
+			f.Remedy = "run this again in 10 seconds; if they are still there, " + remedy
+		}
+		for _, i := range idx {
+			r.Sockets[i].Flags = append(r.Sockets[i].Flags, "not-accepted")
+			r.Sockets[i].Remedy = f.Remedy
+		}
+		out = append(out, f)
+	}
+	return out
+}
+
+// clients says how many wait to be accepted, and how many of them have gone.
+func (r *Report) clients(idx []int) string {
+	gone := 0
+	for _, i := range idx {
+		if r.Sockets[i].State == "CLOSE_WAIT" {
+			gone++
+		}
+	}
+	n := words.Count(len(idx), "client")
+	switch gone {
+	case len(idx):
+		return n + " connected and gave up"
+	case 0:
+		return n + " connected and still " + words.Noun(len(idx), "waits", "wait")
+	}
+	return fmt.Sprintf("%s connected, and %d of them gave up", n, gone)
+}
+
+// justArrived is true when nobody has given up and nobody has waited long. A wait
+// that is not known, as without tcp_info, does not count as short.
+func (r *Report) justArrived(idx []int) bool {
+	return !slices.ContainsFunc(idx, func(i int) bool {
+		s := r.Sockets[i]
+		return s.State == "CLOSE_WAIT" || s.Info == nil || time.Duration(s.Info.LastAckRecv)*time.Millisecond >= shortWait
+	})
+}
+
+func (r *Report) longestWait(idx []int) (longest time.Duration) {
 	for _, i := range idx {
 		if info := r.Sockets[i].Info; info != nil {
 			longest = max(longest, time.Duration(info.LastAckRecv)*time.Millisecond)
 		}
 	}
-	who := "the service on :" + strconv.Itoa(port)
-	remedy := fmt.Sprintf("find it with sudo ss -lntp 'sport = :%d', see its log, then restart it", port)
-	if l, ok := r.listenerOn(port); ok && l.Process != "" {
-		who = fmt.Sprintf("%s(%d) on :%d", l.Process, l.PID, port)
-		remedy = "see its log for what it is stuck on, then restart it: " + restartAdvice(l.PID, l.Unit, l.cgroupPath)
-	}
-	f := Fault{
-		Broken: longest >= stuckAfter,
-		Title:  fmt.Sprintf("%s does not accept connections — %d clients connected and gave up", who, len(idx)),
-		Detail: fmt.Sprintf("the longest has waited %s", longest.Round(time.Second)),
-		Remedy: remedy,
-	}
-	if !f.Broken {
-		f.Title = fmt.Sprintf("%s is slow to accept connections — %d clients connected and gave up", who, len(idx))
-		f.Detail = "busy for a moment, or stuck"
-		f.Remedy = "run this again in 10 seconds; if they are still there, " + remedy
-	}
-	for _, i := range idx {
-		r.Sockets[i].Flags = append(r.Sockets[i].Flags, "not-accepted")
-		r.Sockets[i].Remedy = f.Remedy
-	}
-	return f
+	return longest
 }
 
-// listenerOn is the TCP listener on a port, with its process if narc may see it.
-func (r *Report) listenerOn(port int) (Socket, bool) {
+// serviceAt names the service that listens on an address, and says how to get it
+// going again.
+func (r *Report) serviceAt(at netip.AddrPort) (who, remedy string) {
+	port := int(at.Port())
+	who = "the service on " + at.String()
+	remedy = fmt.Sprintf("find it with sudo ss -lntp 'sport = :%d', see its log, then restart it", port)
+	if l, ok := r.listenerAt(at); ok && l.Process != "" {
+		on := at.String()
+		if a, err := netip.ParseAddr(l.LocalAddr); err == nil && a.IsUnspecified() {
+			on = ":" + strconv.Itoa(port)
+		}
+		who = fmt.Sprintf("%s(%d) on %s", l.Process, l.PID, on)
+		switch {
+		case l.Process == "systemd":
+			// It holds the port for a unit that has not taken it over.
+			who = "the service that systemd listens for on " + on
+			list := "systemctl list-sockets"
+			if l.PID != 1 {
+				list = "systemctl --user list-sockets"
+			}
+			remedy = list + " names its unit: see that unit's log, then restart the unit"
+		case l.PID == 1:
+			remedy = "see its log for what it is stuck on, then restart its container"
+		default:
+			remedy = "see its log for what it is stuck on, then restart it: " + restartAdvice(l.PID, l.Unit, l.cgroupPath)
+		}
+	}
+	return who, remedy
+}
+
+// stillWaiting has the ends of the connections that nobody has accepted.
+func stillWaiting(socks []Socket) map[[2]string]bool {
+	there := map[[2]string]bool{}
+	for _, s := range socks {
+		if s.neverAccepted() {
+			there[ends(s)] = true
+		}
+	}
+	return there
+}
+
+// neverAccepted is true for a connection that no process has: the kernel gives
+// one its inode when a process accepts it, and not before.
+func (s Socket) neverAccepted() bool {
+	return s.PID == 0 && s.Inode == 0 && strings.HasPrefix(s.Proto, "tcp") && (s.State == "CLOSE_WAIT" || s.State == "ESTABLISHED")
+}
+
+// ends tells one connection from another.
+func ends(s Socket) [2]string {
+	return [2]string{net.JoinHostPort(s.LocalAddr, strconv.Itoa(s.LocalPort)), net.JoinHostPort(s.RemoteAddr, strconv.Itoa(s.RemotePort))}
+}
+
+// localEnd is the address and port that a socket has on this host.
+func localEnd(s Socket) netip.AddrPort {
+	a, _ := netip.ParseAddr(s.LocalAddr) // the zero Addr matches only a wildcard
+	return netip.AddrPortFrom(a.Unmap(), uint16(s.LocalPort))
+}
+
+// listenerAt is the TCP listener that connections to this address arrive at, with
+// its process if narc may see it. Two services can have one port on two
+// addresses, and the first one found was named and given a "kill" (F164). When
+// several processes share the socket's address, it is none of them for certain.
+func (r *Report) listenerAt(at netip.AddrPort) (Socket, bool) {
+	var best []Socket
+	rank := 0
 	for _, l := range r.listeners {
-		if l.LocalPort != port || !strings.HasPrefix(l.Proto, "tcp") {
+		if l.LocalPort != int(at.Port()) || !strings.HasPrefix(l.Proto, "tcp") {
 			continue
 		}
-		if l.Process == "" && r.attribute != nil {
-			one := []Socket{l}
-			r.attribute(one)
-			l = one[0]
+		a, err := netip.ParseAddr(l.LocalAddr)
+		n := 0
+		switch a = a.Unmap(); {
+		case err != nil:
+		case a == at.Addr():
+			n = 3
+		case !a.IsUnspecified():
+		case a.Is4() == at.Addr().Is4():
+			n = 2
+		case a.Is6(): // [::] takes IPv4 as well, unless told not to
+			n = 1
 		}
-		return l, true
+		if n == 0 || n < rank {
+			continue
+		}
+		if n > rank {
+			best, rank = nil, n
+		}
+		best = append(best, l)
 	}
-	return Socket{}, false
+	if len(best) == 0 {
+		return Socket{}, false
+	}
+	if best[0].Process == "" && r.attribute != nil {
+		r.attribute(best)
+	}
+	for _, l := range best[1:] {
+		// The kernel gives each worker its own share of the clients, so one full
+		// queue turns some away, whichever is listed first.
+		if l.TxQueue > 0 && (best[0].TxQueue == 0 || l.RxQueue-l.TxQueue > best[0].RxQueue-best[0].TxQueue) {
+			best[0].RxQueue, best[0].TxQueue = l.RxQueue, l.TxQueue
+		}
+		if l.PID != best[0].PID {
+			best[0].PID, best[0].Process, best[0].Unit, best[0].cgroupPath = 0, "", "", ""
+		}
+	}
+	return best[0], true
 }
 
 // wholeHost records a fault that no single process owns.
@@ -647,13 +831,13 @@ func (r *Report) wholeHost(title, remedy string) {
 }
 
 // localSynTarget reports whether most of these SYN_SENT sockets are aimed at
-// this host itself, and at which port (the commonest).
-func (r *Report) localSynTarget(idx []int) (port, n int, ok bool) {
+// this host itself, and at which of its addresses and ports (the commonest).
+func (r *Report) localSynTarget(idx []int) (at netip.AddrPort, n int, ok bool) {
 	if r.local == nil {
-		return 0, 0, false
+		return at, 0, false
 	}
 	total := 0
-	byPort := map[int]int{}
+	byEnd := map[netip.AddrPort]int{}
 	for _, i := range idx {
 		s := r.Sockets[i]
 		if s.State != "SYN_SENT" {
@@ -661,22 +845,23 @@ func (r *Report) localSynTarget(idx []int) (port, n int, ok bool) {
 		}
 		total++
 		if r.local(s.RemoteAddr) {
-			byPort[s.RemotePort]++
+			byEnd[localEnd(Socket{LocalAddr: s.RemoteAddr, LocalPort: s.RemotePort})]++
 		}
 	}
-	for p, c := range byPort {
-		if c > n || (c == n && p < port) {
-			port, n = p, c
+	for p, c := range byEnd {
+		if c > n || (c == n && p.Compare(at) < 0) {
+			at, n = p, c
 		}
 	}
-	return port, n, total > 0 && 2*n > total
+	return at, n, total > 0 && 2*n > total
 }
 
 // localListenerReason says why a SYN to this host's own port goes unanswered.
 // A port with no listener answers with a reset — that is "refused", never
 // SYN_SENT — so there are only two explanations, and the queue tells them apart.
-func (r *Report) localListenerReason(port int) string {
-	if l, ok := r.listenerOn(port); ok {
+func (r *Report) localListenerReason(at netip.AddrPort) string {
+	port := int(at.Port())
+	if l, ok := r.listenerAt(at); ok {
 		who := ":" + strconv.Itoa(port)
 		if l.Process != "" {
 			who = fmt.Sprintf("%s(%d) on :%d", l.Process, l.PID, port)

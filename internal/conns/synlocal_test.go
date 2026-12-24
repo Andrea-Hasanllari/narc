@@ -27,7 +27,7 @@ func onlyPressure(t *testing.T, r *Report) ProcPressure {
 // BUG-11: a full local listener is named, not the route.
 func TestSynSentToFullLocalListener(t *testing.T) {
 	r := synReport(25, "10.0.0.5", 8090)
-	r.listeners = []Socket{{Proto: "tcp", State: "LISTEN", LocalPort: 8090, RxQueue: 2, TxQueue: 1, PID: 9, Process: "server"}}
+	r.listeners = []Socket{{Proto: "tcp", State: "LISTEN", LocalAddr: "0.0.0.0", LocalPort: 8090, RxQueue: 2, TxQueue: 1, PID: 9, Process: "server"}}
 	r.analyze(DefaultOptions())
 	p := onlyPressure(t, r)
 	if p.Flags[0] != "syn-sent-local" || p.LocalPort != 8090 {

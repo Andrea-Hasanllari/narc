@@ -190,8 +190,9 @@ from source before it.
   another user's service with many sockets in CLOSE_WAIT was "no leaks", exit 0. It is
   now reported with its unit, port or peer, exit 2.
 - **`conns` and `doctor` name a service that has stopped accepting connections.** Its clients
-  connect, wait and go away, and no process owns what is left. That is exit 2 once one has
-  waited 5 s, else a warning. The sockets have the flag `not-accepted`.
+  connect and wait or go away, and no process owns those connections. That is exit 2 when its
+  queue is full, one has waited 5 s and none is accepted in 3 s more, else a warning. The
+  sockets have the flag `not-accepted`. `why` no longer calls them a leak of this host.
 - **A systemd unit is named only if its name can be one.** Any user can give a cgroup a name
   with shell or terminal control characters, and narc printed it in a command to paste.
 - **`nic` no longer calls the port of the default route unused.** Started without its cable, it
@@ -402,6 +403,8 @@ one that admits a gap:
   retries) but its retry threshold has not been tuned on a real interference
   incident.
 - `drift` does not compare certificates.
+- `conns` finds a service that does not accept by its waiting clients: ten, or as many as fill
+  its queue. With fewer it says nothing, nor for a queue of length 0.
 - The captive-portal, VPN-routing and clock checks were staged (DNAT'd port 80, a
   tun device with no far end, a server's `Date` header), not met on a real hotel
   network, WireGuard split tunnel or drifted clock.

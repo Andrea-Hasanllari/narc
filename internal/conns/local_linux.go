@@ -105,6 +105,24 @@ func (c *localCollector) Collect(ctx context.Context) (*Report, error) {
 		attributeUnits(ls)
 		attributeProcesses(ctx, ls, nil)
 	}
+	r.again = func() map[[2]string]bool {
+		if c.opts.OneLook {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(secondLook):
+		}
+		later, err := netlinkSockets(ctx, false)
+		if err != nil {
+			later, err = procSockets(ctx, false)
+		}
+		if err != nil {
+			return nil
+		}
+		return stillWaiting(later)
+	}
 	r.analyze(c.opts)
 	return r, nil
 }

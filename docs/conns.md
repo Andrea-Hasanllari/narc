@@ -112,14 +112,17 @@ narc conns --json | jq '.pressure'
 | `--syn-recv` | 100 | flag ≥ this many total `SYN_RECV` sockets (accept backlog stall or SYN flood) |
 | `--socket-hog` | 200 | flag a process holding ≥ this many sockets (fd / connection-pool leak) |
 
-All six thresholds are a count to flag *at or above*, so the minimum is 1 — `0`
+All five thresholds are a count to flag *at or above*, so the minimum is 1 — `0`
 would flag every process and narc says so rather than producing a report where
 everything is an anomaly.
 
-Connections that a service never accepted, and whose clients have gone, are in
-`CLOSE_WAIT` too. No process owns them, so narc names the listener: it "does not accept
-connections" (exit 2) once one has waited 5 s, and is "slow to accept" (exit 1) before
-that. Their flag is `not-accepted`, and `--close-wait` sets how many it takes.
+Connections that a service never accepted are `ESTABLISHED`, or in `CLOSE_WAIT` once
+their clients have gone. No process owns them, so narc names the listener: it "turns new clients
+away" (exit 2) when its queue is full, one has waited 5 s and none is accepted in 3 s more.
+With room in the queue it "accepted no client in 3 s" (exit 1): it is stuck, or busy with each
+client for longer than that. Else it is "slow to accept" (exit 1). Clients that
+still wait count as well. Their flag is `not-accepted`; `--close-wait` sets how many it
+takes, and fewer are enough when they fill the queue.
 
 Exit status: **0** no red flags · **1** worth knowing · **2** broken now: a process
 leaking sockets, connections that can't be made, or three or more half-open to one peer.
