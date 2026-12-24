@@ -116,6 +116,11 @@ All six thresholds are a count to flag *at or above*, so the minimum is 1 — `0
 would flag every process and narc says so rather than producing a report where
 everything is an anomaly.
 
+Connections that a service never accepted, and whose clients have gone, are in
+`CLOSE_WAIT` too. No process owns them, so narc names the listener: it "does not accept
+connections" (exit 2) once one has waited 5 s, and is "slow to accept" (exit 1) before
+that. Their flag is `not-accepted`, and `--close-wait` sets how many it takes.
+
 Exit status: **0** no red flags · **1** worth knowing · **2** broken now: a process
 leaking sockets, connections that can't be made, or three or more half-open to one peer.
 The same reading as `doctor`.

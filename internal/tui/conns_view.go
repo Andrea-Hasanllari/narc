@@ -431,7 +431,7 @@ func colorState(state string) string {
 // colorConnFlag tints a per-socket flag by severity.
 func colorConnFlag(f string) string {
 	switch f {
-	case "close-wait":
+	case "close-wait", "not-accepted":
 		return cRed.Render(f)
 	case "syn-sent":
 		return cOrange.Render(f)

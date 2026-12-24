@@ -58,7 +58,7 @@ func TestALeakIsReportedWithoutItsOwner(t *testing.T) {
 		}
 		return out
 	}
-	served := Socket{Proto: "tcp", State: "CLOSE_WAIT", LocalPort: 5432, RemoteAddr: "192.0.2.1", RemotePort: 40000}
+	served := Socket{Proto: "tcp", State: "CLOSE_WAIT", LocalPort: 5432, RemoteAddr: "192.0.2.1", RemotePort: 40000, Inode: 7}
 	unit := served
 	unit.Unit, unit.cgroupPath = "app.service", "/system.slice/app.service"
 	calling := Socket{Proto: "tcp", State: "SYN_SENT", LocalPort: 40001, RemoteAddr: "192.0.2.2", RemotePort: 443}
@@ -83,6 +83,23 @@ func TestALeakIsReportedWithoutItsOwner(t *testing.T) {
 		}
 		if len(fs) != 1 || !fs[0].Broken || !strings.Contains(fs[0].Title, tc.title) || !strings.Contains(fs[0].Remedy, tc.remedy) {
 			t.Errorf("%s: %+v", tc.name, fs)
+		}
+	}
+}
+
+// F158: nobody has accepted these, so no process leaks them and root names none.
+func TestAServiceThatStoppedAcceptingIsNotALeak(t *testing.T) {
+	o := DefaultOptions()
+	for waited, broken := range map[uint32]bool{200: false, 9000: true} {
+		r := &Report{listeners: []Socket{{Proto: "tcp", State: "LISTEN", LocalPort: 80, PID: 9, Process: "app"}}}
+		for range o.CloseWait {
+			r.Sockets = append(r.Sockets, Socket{Proto: "tcp", State: "CLOSE_WAIT", LocalPort: 80, RemoteAddr: "192.0.2.1", Info: &TCPInfo{LastAckRecv: waited}})
+		}
+		r.analyze(o)
+		fs := r.Faults()
+		if len(fs) != 1 || fs[0].Broken != broken || !strings.Contains(fs[0].Title, "app(9) on :80") ||
+			strings.Contains(fs[0].Title, "leak") || !strings.Contains(fs[0].Remedy, "kill 9") {
+			t.Errorf("waited %d ms: %+v", waited, fs)
 		}
 	}
 }

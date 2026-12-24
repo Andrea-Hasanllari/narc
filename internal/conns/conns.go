@@ -515,8 +515,13 @@ func (r *Report) unowned(o Options) {
 	}
 	type key struct{ state, who string }
 	groups := map[key][]int{}
+	waiting := map[int][]int{} // by port: nobody has accepted them, so they have no owner at all
 	for i, s := range r.Sockets {
 		if s.PID != 0 || (s.State != "CLOSE_WAIT" && s.State != "SYN_SENT") {
+			continue
+		}
+		if s.State == "CLOSE_WAIT" && s.Inode == 0 {
+			waiting[s.LocalPort] = append(waiting[s.LocalPort], i)
 			continue
 		}
 		who := s.Unit
@@ -560,11 +565,70 @@ func (r *Report) unowned(o Options) {
 		}
 		found = append(found, f)
 	}
+	for port, idx := range waiting {
+		if len(idx) >= o.CloseWait {
+			found = append(found, r.notAccepted(port, idx))
+		}
+	}
 	slices.SortFunc(found, func(a, b Fault) int { return strings.Compare(a.Title, b.Title) })
 	for _, f := range found {
 		r.Flags = append(r.Flags, f.Title+" ("+f.Detail+")")
 	}
 	r.hostWide = append(r.hostWide, found...)
+}
+
+// stuckAfter is how long a connection must have waited to be accepted before the
+// service counts as stuck and not just busy. Reasoned, not measured.
+const stuckAfter = 5 * time.Second
+
+// notAccepted is the fault of a service whose clients connected, waited and went
+// away before it called accept(). The kernel holds those sockets and no process
+// does, so "leaking" is the wrong word and root can't name an owner (F158).
+func (r *Report) notAccepted(port int, idx []int) Fault {
+	var longest time.Duration
+	for _, i := range idx {
+		if info := r.Sockets[i].Info; info != nil {
+			longest = max(longest, time.Duration(info.LastAckRecv)*time.Millisecond)
+		}
+	}
+	who := "the service on :" + strconv.Itoa(port)
+	remedy := fmt.Sprintf("find it with sudo ss -lntp 'sport = :%d', see its log, then restart it", port)
+	if l, ok := r.listenerOn(port); ok && l.Process != "" {
+		who = fmt.Sprintf("%s(%d) on :%d", l.Process, l.PID, port)
+		remedy = "see its log for what it is stuck on, then restart it: " + restartAdvice(l.PID, l.Unit, l.cgroupPath)
+	}
+	f := Fault{
+		Broken: longest >= stuckAfter,
+		Title:  fmt.Sprintf("%s does not accept connections — %d clients connected and gave up", who, len(idx)),
+		Detail: fmt.Sprintf("the longest has waited %s", longest.Round(time.Second)),
+		Remedy: remedy,
+	}
+	if !f.Broken {
+		f.Title = fmt.Sprintf("%s is slow to accept connections — %d clients connected and gave up", who, len(idx))
+		f.Detail = "busy for a moment, or stuck"
+		f.Remedy = "run this again in 10 seconds; if they are still there, " + remedy
+	}
+	for _, i := range idx {
+		r.Sockets[i].Flags = append(r.Sockets[i].Flags, "not-accepted")
+		r.Sockets[i].Remedy = f.Remedy
+	}
+	return f
+}
+
+// listenerOn is the TCP listener on a port, with its process if narc may see it.
+func (r *Report) listenerOn(port int) (Socket, bool) {
+	for _, l := range r.listeners {
+		if l.LocalPort != port || !strings.HasPrefix(l.Proto, "tcp") {
+			continue
+		}
+		if l.Process == "" && r.attribute != nil {
+			one := []Socket{l}
+			r.attribute(one)
+			l = one[0]
+		}
+		return l, true
+	}
+	return Socket{}, false
 }
 
 // wholeHost records a fault that no single process owns.
@@ -603,15 +667,7 @@ func (r *Report) localSynTarget(idx []int) (port, n int, ok bool) {
 // A port with no listener answers with a reset — that is "refused", never
 // SYN_SENT — so there are only two explanations, and the queue tells them apart.
 func (r *Report) localListenerReason(port int) string {
-	for _, l := range r.listeners {
-		if l.LocalPort != port || !strings.HasPrefix(l.Proto, "tcp") {
-			continue
-		}
-		if l.Process == "" && r.attribute != nil {
-			one := []Socket{l}
-			r.attribute(one)
-			l = one[0]
-		}
+	if l, ok := r.listenerOn(port); ok {
 		who := ":" + strconv.Itoa(port)
 		if l.Process != "" {
 			who = fmt.Sprintf("%s(%d) on :%d", l.Process, l.PID, port)
