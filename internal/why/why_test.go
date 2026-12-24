@@ -856,3 +856,16 @@ func TestLookups(t *testing.T) {
 		}
 	}
 }
+
+// F156: beside a leak, "the far end is healthy" was said without a look at it.
+func TestTheFarEndIsHealthyOnlyWhenItWasSeenToBe(t *testing.T) {
+	for app, healthy := range map[Status]bool{OK: true, Skipped: false, Degraded: false} {
+		r := &Report{Target: "db:5432", Layers: []Layer{
+			{Name: LayerL4, Status: OK}, {Name: LayerApp, Status: app}, {Name: LayerSelf, Status: Broken, Verdict: "this host leaks."},
+		}}
+		c, s := verdict(r)
+		if c != LayerSelf || strings.Contains(s, "far end is healthy") != healthy || !strings.Contains(s, "this host leaks.") {
+			t.Errorf("APP %v: %s: %s", app, c, s)
+		}
+	}
+}

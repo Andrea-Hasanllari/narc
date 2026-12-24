@@ -192,6 +192,12 @@ from source before it.
 - **`nic` no longer calls the port of the default route unused.** Started without its cable, it
   had "never carried traffic", exit 0. It is now critical.
 - **`drift` no longer prints "nothing has changed" with exit 69,** when a part could not be read.
+- **`why` judges a web server by `GET`, not by `HEAD`.** One that does not know `HEAD` (501)
+  was "erroring", exit 1. One that failed `HEAD` with a 502 and served its pages was
+  "the application behind it is not up", exit 2. The first is now healthy, the second a
+  warning that shows both answers.
+- **`why` says "the far end is healthy" beside a socket leak only when it is.** It also did
+  for a service that had answered nothing.
 - **`why` no longer calls a service healthy that never answers.** A stuck process still accepts
   connections, because the kernel does it. On a web, TLS, PostgreSQL or Redis port that
   is now a warning, exit 1; on others APP is "not checked".

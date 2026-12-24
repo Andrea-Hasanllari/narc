@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Andrea-Hasanllari/narc/internal/hostdetail"
 )
 
 // serve starts h and returns the address pieces probeHTTP takes.
@@ -240,6 +242,35 @@ func TestProbeHTTPAsksForThePathAsTyped(t *testing.T) {
 		probeHTTP(context.Background(), "127.0.0.1", srv.Listener.Addr().(*net.TCPAddr).Port, "127.0.0.1", tg.Path, false, 0)
 		if got != want {
 			t.Errorf("%q: asked for %s, want %s", typed, got, want)
+		}
+	}
+}
+
+// F155: a server that has no HEAD, or fails only that, serves its users.
+func TestAWebServerIsJudgedByGETNotByHEAD(t *testing.T) {
+	page := &HTTP{URL: "http://x/", Status: 200, Connect: time.Millisecond, FirstByte: 2 * time.Millisecond}
+	w := &walk{report: &Report{Target: "x:80"}, port: 80}
+	for _, tc := range []struct {
+		head      int
+		banner    string
+		want, bad Status // with a GET that works, and with one that gives the same error
+	}{
+		{501, "HTTP/1.0 501 Unsupported method", OK, Degraded},
+		{500, "HTTP/1.1 500 Internal Server Error", Degraded, Degraded},
+		{502, "HTTP/1.1 502 Bad Gateway", Degraded, Broken},
+	} {
+		det := &hostdetail.Report{Services: []hostdetail.Service{{Port: 80, State: "open", Source: "native", HTTPStatus: tc.head, Banner: tc.banner}}}
+		l := w.probeApp(det)
+		judgeHTTP(&l, page, "x:80")
+		if l.Status != tc.want || strings.Contains(l.Verdict, "behind it is not") {
+			t.Errorf("HEAD %d, GET 200: %v %q", tc.head, l.Status, l.Verdict)
+		}
+		same := *page
+		same.Status = tc.head
+		l = w.probeApp(det)
+		judgeHTTP(&l, &same, "x:80")
+		if l.Status != tc.bad {
+			t.Errorf("HEAD and GET %d: %v", tc.head, l.Status)
 		}
 	}
 }

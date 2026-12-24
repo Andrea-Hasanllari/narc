@@ -389,7 +389,7 @@ func verdict(r *Report) (culprit, sentence string) {
 		return l.Name, l.verdictLine(r.Target)
 	}
 	if l := r.layer(LayerSelf); l != nil && l.Status == Broken {
-		return l.Name, l.verdictLine(r.Target)
+		return l.Name, r.farEnd() + l.verdictLine(r.Target)
 	}
 
 	// Nothing is broken. Say what narc actually established rather than a bare
@@ -409,10 +409,9 @@ func verdict(r *Report) (culprit, sentence string) {
 	}
 	if len(degraded) > 0 {
 		if missing := r.andNotChecked(); missing != "" {
-			return "", strings.Join(degraded, " and ") + " needs attention." + missing
+			return "", needAttention(degraded) + "." + missing
 		}
-		return "", fmt.Sprintf("nothing between here and %s is down, but %s needs attention.",
-			r.Target, strings.Join(degraded, " and "))
+		return "", fmt.Sprintf("nothing between here and %s is down, but %s.", r.Target, needAttention(degraded))
 	}
 	if r.undecided() {
 		for _, l := range r.Layers {
@@ -434,6 +433,37 @@ func verdict(r *Report) (culprit, sentence string) {
 			r.Target, strings.Join(unknown, ", "))
 	}
 	return "", fmt.Sprintf("everything narc can see between here and %s is healthy.", r.Target)
+}
+
+func needAttention(layers []string) string {
+	verb := " needs attention"
+	if len(layers) > 1 {
+		verb = " need attention"
+	}
+	return strings.Join(layers, " and ") + verb
+}
+
+// farEnd is what may be said about the target when this host is the culprit. It
+// was "healthy" without a look at the layers, also for a service that had
+// answered nothing (F156).
+func (r *Report) farEnd() string {
+	var odd, unknown []string
+	for _, l := range r.Layers {
+		switch {
+		case l.Name == LayerSelf:
+		case l.Status == Degraded:
+			odd = append(odd, l.Name)
+		case l.Status == Skipped:
+			unknown = append(unknown, l.Name)
+		}
+	}
+	switch {
+	case len(odd) > 0:
+		return needAttention(odd) + " at the far end, and "
+	case len(unknown) > 0:
+		return "nothing at the far end is seen to be broken, though narc could not check " + strings.Join(unknown, ", ") + ". "
+	}
+	return "the far end is healthy. "
 }
 
 // andNotChecked is the sentence that goes after a warning when the walk did not
@@ -482,7 +512,7 @@ func (l Layer) verdictLine(target string) string {
 	case LayerDep:
 		return fmt.Sprintf("the network is fine, and %s is accepting connections. the database itself is the problem.", target)
 	case LayerSelf:
-		return fmt.Sprintf("%s is healthy. the problem is on this host.", target)
+		return fmt.Sprintf("the problem with %s is on this host.", target)
 	default:
 		return fmt.Sprintf("%s is where it breaks.", l.Name)
 	}

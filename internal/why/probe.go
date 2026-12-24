@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
 	"os"
 	"sort"
 	"strconv"
@@ -274,9 +275,9 @@ func (w *walk) run(ctx context.Context) {
 	// One real request, timed, when the port speaks HTTP and TLS has not
 	// already failed: the split between network and server is the answer to
 	// "it's slow" (F21).
-	if ok, overTLS := httpService(det); ok && tlsLayer.Status != Broken && appLayer.Status != Broken {
+	if ok, overTLS := httpService(det); ok && tlsLayer.Status != Broken {
 		w.report.HTTP = probeHTTP(ctx, ip, w.port, w.target.Host, w.target.Path, overTLS, w.dnsTime)
-		if h := w.report.HTTP; h.Status == 0 && h.Err != "" && expired(ctx) {
+		if h := w.report.HTTP; h.Status == 0 && h.Err != "" && expired(ctx) && appLayer.Status != Broken {
 			// The server had less than its wait, so silence is no verdict (F146).
 			appLayer = w.outOfTime(LayerApp, "GET "+pathOf(h.URL)+" had no answer yet")
 		} else {
@@ -1121,6 +1122,10 @@ func (w *walk) probeApp(det *hostdetail.Report) Layer {
 		l.Status, l.Finding, l.Detail = Broken, &f, s.Banner
 		l.Verdict = fmt.Sprintf("the network, the port and TLS are fine, and %s is answering — with %s. "+
 			"the web server is up; the application behind it is not.", w.report.Target, s.Banner)
+	case s.State == "open" && s.HTTPStatus == http.StatusNotImplemented:
+		// It does not know HEAD, which is no fault. The GET that follows is
+		// what judges it (F155).
+		l.Status, l.Detail = OK, "answering, though not to HEAD requests"
 	case s.State == "open" && s.HTTPStatus >= 500:
 		f := doctor.NewFinding(doctor.Warning, "app",
 			fmt.Sprintf("the server answers %s to a request for /", s.Banner),
@@ -1561,7 +1566,7 @@ func (w *walk) probeSelf(ctx context.Context, resolved <-chan string, dumped fun
 			"the far end closed and this side never called close() — restart the local client: "+
 				restartHint(procs))
 		l.Status, l.Finding = Broken, &f
-		l.Verdict = fmt.Sprintf("the far end is healthy. this host is leaking sockets to it — "+
+		l.Verdict = fmt.Sprintf("this host is leaking sockets to it — "+
 			"%d stuck in CLOSE_WAIT. the bug is on this side.", byState["CLOSE_WAIT"])
 	case byState["SYN_SENT"] >= o.SynSent:
 		f := doctor.NewFinding(doctor.Critical, "sockets",

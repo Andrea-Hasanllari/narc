@@ -27,7 +27,7 @@ What `up` starts:
 | `:55432` | Postgres 16, healthy until you run `lab.sh block` |
 | `:55306` | MySQL 8.0 |
 | `:9443` | TLS with a certificate that **expired 30 days ago** |
-| `:9444` | TLS with a certificate **expiring in 10 days** |
+| `:9444` | TLS with a certificate **expiring in under 10 days** |
 | `:9445` | TLS with a healthy certificate |
 
 ---
@@ -98,7 +98,7 @@ narc why nope.invalid:443
 
 ```bash
 narc why 127.0.0.1:9443      # expired 30 days ago     → ✗, exit 2
-narc why 127.0.0.1:9444      # expires in 10 days      → ⚠, exit 1
+narc why 127.0.0.1:9444      # expires in 9 days       → ⚠, exit 1
 ```
 
 Degraded and broken are different states, and narc keeps them different.
@@ -168,8 +168,8 @@ docs/demo/lab.sh leak
 narc why 127.0.0.1:<the port it prints>
 ```
 
-The far end is ✓ all the way down and `SELF ✗`: 30 sockets stuck in `CLOSE_WAIT`
-against it. **No other single command tells you that** — it's the cross-layer
+Nothing at the far end is broken and `SELF ✗`: 30 sockets stuck in `CLOSE_WAIT` against
+it. (`APP` reads `?`: the lab's peer speaks no protocol narc knows, and narc says so.) **No other single command tells you that** — it's the cross-layer
 correlation the whole design is for.
 
 ### 10 · A socket leak on this machine

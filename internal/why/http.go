@@ -302,6 +302,22 @@ func judgeHTTP(l *Layer, h *HTTP, target string) {
 		return
 	}
 
+	if l.Status != OK && h.Status < 500 && h.Err == "" {
+		// The two requests disagree. Users send GET, so "the application is
+		// down" would be false, and so would "healthy" (F155).
+		head := l.Detail
+		if head == "" {
+			head = "no answer"
+		}
+		f := doctor.NewFinding(doctor.Warning, "app",
+			fmt.Sprintf("%s answers %s, but a HEAD request for / got: %s", get, h.statusText(), head),
+			"run this again: if it stays like this, only that request fails there, which matters to monitoring that sends HEAD; "+
+				"if it changes, the application fails now and then: check its log")
+		l.Status, l.Finding = Degraded, &f
+		l.Verdict = fmt.Sprintf("%s works for %s, and failed a HEAD request for /. it is the application, not the network.", target, get)
+		l.Extra = append(l.Extra, splitLine(h))
+		return
+	}
 	if l.Status != OK {
 		// Already judged by the identifying probe (a 502 from the HEAD). The
 		// timing still helps, beneath it.

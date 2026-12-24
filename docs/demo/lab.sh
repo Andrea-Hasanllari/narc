@@ -284,7 +284,7 @@ $(c_head "7 · an expired TLS certificate")
   $n why 127.0.0.1:$TLS_EXPIRED
       TLS ✗ expired 30 days ago.
   $n why 127.0.0.1:$TLS_SOON
-      TLS ⚠ expires in 10 days — degraded, exit 1, not an outage yet.
+      TLS ⚠ expires in 9 days — degraded, exit 1, not an outage yet.
 
 $(c_head "8 · the database is blocked (the flagship)")
   docs/demo/lab.sh block
@@ -306,7 +306,7 @@ $(c_head "8b · the blocker is not a session you can kill (⑱)")
 $(c_head "9 · this host is leaking sockets at a healthy peer")
   docs/demo/lab.sh leak
   $n why 127.0.0.1:<the port it prints>
-      far end ✓ all the way down, SELF ✗. the bug is on this side —
+      nothing broken at the far end, SELF ✗. the bug is on this side —
       no other single command tells you that.
 
 $(c_head "10 · a socket leak on this machine")
