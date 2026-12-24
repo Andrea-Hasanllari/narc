@@ -132,3 +132,6 @@ project — several decisions are only recorded there.
 Include `narc caps` output — most surprises are a capability narc did not have
 on that host, and it says so. If it is a wrong *answer* rather than a crash,
 include what the truth was and how you know.
+
+A security problem goes to the private form in [SECURITY.md](SECURITY.md), not into
+an issue.
