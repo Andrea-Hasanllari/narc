@@ -7,9 +7,11 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Andrea-Hasanllari/narc/internal/scan"
@@ -55,17 +57,18 @@ func (r *Report) probeWeb(ctx context.Context) *webProbe {
 	}
 	w := r.web
 	r.mu.Unlock()
-	w.once.Do(func() { w.probe = fetchProbe(ctx, portalURL) })
+	w.once.Do(func() { w.probe = fetchProbe(ctx, portalURL, nil) })
 	return w.probe
 }
 
-func fetchProbe(ctx context.Context, u string) *webProbe {
+// fetchProbe asks for u once. A nil resolver is the host's own.
+func fetchProbe(ctx context.Context, u string, names *net.Resolver) *webProbe {
 	ctx, cancel := context.WithTimeout(ctx, portalTimeout)
 	defer cancel()
 	client := &http.Client{
 		// No proxy: a portal intercepts the network itself, and a proxy would
 		// answer for it. No redirects: the redirect is the finding.
-		Transport:     &http.Transport{Proxy: nil, DisableKeepAlives: true},
+		Transport:     &http.Transport{Proxy: nil, DisableKeepAlives: true, DialContext: (&net.Dialer{Resolver: names}).DialContext},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
@@ -73,12 +76,23 @@ func fetchProbe(ctx context.Context, u string) *webProbe {
 		return &webProbe{err: err}
 	}
 	req.Header.Set("User-Agent", "narc-doctor")
+	var asked, told atomic.Bool
+	req = req.WithContext(httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+		DNSStart: func(httptrace.DNSStartInfo) { asked.Store(true) },
+		DNSDone:  func(httptrace.DNSDoneInfo) { told.Store(true) },
+	}))
 	start := time.Now()
 	resp, err := client.Do(req)
 	p := &webProbe{rtt: time.Since(start)}
 	p.local = start.Add(p.rtt / 2)
 	if err != nil {
 		p.err = err
+		var dns *net.DNSError
+		if ctx.Err() != nil && asked.Load() && !told.Load() && !errors.As(err, &dns) {
+			// The transport gives up with the context's error, which does not say
+			// that the time went into the lookup.
+			p.err = &net.DNSError{Err: err.Error(), Name: req.URL.Hostname(), IsTimeout: true}
+		}
 		return p
 	}
 	defer resp.Body.Close()
@@ -97,10 +111,15 @@ func checkPortal(ctx context.Context, r *Report, _ Options) {
 		return // the gateway check reports a host with no route
 	}
 	p := r.probeWeb(ctx)
+	r.portalAnswer(p, ctx.Err() == nil && scan.CanSend() == nil)
+}
+
+// portalAnswer judges the reply. able: narc had the time and the means to ask.
+func (r *Report) portalAnswer(p *webProbe, able bool) {
 	f, ok := judgePortal(p)
 	if !ok {
 		var dns *net.DNSError
-		if errors.As(p.err, &dns) && !dns.IsTimeout && ctx.Err() == nil && scan.CanSend() == nil {
+		if p != nil && errors.As(p.err, &dns) && able {
 			r.noLookup = dns // what it means depends on the gateway check
 			return
 		}
@@ -134,8 +153,22 @@ func judgeLookup(r *Report) {
 		r.skip("captive portal: %s was not found, and the internet is not reachable", portalHost())
 		return
 	}
-	r.add(NewFinding(Warning, "dns",
-		fmt.Sprintf("the internet is reachable, but the name %s can't be looked up", portalHost()),
+	if r.dnsReported {
+		// The DNS check has reported the servers: one fault, one finding (F167).
+		r.skip("captive portal: %s could not be looked up", portalHost())
+		return
+	}
+	title := fmt.Sprintf("the internet is reachable, but the name %s can't be looked up", portalHost())
+	var dns *net.DNSError
+	if errors.As(r.noLookup, &dns) && dns.IsTimeout {
+		if r.deadResolver {
+			// The lookup may have spent its time on the one already reported.
+			r.skip("captive portal: %s was not looked up in %s", portalHost(), portalTimeout)
+			return
+		}
+		title = fmt.Sprintf("the internet is reachable, but looking up %s got no answer in %s", portalHost(), portalTimeout)
+	}
+	r.add(NewFinding(Warning, "dns", title,
 		"see if other names work: getent hosts example.com; if not, the DNS server can't reach its own upstream: "+
 			"check it, or put another one in /etc/resolv.conf; if they do, something here blocks this one name").
 		WithDetail("%v; without this name narc could not look for a captive portal", r.noLookup))

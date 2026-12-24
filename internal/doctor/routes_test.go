@@ -105,7 +105,7 @@ func TestPortalProbe(t *testing.T) {
 	}
 	for _, c := range cases {
 		srv := httptest.NewServer(c.handler)
-		p := fetchProbe(context.Background(), srv.URL)
+		p := fetchProbe(context.Background(), srv.URL, nil)
 		srv.Close()
 		f, ok := judgePortal(p)
 		if !ok {
@@ -123,7 +123,7 @@ func TestPortalProbe(t *testing.T) {
 		}
 	}
 	// Nothing answering is the upstream check's to report, not a portal.
-	if _, ok := judgePortal(fetchProbe(context.Background(), "http://127.0.0.1:1/")); ok {
+	if _, ok := judgePortal(fetchProbe(context.Background(), "http://127.0.0.1:1/", nil)); ok {
 		t.Error("a refused connection produced a portal verdict")
 	}
 }

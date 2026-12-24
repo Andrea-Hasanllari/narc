@@ -97,8 +97,10 @@ type Report struct {
 
 	web *sharedWeb // the portal/clock request, made once per run
 
-	online   bool  // an address on the internet answered
-	noLookup error // the DNS servers answered, and not with an address for the portal check's name
+	online       bool  // an address on the internet answered
+	dnsReported  bool  // the DNS check has a finding about the servers
+	deadResolver bool  // at least one DNS server gave no answer
+	noLookup     error // the DNS servers answered, and not with an address for the portal check's name
 }
 
 // Options tunes a triage run.
@@ -236,22 +238,29 @@ func Run(ctx context.Context, opts Options) *Report {
 	}
 	wg.Wait()
 	for _, p := range parts {
-		r.Findings = append(r.Findings, p.Findings...)
-		r.OK = append(r.OK, p.OK...)
-		r.Skipped = append(r.Skipped, p.Skipped...)
-		if p.LoginRefused != nil {
-			r.LoginRefused = p.LoginRefused
-		}
-		r.online = r.online || p.online
-		if p.noLookup != nil {
-			r.noLookup = p.noLookup
-		}
+		r.merge(p)
 	}
 	judgeLookup(r)
 
 	r.Elapsed = time.Since(r.StartedAt)
 	sortFindings(r.Findings)
 	return r
+}
+
+// merge takes over what one check found, and what the others need to know of it.
+func (r *Report) merge(p *Report) {
+	r.Findings = append(r.Findings, p.Findings...)
+	r.OK = append(r.OK, p.OK...)
+	r.Skipped = append(r.Skipped, p.Skipped...)
+	if p.LoginRefused != nil {
+		r.LoginRefused = p.LoginRefused
+	}
+	r.online = r.online || p.online
+	r.dnsReported = r.dnsReported || p.dnsReported
+	r.deadResolver = r.deadResolver || p.deadResolver
+	if p.noLookup != nil {
+		r.noLookup = p.noLookup
+	}
 }
 
 // sortFindings ranks worst-first, then groups by area so related problems read

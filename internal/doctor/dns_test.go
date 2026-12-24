@@ -2,6 +2,7 @@ package doctor
 
 import (
 	"context"
+	"errors"
 	"net"
 	"strings"
 	"testing"
@@ -112,6 +113,7 @@ func TestJudgeDNS(t *testing.T) {
 // F149: the test question is about a name that does not exist, and a resolver
 // whose upstream is dead can answer that one.
 func TestARealNameThatIsNotFoundIsAWarningOnlyWhenOnline(t *testing.T) {
+	timeout := &net.DNSError{Err: "i/o timeout", Name: "portal.example", IsTimeout: true}
 	notFound := &net.DNSError{Err: "server misbehaving", Name: "portal.example"}
 	for _, tc := range []struct {
 		name           string
@@ -120,11 +122,98 @@ func TestARealNameThatIsNotFoundIsAWarningOnlyWhenOnline(t *testing.T) {
 	}{
 		{"found", &Report{online: true}, 0, 0},
 		{"not found, online", &Report{online: true, noLookup: notFound}, 1, 0},
+		{"the DNS servers are dead, which is a finding of its own", &Report{online: true, dnsReported: true, noLookup: notFound}, 0, 1},
+		{"no answer in time", &Report{online: true, noLookup: timeout}, 1, 0},
+		{"no answer in time, and a dead server is reported", &Report{online: true, deadResolver: true, noLookup: timeout}, 0, 1},
 		{"not found, offline", &Report{noLookup: notFound}, 0, 1},
 	} {
 		judgeLookup(tc.r)
 		if len(tc.r.Findings) != tc.found || len(tc.r.Skipped) != tc.skipped {
 			t.Errorf("%s: findings %v, skipped %v", tc.name, tc.r.Findings, tc.r.Skipped)
 		}
+	}
+}
+
+// Only a finding about the servers may stand in for the one about the name. No
+// server listed, or none that narc had the time to ask, is not one, and doctor
+// said "nothing wrong found" where no name resolves.
+func TestOnlyADNSFindingSilencesTheNextOne(t *testing.T) {
+	for name, tc := range map[string]struct {
+		said []dnsReply
+		want bool
+	}{
+		"dead":             {[]dnsReply{{}}, true},
+		"cut off":          {[]dnsReply{{cut: true}}, false},
+		"none configured":  {nil, false},
+		"one works of two": {[]dnsReply{{answered: true}, {}}, false},
+	} {
+		r := &Report{Resolvers: make([]string, len(tc.said))}
+		if tc.said == nil {
+			checkDNS(t.Context(), r, Options{})
+		} else {
+			judgeDNS(r, tc.said)
+		}
+		if r.dnsReported != tc.want {
+			t.Errorf("%s: %v", name, r.dnsReported)
+		}
+	}
+}
+
+// F149: what one check learns has to reach the one that judges it.
+func TestAFailedLookupReachesItsVerdict(t *testing.T) {
+	notFound := &net.DNSError{Err: "server misbehaving", Name: "portal.example"}
+	dns := &Report{}
+	dns.portalAnswer(&webProbe{err: notFound}, true)
+	up := &Report{}
+	up.reportUpstream(upstreamFacts{gate: gateUp, v4: reach{tried: true, ok: true}})
+	r := &Report{}
+	r.merge(dns)
+	r.merge(up)
+	judgeLookup(r)
+	found := false
+	for _, f := range r.Findings {
+		found = found || strings.Contains(f.Title, "can't be looked up")
+	}
+	if !found {
+		t.Errorf("got %+v", r.Findings)
+	}
+	slow := &Report{}
+	if slow.portalAnswer(&webProbe{err: &net.DNSError{Err: "i/o timeout", IsTimeout: true}}, true); slow.noLookup == nil {
+		t.Error("a resolver that is silent for real names was only a skipped line")
+	}
+	r = &Report{}
+	if r.merge(&Report{dnsReported: true, deadResolver: true}); !r.dnsReported || !r.deadResolver {
+		t.Error("what the DNS check found is lost on the way to judgeLookup")
+	}
+	unable := &Report{}
+	if unable.portalAnswer(&webProbe{err: notFound}, false); unable.noLookup != nil {
+		t.Error("narc could not ask, which says nothing about the name")
+	}
+}
+
+// F151: an ARP answer from before the ping is no sign of life now.
+func TestAnOldARPAnswerIsNoGateway(t *testing.T) {
+	for age, want := range map[time.Duration]gateState{time.Second: gateNoPing, 20 * time.Second: gateOldARP, time.Minute: gateSilent} {
+		if got := silentGate(2500*time.Millisecond, func(within time.Duration) bool { return age <= within }); got != want {
+			t.Errorf("answered %s ago: %v, want %v", age, got, want)
+		}
+	}
+}
+
+// The transport reported its own deadline, so a lookup that hung was no DNS
+// error, and doctor said "nothing wrong found" where no real name resolves.
+func TestALookupThatHangsIsADNSError(t *testing.T) {
+	mute, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mute.Close()
+	names := &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return new(net.Dialer).DialContext(ctx, "udp", mute.LocalAddr().String())
+	}}
+	p := fetchProbe(t.Context(), "http://portal.example/", names)
+	var dns *net.DNSError
+	if !errors.As(p.err, &dns) || !dns.IsTimeout {
+		t.Errorf("got %#v", p.err)
 	}
 }

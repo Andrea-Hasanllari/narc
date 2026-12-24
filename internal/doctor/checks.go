@@ -237,18 +237,28 @@ func checkGateway(ctx context.Context, r *Report, _ Options) {
 			// tool uninstalled.
 			f.gate = gateUnknown
 		default:
-			f.gate = gateSilent
-			if _, now := scan.AnsweredARP(r.Gateway, time.Since(asked)+time.Second); now {
-				f.gate = gateNoPing
-			} else if _, lately := scan.AnsweredARP(r.Gateway, arpFresh); lately {
-				f.gate = gateOldARP
-			}
+			f.gate = silentGate(time.Since(asked)+time.Second, func(within time.Duration) bool {
+				_, ok := scan.AnsweredARP(r.Gateway, within)
+				return ok
+			})
 		}
 	} else {
 		r.skip("gateway check: %v", err)
 	}
 	wg.Wait()
 	r.reportUpstream(f)
+}
+
+// silentGate is what a gateway that did not answer the ping is, going by when it
+// last answered ARP. Only an answer newer than the ping says that it is there.
+func silentGate(sincePing time.Duration, answeredARP func(within time.Duration) bool) gateState {
+	switch {
+	case answeredARP(sincePing):
+		return gateNoPing
+	case answeredARP(arpFresh):
+		return gateOldARP
+	}
+	return gateSilent
 }
 
 func (r *Report) reportUpstream(f upstreamFacts) {
@@ -344,6 +354,8 @@ func judgeDNS(r *Report, said []dnsReply) {
 			dead = append(dead, ns)
 		}
 	}
+	r.deadResolver = len(dead) > 0
+	r.dnsReported = working == 0 && len(dead)+len(failing) > 0
 	if len(failing) > 0 {
 		// Up, so never "not answering". And no more than a warning: narc asked
 		// for one name, and some resolvers refuse exactly this one (F121).
@@ -362,7 +374,7 @@ func judgeDNS(r *Report, said []dnsReply) {
 	case len(dead) > 0:
 		remedy := "check the dead resolvers"
 		if working > 0 {
-			remedy = "lookups still work via the survivors, but you've lost redundancy — check the dead resolvers"
+			remedy = "the others still answer, but you've lost redundancy — check the dead resolvers"
 		}
 		r.add(NewFinding(Warning, "dns",
 			fmt.Sprintf("%d of %d DNS resolvers not answering (%s)", len(dead), len(said), strings.Join(dead, ", ")),
@@ -435,7 +447,7 @@ func askResolver(ctx context.Context, server string) dnsReply {
 // ports we already know are open.
 func checkLocalTLS(ctx context.Context, r *Report, _ Options) {
 	o := conns.DefaultOptions()
-	o.IncludeListen = true
+	o.IncludeListen, o.OneLook = true, true
 	c, err := conns.Local(o)
 	if err != nil {
 		r.skip("local TLS check: %v", err)

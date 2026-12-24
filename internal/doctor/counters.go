@@ -160,7 +160,7 @@ func judgeListenQueue(ctx context.Context, r *Report, before, after tcpCounters)
 // as rx_queue and the configured maximum as tx_queue.
 func fullListeners(ctx context.Context) (who, remedy string) {
 	o := conns.DefaultOptions()
-	o.IncludeListen = true
+	o.IncludeListen, o.OneLook = true, true
 	c, err := conns.Local(o)
 	if err != nil {
 		return "", ""

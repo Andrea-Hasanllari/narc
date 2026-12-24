@@ -195,6 +195,9 @@ from source before it.
   sockets have the flag `not-accepted`. `why` no longer calls them a leak of this host.
 - **A systemd unit is named only if its name can be one.** Any user can give a cgroup a name
   with shell or terminal control characters, and narc printed it in a command to paste.
+- **`doctor` reports dead DNS servers once,** not also as a name that can't be looked up.
+- **`doctor` reports a resolver that is silent for real names.** One that answers narc's test
+  name by itself and gets no further was "answering", and the run "nothing wrong found".
 - **`nic` no longer calls the port of the default route unused.** Started without its cable, it
   had "never carried traffic", exit 0. It is now critical.
 - **`drift` no longer prints "nothing has changed" with exit 69,** when a part could not be read.

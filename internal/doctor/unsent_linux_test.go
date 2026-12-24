@@ -4,6 +4,7 @@ import (
 	"context"
 	"net"
 	"os"
+	"strings"
 	"syscall"
 	"testing"
 )
@@ -50,6 +51,18 @@ func TestNoFreeFilesIsNoVerdictOnTheNetwork(t *testing.T) {
 		}
 		if len(skips) == 0 {
 			t.Errorf("gate %d: nothing says what was not checked", gate)
+		}
+	}
+
+	// The whole check, not only its parts: a ping that was not sent is no dead gateway.
+	r = &Report{Iface: "lo", Gateway: "192.0.2.1"}
+	checkGateway(t.Context(), r, Options{})
+	if s := strings.Join(r.Skipped, "; "); !strings.Contains(s, "gateway 192.0.2.1: this machine could not ask it") {
+		t.Errorf("the gateway's own line is missing: %s", s)
+	}
+	for _, f := range r.Findings {
+		if f.Severity == Critical {
+			t.Errorf("got %+v", f)
 		}
 	}
 }
