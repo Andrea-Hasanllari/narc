@@ -216,6 +216,43 @@ func TestVerifyChain(t *testing.T) {
 
 // F57: a server that accepts and then says nothing is a handshake that ran out
 // of time — reported as such, not as a port without TLS.
+func TestAHandshakeThatBreaksOffIsNoWishForACertificate(t *testing.T) {
+	leaf := (*testCA)(nil).leaf(t, "site.test", time.Now().Add(time.Hour))
+	for _, silent := range []bool{false, true} {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		go func() {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			defer c.Close()
+			var w net.Conn = c
+			if silent {
+				w = noAlerts{c}
+			}
+			tls.Server(w, &tls.Config{Certificates: []tls.Certificate{leaf}, MaxVersion: tls.VersionTLS12, ClientAuth: tls.RequireAnyClientCert}).Handshake()
+		}()
+		c, ok, _ := probeCert(context.Background(), "127.0.0.1", "", ln.Addr().(*net.TCPAddr).Port, 2*time.Second)
+		ln.Close()
+		if !ok || c.RefusedWithoutClientCert == silent || (c.BrokeOff != "") != silent {
+			t.Errorf("silent=%v: ok=%v %+v", silent, ok, c)
+		}
+	}
+}
+
+// noAlerts is a server that hangs up without saying why.
+type noAlerts struct{ net.Conn }
+
+func (c noAlerts) Write(b []byte) (int, error) {
+	if len(b) > 0 && b[0] == 21 { // a TLS alert record
+		return len(b), nil
+	}
+	return c.Conn.Write(b)
+}
+
 func TestProbeCertTimeoutIsLate(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

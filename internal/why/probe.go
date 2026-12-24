@@ -228,6 +228,11 @@ func (w *walk) run(ctx context.Context) {
 		}
 	}
 
+	w.service(ctx, ip, ev)
+}
+
+// service walks TLS, APP and DEP on a port that accepted a connection.
+func (w *walk) service(ctx context.Context, ip string, ev evidence) {
 	// One probe feeds both TLS and APP. It is handed the name the user typed as
 	// well as the address: the name goes out as SNI and is what the certificate
 	// is verified against, and the address is where the packets go, so TLS is
@@ -258,7 +263,9 @@ func (w *walk) run(ctx context.Context) {
 	}
 	w.add(tlsLayer)
 	if tlsUnread(det, w.port) && conventionalTLSPort(w.port) {
-		w.confirmBlackhole(ev, !cut)
+		if !cut && w.confirmBlackhole(ev, arrived{}) {
+			w.report.layer(LayerTLS).blamePath()
+		}
 		// The service could not be asked anything: a plain-text probe of a
 		// TLS port gets nginx's "plain HTTP request was sent to HTTPS port",
 		// a 400 that used to read as a healthy APP row.
@@ -275,15 +282,37 @@ func (w *walk) run(ctx context.Context) {
 	// One real request, timed, when the port speaks HTTP and TLS has not
 	// already failed: the split between network and server is the answer to
 	// "it's slow" (F21).
-	if ok, overTLS := httpService(det); ok && tlsLayer.Status != Broken {
+	if ok, overTLS := httpService(det); (ok || w.silentWebPort(det)) && tlsLayer.Status != Broken {
 		w.report.HTTP = probeHTTP(ctx, ip, w.port, w.target.Host, w.target.Path, overTLS, w.dnsTime)
-		if h := w.report.HTTP; h.Status == 0 && h.Err != "" && expired(ctx) && appLayer.Status != Broken {
+		h := w.report.HTTP
+		if l := w.report.layer(LayerTLS); h.Status > 0 && h.Status != http.StatusBadRequest && !overTLS && l.Status == Skipped {
+			// The handshake got no answer, and a plain request did.
+			l.Status, l.Subject, l.Detail = NA, "—", "not TLS"
+			w.emit()
+		}
+		switch {
+		case h.Status == 0 && h.Err != "" && expired(ctx):
 			// The server had less than its wait, so silence is no verdict (F146).
-			appLayer = w.outOfTime(LayerApp, "GET "+pathOf(h.URL)+" had no answer yet")
-		} else {
+			late := w.outOfTime(LayerApp, "GET "+pathOf(h.URL)+" had no answer yet")
+			if strings.HasPrefix(appLayer.Detail, "HTTP/") && appLayer.Status != OK {
+				// The HEAD alone is one sign, which is not an outage (F161).
+				f := doctor.NewFinding(doctor.Warning, "app", "a HEAD request for / got: "+appLayer.Detail+", and "+late.Detail,
+					"give narc the time to ask with GET: raise --timeout")
+				appLayer.Verdict = fmt.Sprintf("the network is fine, and %s answers a HEAD request for / with %s. "+
+					"narc's time ran out before it had an answer to GET, which is what users send: raise --timeout.", w.report.Target, appLayer.Detail)
+				appLayer.Status, appLayer.Finding, appLayer.Detail = Degraded, &f, ""
+			} else if appLayer.Status == Degraded {
+				// The HEAD had its full wait, and its silence stands.
+				appLayer.Extra = append(appLayer.Extra, doctor.NewFinding(doctor.Info, "app", late.Detail, "give narc more time: --timeout"))
+			} else {
+				appLayer = late
+			}
+		default:
 			judgeHTTP(&appLayer, h, w.report.Target)
 		}
-		w.confirmBlackhole(ev, w.report.HTTP.stalled())
+		if h.stalled() && w.confirmBlackhole(ev, h.arrived) {
+			appLayer.blamePath()
+		}
 	}
 	w.add(appLayer)
 
@@ -293,6 +322,14 @@ func (w *walk) run(ctx context.Context) {
 	}
 	w.start(LayerDep)
 	w.add(w.probeDep(ctx, ip, det))
+}
+
+// silentWebPort is true when the HEAD got nothing on a port that serves plain
+// HTTP by custom. Some servers ignore or drop HEAD and serve their pages, so the
+// GET is sent all the same (F171).
+func (w *walk) silentWebPort(det *hostdetail.Report) bool {
+	return len(det.Certs) == 0 && len(det.Services) > 0 && det.Services[0].State == "open" &&
+		det.Services[0].Source == "port" && hostdetail.PlainHTTP(w.port) && !conventionalTLSPort(w.port)
 }
 
 // tlsUnread is true when the TLS handshake ran out of time and nothing else
@@ -307,8 +344,10 @@ func tlsUnread(det *hostdetail.Report, port int) bool {
 	if conventionalTLSPort(port) || len(det.Services) == 0 {
 		return true
 	}
-	n := det.Services[0].Name
-	return n == "" || n == "unknown"
+	s := det.Services[0]
+	return s.Name == "" || s.Name == "unknown" ||
+		s.Source == "port" && hostdetail.PlainHTTP(port) || // a guess names nothing
+		s.HTTPStatus == http.StatusBadRequest // what an HTTPS server says to plain HTTP
 }
 
 // serviceBudget is the time the TLS and service probes get, per connection.
@@ -416,15 +455,8 @@ func (w *walk) probeDNS(ctx context.Context) (string, bool) {
 			return "", false
 		}
 	}
-	if err != nil && cctx.Err() != nil {
-		// narc stopped it. The servers are what can tell a dead DNS from a slow one.
-		if s := <-servers; len(s.all) == 0 || len(s.silent) < len(s.all) {
-			w.add(unfinishedLookup(w.target.Host, s))
-			return "", false
-		}
-	}
 	if err != nil || len(addrs) == 0 {
-		w.add(noAddress(w.target.Host, err))
+		w.add(failedLookup(w.target.Host, err, err != nil && cctx.Err() != nil, servers))
 		return "", false
 	}
 
@@ -466,6 +498,16 @@ func (w *walk) askServersIfSlow(lookup, walk context.Context) <-chan dnsServers 
 	return ch
 }
 
+func failedLookup(host string, err error, stopped bool, servers <-chan dnsServers) Layer {
+	if stopped {
+		// narc stopped it. The servers are what can tell a dead DNS from a slow one.
+		if s := <-servers; len(s.all) == 0 || len(s.silent) < len(s.all) {
+			return unfinishedLookup(host, s)
+		}
+	}
+	return noAddress(host, err)
+}
+
 func unfinishedLookup(host string, s dnsServers) Layer {
 	l := Layer{Name: LayerDNS, Subject: host, Status: Skipped,
 		Detail: fmt.Sprintf("the lookup had not finished after %s", roundDur(LookupTime))}
@@ -487,6 +529,14 @@ func noAddress(host string, err error) Layer {
 		// Silence is not "there is no such name".
 		title = "no DNS server answered for " + host
 		l.Verdict = fmt.Sprintf("no DNS server answered for %s. this is DNS — the service may be perfectly fine.", host)
+	} else if dnsErr != nil && !dnsErr.IsNotFound {
+		// Nor is a server that is not there, or one that fails: neither has said
+		// anything about the name (F168).
+		title = "the DNS servers could not be asked for " + host
+		if strings.Contains(dnsErr.Err, "misbehaving") {
+			title = "the DNS servers failed to look up " + host
+		}
+		l.Verdict = title + ". this is DNS — whether the name exists is not known, and the service may be perfectly fine."
 	}
 	f := doctor.NewFinding(doctor.Critical, "dns", title,
 		"check the name, then the resolvers: narc doctor; cat /etc/resolv.conf")
@@ -788,10 +838,10 @@ func classify(ev evidence, port int) (l3, l4 Layer) {
 		l3.Status, l3.Detail = OK, rttDetail()
 		f := doctor.NewFinding(doctor.Critical, "port",
 			fmt.Sprintf("%s is filtered — the host answers ICMP but the port never replies", portSubject(port)),
-			fmt.Sprintf("this is a firewall between here and there, or on the host: check it allows %d inbound", port))
+			fmt.Sprintf("check that the firewalls on the way and on the host allow %d inbound; on the host, see that the service is not stuck: ss -lnt 'sport = :%d' (a Recv-Q above the Send-Q is a full queue)", port, port))
 		l4.Status, l4.Finding = Broken, &f
 		l4.Verdict = fmt.Sprintf("the host is up and answering pings, but %s is being dropped. "+
-			"this is a firewall, not the service — a stopped service would have refused the connection, "+
+			"that is a firewall, or a service so stuck that its queue is full — a stopped service would have refused the connection, "+
 			"not swallowed it.", portSubject(port))
 
 	case !ev.icmpAvailable:
@@ -830,15 +880,52 @@ func classify(ev evidence, port int) (l3, l4 Layer) {
 	return l3, l4
 }
 
-// confirmBlackhole is the second sign that a blackhole needs: TCP connected,
-// and then what carries full-size segments stalled as well.
-func (w *walk) confirmBlackhole(ev evidence, tcpStalled bool) {
+// tcpHeaders is the least that IP and TCP add to a segment.
+const tcpHeaders = 40
+
+// confirmBlackhole weighs large pings that vanish together with a service that
+// stalled. A hole in what TCP received proves the blackhole: small segments came
+// through and the full-size ones before them did not. A segment over the limit
+// clears the way from there, which is the one that a stalled answer takes. Silence alone is as well
+// what a stuck service does behind a firewall that drops large pings, and that
+// was called a blackhole, "not the service" (F162): both causes are named then.
+func (w *walk) confirmBlackhole(ev evidence, tcp arrived) (either bool) {
 	l := w.report.layer(LayerL3)
-	if l == nil || l.Status != Degraded || !tcpStalled || !ev.mtuProbed || !ev.mtu.Blackhole {
+	if l == nil || l.Status != Degraded || !ev.mtuProbed || !ev.mtu.Blackhole {
+		return false
+	}
+	if tcp.largest+tcpHeaders > ev.mtu.Measured {
+		l.Status, l.Finding, l.Verdict = OK, nil, ""
+		l.Extra = append(l.Extra, doctor.NewFinding(doctor.Info, "route",
+			fmt.Sprintf("pings over %d bytes vanish, and larger TCP packets from there arrive: a filter for large pings, or only large packets to there are dropped", ev.mtu.Measured),
+			"what you receive is fine; try a large upload, and if it hangs, "+ev.mtu.Clamp()))
+		w.emit()
+		return false
+	}
+	if tcp.hole {
+		*l = blackholeLayer(*l, ev.mtu)
+		w.emit()
+		return false
+	}
+	f := doctor.NewFinding(doctor.Warning, "route",
+		fmt.Sprintf("pings over %d bytes vanish, and the service stalls: an MTU blackhole, or a filter for large pings and a stuck service", ev.mtu.Measured),
+		"ask the service on that host itself. if it answers there, the path is at fault: "+ev.mtu.Clamp())
+	l.Finding = &f
+	l.Verdict = fmt.Sprintf("the port accepts connections and then the service stalls, and pings over %d bytes vanish. "+
+		"either the path drops every large packet (an MTU blackhole), or the service is stuck and a firewall drops large pings. "+
+		"ask it on that host itself: if it answers there, it is the path.", ev.mtu.Measured)
+	w.emit()
+	return true
+}
+
+// blamePath takes back a layer's claim that the network is fine, when L3 holds
+// that the path may be the cause.
+func (l *Layer) blamePath() {
+	if l == nil || l.Finding == nil || l.Status != Degraded {
 		return
 	}
-	*l = blackholeLayer(*l, ev.mtu)
-	w.emit()
+	f := doctor.NewFinding(doctor.Warning, l.Finding.Area, l.Finding.Title, "the path or the service: the L3 row says how to tell")
+	l.Finding, l.Verdict = &f, ""
 }
 
 // blackholeLayer turns a measured PMTU blackhole into the L3 verdict.
@@ -1111,6 +1198,15 @@ func (w *walk) probeApp(det *hostdetail.Report) Layer {
 	l.Subject = name
 
 	switch {
+	case len(det.Certs) > 0 && det.Certs[0].RefusedWithoutClientCert:
+		l.Status, l.Detail = Skipped, "the server wants a client certificate, and narc has none to show"
+	case len(det.Certs) > 0 && det.Certs[0].BrokeOff != "":
+		f := doctor.NewFinding(doctor.Warning, "app",
+			"the TLS handshake broke off after the server asked for a client certificate: "+plain.Cut(det.Certs[0].BrokeOff, 60),
+			"try with a certificate that it accepts; if that fails as well, check the server's TLS log")
+		l.Status, l.Finding = Degraded, &f
+		l.Verdict = fmt.Sprintf("%s sends its certificate, asks for one from the client, and then ends the TLS handshake. "+
+			"it may insist on a client certificate, which narc does not have, or its TLS is broken.", w.report.Target)
 	case s.State == "open" && s.HTTPStatus >= 502 && s.HTTPStatus <= 504:
 		// A gateway-class status is a web server saying, in so many words, that
 		// the thing behind it is not answering. Every layer narc walked to get
@@ -1133,6 +1229,10 @@ func (w *walk) probeApp(det *hostdetail.Report) Layer {
 		l.Status, l.Finding, l.Detail = Degraded, &f, s.Banner
 	case s.State == "open" && s.Banner != "":
 		l.Status, l.Detail = OK, "answering: "+plain.Cut(s.Banner, 60)
+	case s.State == "open" && s.Banner == "" && len(det.Certs) > 0 && det.Certs[0].Err == "" &&
+		(hostdetail.ClientFirst(w.port) || s.Name == "tls" || s.Name == "unknown"):
+		// The handshake is no sign that the application behind it is alive.
+		l.Status, l.Detail = Skipped, "completes the TLS handshake, and gave no answer to narc's request inside it"
 	case s.State == "open" && s.Source != "port":
 		l.Status, l.Detail = OK, "accepting connections"
 	case s.State == "open" && hostdetail.IsOT(w.port):
@@ -1189,7 +1289,11 @@ func (w *walk) probeDep(ctx context.Context, ip string, det *hostdetail.Report) 
 	if !isDB {
 		l.Status, l.Subject, l.Detail = NA, "—", "not a database port"
 		if w.opts.DSN != "" && haveDSN {
-			l.Detail = fmt.Sprintf("not a database port ($NARC_DSN points at %s)", net.JoinHostPort(dsnH, strconv.Itoa(dsnP)))
+			at := dsnH
+			if dsnP != 0 { // a SQL Server instance without a port has none to show
+				at = net.JoinHostPort(dsnH, strconv.Itoa(dsnP))
+			}
+			l.Detail = fmt.Sprintf("not a database port ($NARC_DSN points at %s)", at)
 		}
 		return l
 	}
@@ -1493,7 +1597,7 @@ func (w *walk) probeSelf(ctx context.Context, resolved <-chan string, dumped fun
 	l := Layer{Name: LayerSelf, Subject: "sockets from here"}
 
 	co := conns.DefaultOptions()
-	co.Dumped = dumped
+	co.Dumped, co.OneLook = dumped, true
 	c, err := conns.Local(co)
 	if err != nil {
 		l.Status, l.Detail = Skipped, fmt.Sprintf("socket inspection: %v", err)
@@ -1514,6 +1618,11 @@ func (w *walk) probeSelf(ctx context.Context, resolved <-chan string, dumped fun
 	select {
 	case ip = <-resolved:
 	case <-ctx.Done():
+		// Both can be ready, and select takes either: a leak was lost at random.
+		select {
+		case ip = <-resolved:
+		default:
+		}
 	}
 	if ip == "" {
 		l.Status, l.Detail = Skipped, "the walk had no address to look for"
@@ -1522,7 +1631,8 @@ func (w *walk) probeSelf(ctx context.Context, resolved <-chan string, dumped fun
 
 	byState := map[string]int{}
 	procs := map[string]int{}
-	total := 0
+	total, waiting := 0, 0
+	ports := map[string]int{} // that SYNs go unanswered on
 	self := os.Getpid()
 	for _, s := range rep.Sockets {
 		if s.RemoteAddr != ip {
@@ -1542,15 +1652,33 @@ func (w *walk) probeSelf(ctx context.Context, resolved <-chan string, dumped fun
 			// TIME_WAIT pressure is conns' and doctor's to report.
 			continue
 		}
+		if s.State == "CLOSE_WAIT" && s.PID == 0 && s.Inode == 0 {
+			// Never accepted, so it is not a client's leak: something on this
+			// host has stopped serving clients on the target (F163).
+			waiting++
+			continue
+		}
 		total++
 		byState[s.State]++
+		if s.State == "SYN_SENT" {
+			ports[":"+strconv.Itoa(s.RemotePort)]++
+		}
 		if s.Process != "" {
 			procs[fmt.Sprintf("%s(%d)", s.Process, s.PID)]++
 		}
 	}
 
+	o := conns.DefaultOptions()
+	if waiting >= o.CloseWait {
+		f := doctor.NewFinding(doctor.Warning, "sockets",
+			fmt.Sprintf("a service on this host is not accepting: %s from the target connected and gave up", words.Count(waiting, "client")),
+			"narc conns names it")
+		l.Status, l.Finding = Degraded, &f
+	}
 	if total == 0 {
-		l.Status, l.Detail = OK, "no open sockets from this host to the target"
+		if l.Status != Degraded {
+			l.Status, l.Detail = OK, "no open sockets from this host to the target"
+		}
 		return l
 	}
 	l.Detail = words.Count(total, "socket") + " — " + statesCSV(byState)
@@ -1558,14 +1686,13 @@ func (w *walk) probeSelf(ctx context.Context, resolved <-chan string, dumped fun
 		l.Detail += " · mostly " + who
 	}
 
-	o := conns.DefaultOptions()
 	switch {
 	case byState["CLOSE_WAIT"] >= o.CloseWait:
 		f := doctor.NewFinding(doctor.Critical, "sockets",
 			fmt.Sprintf("this host has %d sockets to the target stuck in CLOSE_WAIT", byState["CLOSE_WAIT"]),
 			"the far end closed and this side never called close() — restart the local client: "+
 				restartHint(procs))
-		l.Status, l.Finding = Broken, &f
+		l.Status, l.Finding, l.ownFault = Broken, &f, true
 		l.Verdict = fmt.Sprintf("this host is leaking sockets to it — "+
 			"%d stuck in CLOSE_WAIT. the bug is on this side.", byState["CLOSE_WAIT"])
 	case byState["SYN_SENT"] >= o.SynSent:
@@ -1573,7 +1700,9 @@ func (w *walk) probeSelf(ctx context.Context, resolved <-chan string, dumped fun
 			fmt.Sprintf("%d connections to the target are stuck in SYN_SENT", byState["SYN_SENT"]),
 			"this host's SYNs are not being answered — check the path and any firewall between here and there")
 		l.Status, l.Finding = Broken, &f
-	default:
+		l.Verdict = fmt.Sprintf("%d connections from this host to %s get no answer, on %s. a firewall that drops them looks like this, "+
+			"here, on the way or on that host, and so does a service there whose queue is full.", byState["SYN_SENT"], w.report.Target, topProc(ports))
+	case l.Status != Degraded:
 		l.Status = OK
 	}
 	return l

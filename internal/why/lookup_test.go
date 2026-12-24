@@ -1,6 +1,7 @@
 package why
 
 import (
+	"context"
 	"strings"
 	"testing"
 )
@@ -39,5 +40,25 @@ func TestAWarningDoesNotHideWhatWasNotChecked(t *testing.T) {
 	r = &Report{Target: "web:81", Layers: []Layer{resolved("web", "192.0.2.1", slowLookup), {Name: LayerL4, Status: OK}}}
 	if _, said := verdict(r); strings.Contains(said, "could not check") {
 		t.Errorf("everything was checked: %s", said)
+	}
+}
+
+// F142: a lookup that narc itself stopped is a dead DNS only when all the
+// servers are silent.
+func TestAStoppedLookupIsNotADeadDNS(t *testing.T) {
+	for _, tc := range []struct {
+		silent  []string
+		stopped bool
+		want    Status
+	}{
+		{[]string{"192.0.2.53"}, true, Skipped},
+		{[]string{"192.0.2.53", "192.0.2.54"}, true, Broken},
+		{nil, false, Broken},
+	} {
+		ch := make(chan dnsServers, 1)
+		ch <- dnsServers{silent: tc.silent, all: []string{"192.0.2.53", "192.0.2.54"}}
+		if l := failedLookup("db.example", context.DeadlineExceeded, tc.stopped, ch); l.Status != tc.want {
+			t.Errorf("%+v: %+v", tc, l)
+		}
 	}
 }

@@ -125,8 +125,14 @@ func (w *walk) reaches(ctx context.Context, ip string) reach {
 			cut: !open && !refused && (scan.NotSent(err) != nil || expired(ctx))}
 	}
 	ok, _, _, err := pingOnce(ctx, ip)
+	return reachesWithoutPort(ctx, ok, err, func() ([]int, error) { return commonPorts(ctx, ip) })
+}
+
+// reachesWithoutPort asks the common ports when the ping got nothing: many
+// networks drop only that (F147).
+func reachesWithoutPort(ctx context.Context, ok bool, err error, ports func() ([]int, error)) reach {
 	if !ok {
-		open, portErr := commonPorts(ctx, ip)
+		open, portErr := ports()
 		ok, err = len(open) > 0, errors.Join(err, portErr)
 	}
 	return reach{answered: ok, cut: !ok && (err != nil || expired(ctx))}

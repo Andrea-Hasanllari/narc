@@ -103,6 +103,8 @@ type Layer struct {
 	// listening" and "a firewall is dropping it" are both L4, and telling a user
 	// the wrong one sends them to the wrong team.
 	Verdict string `json:"verdict,omitempty"`
+
+	ownFault bool // SELF only: this host leaks, whatever the target does
 }
 
 // Report is one `narc why` run.
@@ -389,6 +391,9 @@ func verdict(r *Report) (culprit, sentence string) {
 		return l.Name, l.verdictLine(r.Target)
 	}
 	if l := r.layer(LayerSelf); l != nil && l.Status == Broken {
+		if !l.ownFault {
+			return l.Name, l.verdictLine(r.Target)
+		}
 		return l.Name, r.farEnd() + l.verdictLine(r.Target)
 	}
 
@@ -450,7 +455,7 @@ func (r *Report) farEnd() string {
 	var odd, unknown []string
 	for _, l := range r.Layers {
 		switch {
-		case l.Name == LayerSelf:
+		case l.Name == LayerSelf, l.Name == LayerDNS && l.Status == Degraded: // a slow resolver is this side's
 		case l.Status == Degraded:
 			odd = append(odd, l.Name)
 		case l.Status == Skipped:
@@ -462,6 +467,9 @@ func (r *Report) farEnd() string {
 		return needAttention(odd) + " at the far end, and "
 	case len(unknown) > 0:
 		return "nothing at the far end is seen to be broken, though narc could not check " + strings.Join(unknown, ", ") + ". "
+	}
+	if app := r.layer(LayerApp); app == nil || app.Status != OK {
+		return "nothing at the far end is seen to be broken, though narc did not look at the service itself. "
 	}
 	return "the far end is healthy. "
 }

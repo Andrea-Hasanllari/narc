@@ -59,6 +59,9 @@ internal/nic/read_other.go         ← stub
 internal/path/trace_linux.go       Trace() ProbeMTU() Support() systemResolvers()   hops, path MTU, resolvers
 internal/path/trace_other.go       ← stub
 
+internal/why/gap_linux.go          readArrived()                                    what TCP received, from tcp_info
+internal/why/gap_other.go          ← stub: a blackhole stays one of two causes
+
 internal/wifi/nl80211_linux.go     Read() Wireless()                                Wi-Fi station info
 internal/wifi/nl80211_other.go     ← stub
 

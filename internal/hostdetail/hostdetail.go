@@ -63,6 +63,14 @@ type Cert struct {
 	// Trust is what verification established; TrustErr is the library's reason.
 	Trust    Trust
 	TrustErr string
+
+	// RefusedWithoutClientCert: the server sent this certificate, asked for the
+	// client's, and ended the handshake because narc has none.
+	RefusedWithoutClientCert bool `json:"-"`
+
+	// BrokeOff is why the handshake ended after the server asked for a client
+	// certificate, when it did not say that this was the reason.
+	BrokeOff string `json:"-"`
 }
 
 // DaysLeft is how many whole days remain until the cert expires, and negative

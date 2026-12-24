@@ -205,8 +205,11 @@ from source before it.
   was "erroring", exit 1. One that failed `HEAD` with a 502 and served its pages was
   "the application behind it is not up", exit 2. The first is now healthy, the second a
   warning that shows both answers.
+- **`why` no longer calls a web server healthy that gives a `GET` no answer.** One that closed
+  or reset every request was exit 0, with the failure in a note. It is a warning now.
 - **`why` says "the far end is healthy" beside a socket leak only when it is.** It also did
-  for a service that had answered nothing.
+  for a service that had answered nothing, or that narc had not asked. Connections stuck in
+  SYN_SENT are no longer "on this host": the target does not answer them.
 - **`db` no longer shows `lag=0B` for a MySQL or MariaDB replica.** Those servers don't say how
   many bytes are missing, also when replication has stopped. It is `—` now, and JSON gains
   `lag_bytes_known`.
@@ -219,8 +222,10 @@ from source before it.
   no IPv4 itself, and, with no port named, when only ping was dropped.
 - **Dropped large pings alone are no longer a blackhole.** Many firewalls drop them while TCP
   is fine. This can break a script: `narc path` exits 1 for it, not 2, and says how to
-  tell. `narc why` exits 2 only when a TLS handshake or a web answer stalls as well,
-  else 1. In `narc path --json`, `mtu.blackhole` means that large pings vanish. The
+  tell. `narc why` exits 2 only when a web answer also stalls with a hole in what TCP
+  received, else 1. When larger TCP packets do arrive, that direction is fine, and it says so.
+  For a service that is only silent it names both causes: a blackhole, or a stuck service.
+  In `narc path --json`, `mtu.blackhole` means that large pings vanish. The
   search for the size is faster too: 2.7 s instead of 8.2 s on a staged path.
 - **A blackhole behind a tunnel is found.** When one hop reported its smaller limit, `path`
   and `why` called every smaller one "signalled correctly" too, exit 0, also when packets
@@ -253,7 +258,8 @@ from source before it.
 - **A dead first DNS server no longer means that a name does not exist.** `why` gave a
   lookup 3 s, and the system asks the second server only after 5 s. The limit is now
   8 s, and a lookup of 4 s or more is a warning, exit 1. When no server answered at
-  all, `why` says that, and not "does not resolve".
+  all, `why` says that, and not "does not resolve". The same goes for servers that can't be
+  reached, or that fail.
 - **`doctor` reports port exhaustion that no process owns.** Thousands of sockets in
   TIME_WAIT, or a full SYN backlog, were left out unless a process was flagged as well,
   and the line said "no leaks, port pressure". They are now a warning, exit 1, as in
@@ -406,6 +412,9 @@ one that admits a gap:
   retries) but its retry threshold has not been tuned on a real interference
   incident.
 - `drift` does not compare certificates.
+- `why` finds out what a port speaks with a `HEAD` request. A web server that ignores or drops
+  `HEAD` is "not checked" on a port where narc does not expect one (it does on 80, 8080 and the
+  like, and sends the `GET` there).
 - `conns` finds a service that does not accept by its waiting clients: ten, or as many as fill
   its queue. With fewer it says nothing, nor for a queue of length 0.
 - The captive-portal, VPN-routing and clock checks were staged (DNAT'd port 80, a

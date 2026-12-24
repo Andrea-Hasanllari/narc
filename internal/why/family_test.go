@@ -80,3 +80,13 @@ func TestBrokenPreferredFamilyIsTheVerdict(t *testing.T) {
 		t.Errorf("DNS row should name the address walked: %q", w.report.layer(LayerDNS).Detail)
 	}
 }
+
+// F147: a network that drops only ping is still reached.
+func TestAFamilyIsAskedByPortWhenPingIsDropped(t *testing.T) {
+	for _, open := range [][]int{{80}, nil} {
+		got := reachesWithoutPort(t.Context(), false, nil, func() ([]int, error) { return open, nil })
+		if got.answered != (open != nil) {
+			t.Errorf("open %v: %+v", open, got)
+		}
+	}
+}

@@ -7,8 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"slices"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -132,9 +134,25 @@ func handshake(ctx context.Context, ip, serverName string, port int, timeout tim
 	// Verification is done by hand below rather than by the handshake, because
 	// a failed handshake hands back no certificate — and the certificate that
 	// failed is exactly the one worth describing.
+	var (
+		sent  []*x509.Certificate
+		asked bool // the server wants a certificate from the client
+	)
 	cfg := &tls.Config{
 		InsecureSkipVerify: true,
 		NextProtos:         []string{"h2", "http/1.1"},
+		VerifyPeerCertificate: func(raw [][]byte, _ [][]*x509.Certificate) error {
+			for _, der := range raw {
+				if c, err := x509.ParseCertificate(der); err == nil {
+					sent = append(sent, c)
+				}
+			}
+			return nil
+		},
+		GetClientCertificate: func(*tls.CertificateRequestInfo) (*tls.Certificate, error) {
+			asked = true
+			return &tls.Certificate{}, nil // none, as without this function
+		},
 	}
 	// crypto/tls omits the SNI extension when ServerName is an IP literal, so
 	// only a real name is worth setting.
@@ -150,13 +168,19 @@ func handshake(ctx context.Context, ip, serverName string, port int, timeout tim
 		// deadline, and the error text differs by where it struck (R3).
 		var ne net.Error
 		late = ctx.Err() != nil || (errors.As(err, &ne) && ne.Timeout())
-		return Cert{}, late, err
+		if late || !asked || len(sent) == 0 {
+			return Cert{}, late, err
+		}
+		// Over TLS 1.2 a server that insists on a client certificate ends the
+		// handshake. Its own has arrived by then, and can be judged (F175).
 	}
-	conn := raw.(*tls.Conn)
-	defer conn.Close()
-
-	state := conn.ConnectionState()
-	chain := state.PeerCertificates
+	var state tls.ConnectionState
+	chain := sent
+	if conn, ok := raw.(*tls.Conn); ok && err == nil {
+		defer conn.Close()
+		state = conn.ConnectionState()
+		chain = state.PeerCertificates
+	}
 	if len(chain) == 0 {
 		return Cert{}, false, errors.New("no certificate was sent")
 	}
@@ -171,6 +195,11 @@ func handshake(ctx context.Context, ip, serverName string, port int, timeout tim
 		ChainLen:   len(chain),
 		SNI:        sni,
 		ServerName: serverName,
+
+		RefusedWithoutClientCert: err != nil && WantsClientCert(err),
+	}
+	if err != nil && !c.RefusedWithoutClientCert {
+		c.BrokeOff = plain.Text(err.Error())
 	}
 	if c.Subject == "" {
 		c.Subject = leaf.Subject.String()
@@ -190,6 +219,18 @@ func handshake(ctx context.Context, ip, serverName string, port int, timeout tim
 		c.TrustErr = plain.Text(c.TrustErr)
 	}
 	return c, false, nil
+}
+
+// WantsClientCert is true for the TLS alerts that a server sends to a client
+// without the certificate it asked for. It says so only of a server that did ask:
+// some of these alerts have other causes as well. crypto/tls has no type for them.
+func WantsClientCert(err error) bool {
+	if err == nil {
+		return false
+	}
+	_, alert, ok := strings.Cut(err.Error(), "remote error: tls: ")
+	return ok && slices.ContainsFunc([]string{"certificate required", "bad certificate", "handshake failure", "unknown certificate", "access denied"},
+		func(a string) bool { return strings.HasPrefix(alert, a) })
 }
 
 // verifyChain does what the handshake would have done had narc let it, and

@@ -42,10 +42,10 @@ after it is a symptom, so narc marks those `not reached` rather than piling on.
 | Layer | Answers |
 |---|---|
 | `DNS` | does the name resolve, and to what — including when it resolves to several addresses |
-| `L3` | is the host reachable at all — and does the path silently eat large packets ([MTU blackhole](path.md#the-mtu-blackhole)): a warning when only pings vanish, the fault when TCP stalls too |
+| `L3` | is the host reachable at all — and does the path silently eat large packets ([MTU blackhole](path.md#the-mtu-blackhole)): a warning when only pings vanish, the fault when large TCP packets are seen to be lost too. When they do arrive from there, that direction is fine |
 | `L4` | is the port open, **refused**, or **filtered** — three different teams |
 | `TLS` | is there a certificate, and is it about to end your week |
-| `APP` | is something actually answering, or is the listener wedged behind an open socket — and for HTTP, one timed `GET`: status, redirect, and where the time went. A server that fails `HEAD` and serves `GET` is a warning that shows both. Silence on a port narc knows how to ask (web, TLS, PostgreSQL, Redis) is a warning; elsewhere it is "not checked" |
+| `APP` | is something actually answering, or is the listener wedged behind an open socket — and for HTTP, one timed `GET`: status, redirect, and where the time went. A server that fails `HEAD` and serves `GET` is a warning that shows both, and so is one that gives a `GET` no answer. Silence on a port narc knows how to ask (web, TLS, PostgreSQL, Redis) is a warning; elsewhere it is "not checked" |
 | `DEP` | if the target is a database narc has credentials for: is *it* the problem |
 | `SELF` | what this host holds toward that peer — the far end can be healthy while you leak sockets at it |
 
@@ -53,7 +53,8 @@ Two distinctions do most of the work:
 
 - **Refused vs. filtered.** A refusal proves the host is up and nothing is
   listening — that's the service. Silence with the host answering pings is a
-  firewall. narc says which, and the verdict names the right one.
+  firewall, or a service so stuck that its queue is full. narc says which of the two
+  answers it got.
 - **A completed TCP handshake proves L3**, whatever ICMP did. A host that filters
   pings but serves traffic is healthy, and narc reports it that way instead of
   calling the network broken.

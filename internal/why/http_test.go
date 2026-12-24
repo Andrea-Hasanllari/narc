@@ -1,17 +1,24 @@
 package why
 
 import (
+	"bufio"
 	"context"
+	"crypto/tls"
+	"errors"
+	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/Andrea-Hasanllari/narc/internal/hostdetail"
+	"github.com/Andrea-Hasanllari/narc/internal/path"
 )
 
 // serve starts h and returns the address pieces probeHTTP takes.
@@ -272,5 +279,239 @@ func TestAWebServerIsJudgedByGETNotByHEAD(t *testing.T) {
 		if l.Status != tc.bad {
 			t.Errorf("HEAD and GET %d: %v", tc.head, l.Status)
 		}
+	}
+}
+
+// F159: a GET that got nothing back left the row, and the verdict, healthy.
+func TestAWebServerThatDropsEveryGETIsNotHealthy(t *testing.T) {
+	ip, port := serve(t, func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) }, false)
+	h := probeHTTP(context.Background(), ip, port, ip, "/", false, 0)
+	l := appOK()
+	judgeHTTP(&l, h, "x:80")
+	if l.Status != Degraded || l.Finding == nil || !strings.Contains(l.Finding.Title, "the server closed the connection") {
+		t.Errorf("got %+v from %+v", l, h)
+	}
+
+	for _, tc := range []struct {
+		err  error
+		want Status
+	}{
+		{syscall.ECONNRESET, Degraded},
+		{syscall.EMFILE, Skipped}, // narc's own fault
+		{errors.New("remote error: tls: certificate required"), Skipped},
+		{errors.New("remote error: tls: internal error"), Degraded},
+	} {
+		l := appOK()
+		judgeHTTP(&l, &HTTP{URL: "http://x/", Err: tc.err.Error(), failure: tc.err, certAsked: true}, "x:80")
+		if l.Status != tc.want {
+			t.Errorf("%v: %+v", tc.err, l)
+		}
+	}
+	l = appOK()
+	refused := errors.New("remote error: tls: handshake failure")
+	if judgeHTTP(&l, &HTTP{URL: "https://x/", Err: refused.Error(), failure: refused}, "x:443"); l.Status != Degraded {
+		t.Errorf("the server asked for no certificate: %+v", l)
+	}
+	l = Layer{Name: LayerApp, Status: Broken, Detail: "HTTP/1.1 502 Bad Gateway"}
+	judgeHTTP(&l, h, "x:80")
+	if l.Status != Broken || len(l.Extra) != 1 {
+		t.Errorf("two requests that fail are an outage: %+v", l)
+	}
+}
+
+// F160, F161: what may be said when the HEAD failed and the GET did not.
+func TestWhenHEADAndGETDisagree(t *testing.T) {
+	bad := Layer{Name: LayerApp, Status: Broken, Detail: "HTTP/1.1 502 Bad Gateway"}
+	l := bad
+	judgeHTTP(&l, &HTTP{URL: "http://x/health", Status: 200}, "x:80")
+	if l.Status != Degraded || strings.Contains(l.Finding.Remedy, "only that request") {
+		t.Errorf("another page was asked for: %+v", l.Finding)
+	}
+	l = bad
+	judgeHTTP(&l, &HTTP{URL: "http://x/", Status: 200, Err: "deadline", unfinished: true, Bytes: 9000}, "x:80")
+	if l.Status != Degraded || strings.Contains(l.Verdict, "behind it is not") || len(l.Extra) != 2 {
+		t.Errorf("a long download: %+v", l)
+	}
+	l = bad
+	judgeHTTP(&l, &HTTP{URL: "http://x/", Status: 404}, "x:80")
+	if strings.Contains(l.Verdict, "works") || !strings.Contains(l.Verdict, "answers 404") {
+		t.Errorf("a 404 does not work: %q", l.Verdict)
+	}
+	l = Layer{Name: LayerApp, Status: Degraded, Detail: "HTTP/1.1 500 Internal Server Error"}
+	judgeHTTP(&l, &HTTP{URL: "http://x/", Status: 502}, "x:80")
+	if l.Status != Degraded || !strings.Contains(l.Finding.Title, "502") {
+		t.Errorf("the GET is what users get: %+v", l.Finding)
+	}
+}
+
+// The HEAD waits less long than the GET, so a server that is slow with
+// everything looked like one that fails HEAD.
+func TestASlowServerDoesNotFailHEAD(t *testing.T) {
+	l := Layer{Name: LayerApp, Status: Degraded}
+	judgeHTTP(&l, &HTTP{URL: "http://x/", Status: 200, Connect: time.Millisecond, FirstByte: 3 * time.Second}, "x:80")
+	if l.Status != Degraded || !strings.Contains(l.Verdict, "the server is slow") {
+		t.Errorf("got %+v", l)
+	}
+}
+
+// A port that spoke, or hung up, does not "answer nothing" because its process
+// is stuck.
+func TestAnAnswerThatIsNotHTTPIsNoStuckProcess(t *testing.T) {
+	for greeting, want := range map[string]Status{"SSH-2.0-OpenSSH_9.6\r\n": Skipped, "": Degraded, "HTTP/1.1 200 OK\r\nContent-Le": Degraded} {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		go func() {
+			for {
+				c, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				io.WriteString(c, greeting)
+				bufio.NewReader(c).ReadString('\n') // the request, so that closing is no reset
+				c.Close()
+			}
+		}()
+		port := ln.Addr().(*net.TCPAddr).Port
+		w := &walk{report: &Report{Target: "x:8080"}, port: 8080}
+		l := w.probeApp(&hostdetail.Report{Services: []hostdetail.Service{{Port: 8080, State: "open", Source: "port", Name: "http-alt"}}})
+		judgeHTTP(&l, probeHTTP(context.Background(), "127.0.0.1", port, "127.0.0.1", "/", false, 0), "x:8080")
+		ln.Close()
+		if l.Status != want || strings.Contains(l.Verdict, "stuck") {
+			t.Errorf("%q: %+v", greeting, l)
+		}
+	}
+}
+
+// A handshake that nobody answered was "not TLS" on 8080, because the port's
+// usual name passed for an identified service.
+func TestAnUnfinishedHandshakeIsNotPlainText(t *testing.T) {
+	for source, want := range map[string]bool{"port": true, "native": false} {
+		det := &hostdetail.Report{TLSTimedOut: []int{8080}, Services: []hostdetail.Service{{Port: 8080, State: "open", Source: source, Name: "http-alt"}}}
+		if got := tlsUnread(det, 8080); got != want {
+			t.Errorf("%s: %v", source, got)
+		}
+		det.Services[0].HTTPStatus = 400 // "Client sent an HTTP request to an HTTPS server"
+		if !tlsUnread(det, 8080) {
+			t.Errorf("%s: a 400 to plain HTTP beside a handshake that hangs", source)
+		}
+	}
+}
+
+// A handshake proves that TLS works, on any port, and not the service inside it.
+func TestSilenceInsideTLSIsNotHealth(t *testing.T) {
+	w := &walk{report: &Report{Target: "x:9999"}, port: 9999}
+	l := w.probeApp(&hostdetail.Report{Certs: []hostdetail.Cert{{Port: 9999}},
+		Services: []hostdetail.Service{{Port: 9999, State: "open", Source: "native", Name: "tls"}}})
+	if l.Status != Skipped {
+		t.Errorf("got %+v", l)
+	}
+	l = w.probeApp(&hostdetail.Report{Certs: []hostdetail.Cert{{Port: 9999, BrokeOff: "EOF"}},
+		Services: []hostdetail.Service{{Port: 9999, State: "open", Source: "native", Name: "tls"}}})
+	if l.Status != Degraded {
+		t.Errorf("no handshake completes: %+v", l)
+	}
+}
+
+// The transport's goroutines go on after narc's time is up. Run with -race.
+func TestTimesAreReadWhileTheHandshakeHangs(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	port := ln.Addr().(*net.TCPAddr).Port
+	for range 20 {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Millisecond)
+		if h := probeHTTP(ctx, "127.0.0.1", port, "127.0.0.1", "/", true, 0); h.Err == "" {
+			t.Error("a mute server gave an answer")
+		}
+		cancel()
+	}
+}
+
+// F143, F162: the stall that service sees has to reach the L3 row, for a web
+// answer and for a TLS handshake.
+func TestAStallIsWeighedWithVanishingPings(t *testing.T) {
+	ev := evidence{icmpOK: true, icmpAvailable: true, tcpOpen: true, mtuProbed: true, mtu: path.MTU{Probed: true, Interface: 1500, Measured: 1284, Blackhole: true}}
+	hold := make(chan struct{})
+	_, web := serve(t, func(_ http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			<-hold
+		}
+	}, false)
+	t.Cleanup(func() { close(hold) })
+	ports := []int{web}
+	mute, err := net.Listen("tcp", "127.0.0.1:8443")
+	if err != nil {
+		t.Logf("without the TLS half, which needs a conventional port: %v", err)
+	} else {
+		t.Cleanup(func() { mute.Close() })
+		ports = append(ports, 8443)
+	}
+	for _, port := range ports {
+		t.Run(strconv.Itoa(port), func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			l3, l4 := classify(ev, port)
+			tgt := Target{Host: "127.0.0.1", Port: port, IsAddr: true}
+			w := &walk{report: &Report{Target: tgt.String(), Layers: []Layer{l3, l4}}, target: tgt, port: port}
+			w.service(ctx, "127.0.0.1", ev)
+			if l := w.report.layer(LayerL3); l.Status != Degraded || !strings.Contains(l.Verdict, "the service is stuck") {
+				t.Errorf("L3: %+v", l)
+			}
+		})
+	}
+}
+
+// F171: a web server that drops HEAD serves its users.
+func TestAWebServerThatDropsHEADIsAskedWithGET(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:8008")
+	if err != nil {
+		t.Skipf("a port that serves HTTP by custom is needed: %v", err)
+	}
+	srv := &http.Server{Handler: http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodHead {
+			panic(http.ErrAbortHandler)
+		}
+	})}
+	go srv.Serve(l)
+	defer srv.Close()
+	tgt := Target{Host: "127.0.0.1", Port: 8008, IsAddr: true}
+	w := &walk{report: &Report{Target: tgt.String()}, target: tgt, port: 8008}
+	w.service(context.Background(), "127.0.0.1", evidence{tcpOpen: true})
+	if a := w.report.layer(LayerApp); a.Status != Degraded || !strings.Contains(a.Finding.Title, "GET / answers 200 OK") {
+		t.Errorf("got %+v", a)
+	}
+}
+
+// F175: a server that wants a client certificate is not stuck.
+func TestAServerThatWantsAClientCertificate(t *testing.T) {
+	for _, version := range []uint16{tls.VersionTLS12, tls.VersionTLS13} {
+		srv := httptest.NewUnstartedServer(http.NotFoundHandler())
+		srv.TLS = &tls.Config{MaxVersion: version, ClientAuth: tls.RequireAnyClientCert}
+		srv.Config.ErrorLog = log.New(io.Discard, "", 0)
+		srv.StartTLS()
+		port := srv.Listener.Addr().(*net.TCPAddr).Port
+		tgt := Target{Host: "127.0.0.1", Port: port, IsAddr: true}
+		w := &walk{report: &Report{Target: tgt.String()}, target: tgt, port: port}
+		w.service(context.Background(), "127.0.0.1", evidence{tcpOpen: true})
+		srv.Close()
+		tl, a := w.report.layer(LayerTLS), w.report.layer(LayerApp)
+		if a.Status != Skipped || !strings.Contains(a.Detail, "client certificate") || tl.Subject == "—" {
+			t.Errorf("%x: TLS %+v, APP %+v", version, tl, a)
+		}
+	}
+}
+
+// F134: which of its instances a SQL Server DSN means is not known without a port.
+func TestADSNWithoutAPortIsNotTheServerOn1433(t *testing.T) {
+	tgt := Target{Host: "db1.example", Port: 1433}
+	w := &walk{report: &Report{Target: tgt.String()}, target: tgt, port: 1433, opts: Options{DSN: "sqlserver://u:p@db1.example/SALES"}}
+	l := w.probeDep(context.Background(), "192.0.2.1", &hostdetail.Report{})
+	if l.Status != Skipped || !strings.Contains(l.Detail, "SALES") {
+		t.Errorf("got %+v", l)
 	}
 }

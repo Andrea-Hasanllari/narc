@@ -56,6 +56,9 @@ var clientFirst = map[int]string{
 // silence there is no answer to a proper question.
 func ClientFirst(port int) bool { return clientFirst[port] != "" }
 
+// PlainHTTP reports whether the port is one that serves HTTP by custom.
+func PlainHTTP(port int) bool { return clientFirst[port] == "http" }
+
 // identify names what is listening on one port. cert is the certificate the TLS
 // probe got from that port, or nil if it is not TLS.
 func identify(ctx context.Context, ip string, port int, o Options, cert *Cert) (s Service) {

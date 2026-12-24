@@ -511,10 +511,18 @@ func TestVanishingLargePingsOverrideAHealthyL3(t *testing.T) {
 				t.Fatalf("L3 = %v, want a warning with both causes (%s)", l3.Status, layerText(l3))
 			}
 			w := &walk{report: &Report{Layers: []Layer{l3}}}
-			if w.confirmBlackhole(tc.ev, false); w.report.Layers[0].Status != Degraded {
-				t.Fatal("confirmed without a sign from TCP")
+			// F162: a service that never began to answer may be stuck.
+			either := w.confirmBlackhole(tc.ev, arrived{largest: 536})
+			if l := w.report.Layers[0]; !either || l.Status != Degraded || !strings.Contains(l.Verdict, "service is stuck") || !strings.Contains(l.Finding.Remedy, "TCPMSS") {
+				t.Fatalf("want a warning with both causes: %+v", l)
 			}
-			w.confirmBlackhole(tc.ev, true)
+			// A larger packet that arrived disproves the path's part in the stall,
+			// also beside a hole, which any lost packet leaves.
+			other := &walk{report: &Report{Layers: []Layer{l3}}}
+			if either := other.confirmBlackhole(tc.ev, arrived{hole: true, largest: 1448}); either || other.report.Layers[0].Status != OK || len(other.report.Layers[0].Extra) != 1 {
+				t.Errorf("full-size segments arrive: %+v", other.report.Layers[0])
+			}
+			w.confirmBlackhole(tc.ev, arrived{hole: true, largest: 656})
 			if l3 = w.report.Layers[0]; l3.Status != Broken {
 				t.Fatalf("L3 = %v, want Broken (%s)", l3.Status, layerText(l3))
 			}
@@ -850,6 +858,9 @@ func TestLookups(t *testing.T) {
 		{&net.DNSError{Err: "no such host", IsNotFound: true}, "does not resolve", "answered"},
 		{&net.DNSError{Err: "i/o timeout", IsTimeout: true}, "no DNS server answered", "does not resolve"},
 		{nil, "does not resolve", "answered"},
+		// F168: a server that is not there, or fails, says nothing about the name.
+		{&net.DNSError{Err: "read udp 127.0.0.1:53: connection refused"}, "could not be asked", "does not resolve"},
+		{&net.DNSError{Err: "server misbehaving", IsTemporary: true}, "failed to look up", "does not resolve"},
 	} {
 		if l := noAddress("db.example", tc.err); l.Status != Broken || !strings.Contains(layerText(l), tc.want) || strings.Contains(layerText(l), tc.wont) {
 			t.Errorf("%v: %s", tc.err, layerText(l))
@@ -859,13 +870,26 @@ func TestLookups(t *testing.T) {
 
 // F156: beside a leak, "the far end is healthy" was said without a look at it.
 func TestTheFarEndIsHealthyOnlyWhenItWasSeenToBe(t *testing.T) {
-	for app, healthy := range map[Status]bool{OK: true, Skipped: false, Degraded: false} {
+	for app, healthy := range map[Status]bool{OK: true, Skipped: false, Degraded: false, NA: false} {
 		r := &Report{Target: "db:5432", Layers: []Layer{
-			{Name: LayerL4, Status: OK}, {Name: LayerApp, Status: app}, {Name: LayerSelf, Status: Broken, Verdict: "this host leaks."},
+			{Name: LayerL4, Status: OK}, {Name: LayerApp, Status: app}, {Name: LayerSelf, Status: Broken, Verdict: "this host leaks.", ownFault: true},
 		}}
 		c, s := verdict(r)
 		if c != LayerSelf || strings.Contains(s, "far end is healthy") != healthy || !strings.Contains(s, "this host leaks.") {
 			t.Errorf("APP %v: %s: %s", app, c, s)
 		}
+	}
+}
+
+// F163: a slow resolver of our own is not "at the far end", and SYNs without an
+// answer say nothing good about it.
+func TestWhatIsSaidOfTheFarEnd(t *testing.T) {
+	r := &Report{Target: "db", Layers: []Layer{{Name: LayerDNS, Status: Degraded}, {Name: LayerApp, Status: OK}, {Name: LayerSelf, Status: Broken, Verdict: "leak.", ownFault: true}}}
+	if _, s := verdict(r); strings.Contains(s, "DNS") {
+		t.Errorf("got %q", s)
+	}
+	r.Layers[2] = Layer{Name: LayerSelf, Status: Broken, Verdict: "no answer."}
+	if _, s := verdict(r); s != "no answer." {
+		t.Errorf("got %q", s)
 	}
 }

@@ -58,7 +58,10 @@ narc is careful about that word, because a false blackhole would send you huntin
 a firewall that doesn't exist. Vanishing pings are one sign, not proof: many hosts
 and firewalls drop only large pings, and then nothing is wrong. So `narc path` warns,
 exit 1, and says how to tell the two apart. `narc why` connects over TCP as well. When
-a TLS handshake or a web answer stalls there too, it calls the blackhole, exit 2.
+a web answer stalls there and the kernel holds data behind a gap, small packets
+arrived and full-size ones did not: that proves the blackhole, exit 2. A service that
+is only silent may as well be stuck behind a firewall that drops large pings, so `why`
+names both causes and how to tell them apart, exit 1.
 
 Two more things are not a blackhole:
 
@@ -95,4 +98,5 @@ excluded rather than counted as disagreement.
 | `--no-mtu` | off | skip the path-MTU probe |
 | `--no-hops` | off | probe MTU only |
 
-Exit status: **0** clean · **1** worth knowing · **2** the path is broken.
+Exit status: **0** clean · **1** worth knowing · **2** the path is broken ·
+**69** narc could not look, for example because the name does not resolve.

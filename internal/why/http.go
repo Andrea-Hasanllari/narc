@@ -12,11 +12,15 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/Andrea-Hasanllari/narc/internal/doctor"
 	"github.com/Andrea-Hasanllari/narc/internal/hostdetail"
 	"github.com/Andrea-Hasanllari/narc/internal/plain"
+	"github.com/Andrea-Hasanllari/narc/internal/scan"
 )
 
 // HTTP is one real request to the target, timed in the pieces people argue
@@ -45,6 +49,10 @@ type HTTP struct {
 	unfinished bool          // the body was still open when narc's time ran out
 	quiet      time.Duration // how long nothing had arrived by then
 	stream     bool          // an event stream, open for as long as it is wanted
+	failure    error         // why there was no usable answer
+	unread     bool          // something came back, and it was not HTTP that Go can read
+	arrived    arrived       // what TCP had received when the answer stalled
+	certAsked  bool          // the server asked for a client certificate
 }
 
 const (
@@ -60,6 +68,32 @@ const (
 	// and not just large. Reasoned, not measured.
 	stalledAfter = 2 * time.Second
 )
+
+// arrived is what TCP received on a connection.
+type arrived struct {
+	hole    bool // later data is there, and what belongs before it is not
+	largest int  // the largest segment, in bytes without headers; 0 is not known
+}
+
+// watchedConn looks at the connection before it is closed, by whom ever that is.
+type watchedConn struct {
+	net.Conn
+	once sync.Once
+	seen arrived
+}
+
+func (c *watchedConn) Close() error {
+	c.once.Do(func() { c.seen = readArrived(c.Conn) })
+	return c.Conn.Close()
+}
+
+func (c *watchedConn) arrived() arrived {
+	if c == nil {
+		return arrived{}
+	}
+	c.Close()
+	return c.seen
+}
 
 // arrivals remembers when the last byte came.
 type arrivals struct {
@@ -116,14 +150,29 @@ func probeHTTP(ctx context.Context, ip string, port int, host, reqPath string, o
 	defer cancel()
 
 	addr := net.JoinHostPort(ip, strconv.Itoa(port))
+	var mu sync.Mutex // the transport dials and traces in goroutines that can outlive the request
+	var dialed *watchedConn
+	var certAsked atomic.Bool
 	tr := &http.Transport{
 		DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
 			var d net.Dialer
-			return d.DialContext(ctx, network, addr)
+			c, err := d.DialContext(ctx, network, addr)
+			if err != nil {
+				return nil, err
+			}
+			w := &watchedConn{Conn: c}
+			mu.Lock()
+			dialed = w
+			mu.Unlock()
+			return w, nil
 		},
 		TLSClientConfig: &tls.Config{
 			ServerName:         sniName(host),
 			InsecureSkipVerify: true, //nolint:gosec // the TLS row judges the chain; this one only times it
+			GetClientCertificate: func(*tls.CertificateRequestInfo) (*tls.Certificate, error) {
+				certAsked.Store(true)
+				return &tls.Certificate{}, nil // none, as without this function
+			},
 		},
 		ForceAttemptHTTP2:  true,
 		DisableKeepAlives:  true,
@@ -137,14 +186,19 @@ func probeHTTP(ctx context.Context, ip string, port int, host, reqPath string, o
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 
-	var connStart, connDone, tlsStart, tlsDone, wrote, first time.Time
+	var at struct{ connStart, connDone, tlsStart, tlsDone, wrote, first time.Time }
+	mark := func(t *time.Time) {
+		mu.Lock()
+		*t = time.Now()
+		mu.Unlock()
+	}
 	trace := &httptrace.ClientTrace{
-		ConnectStart:         func(string, string) { connStart = time.Now() },
-		ConnectDone:          func(string, string, error) { connDone = time.Now() },
-		TLSHandshakeStart:    func() { tlsStart = time.Now() },
-		TLSHandshakeDone:     func(tls.ConnectionState, error) { tlsDone = time.Now() },
-		WroteRequest:         func(httptrace.WroteRequestInfo) { wrote = time.Now() },
-		GotFirstResponseByte: func() { first = time.Now() },
+		ConnectStart:         func(string, string) { mark(&at.connStart) },
+		ConnectDone:          func(string, string, error) { mark(&at.connDone) },
+		TLSHandshakeStart:    func() { mark(&at.tlsStart) },
+		TLSHandshakeDone:     func(tls.ConnectionState, error) { mark(&at.tlsDone) },
+		WroteRequest:         func(httptrace.WroteRequestInfo) { mark(&at.wrote) },
+		GotFirstResponseByte: func() { mark(&at.first) },
 	}
 	req, err := http.NewRequestWithContext(httptrace.WithClientTrace(cctx, trace), http.MethodGet, u.String(), nil)
 	if err != nil {
@@ -154,14 +208,19 @@ func probeHTTP(ctx context.Context, ip string, port int, host, reqPath string, o
 	req.Header.Set("User-Agent", "narc")
 
 	resp, err := client.Do(req)
-	h.Connect = span(connStart, connDone)
-	h.TLS = span(tlsStart, tlsDone)
+	mu.Lock()
+	sock, seen := dialed, at
+	mu.Unlock()
+	wrote, first := seen.wrote, seen.first
+	h.Connect = span(seen.connStart, seen.connDone)
+	h.TLS = span(seen.tlsStart, seen.tlsDone)
+	h.certAsked = certAsked.Load()
 	if err != nil {
-		h.Err = requestErr(err, wrote)
+		h.Err, h.failure, h.unread = requestErr(err, wrote), err, !first.IsZero()
 		if !wrote.IsZero() && errors.Is(cctx.Err(), context.DeadlineExceeded) {
 			// The request went out and nothing came back: that wait is the
 			// measurement, and the most important one this row can make.
-			h.FirstByte = time.Since(wrote)
+			h.FirstByte, h.arrived = time.Since(wrote), sock.arrived()
 		}
 		return h
 	}
@@ -184,6 +243,9 @@ func probeHTTP(ctx context.Context, ip string, port int, host, reqPath string, o
 		h.quiet = time.Since(body.last)
 		if errors.Is(rerr, context.DeadlineExceeded) || isTimeout(rerr) {
 			h.unfinished = true
+			if h.quiet >= stalledAfter {
+				h.arrived = sock.arrived()
+			}
 		}
 	}
 	return h
@@ -274,56 +336,40 @@ func (h *HTTP) statusText() string {
 	return s
 }
 
-// judgeHTTP folds the request into the APP row. It only ever adds: a status
-// the HEAD already explained (a 502) keeps its verdict, and the timing goes
-// alongside.
+// judgeHTTP folds the request into the APP row. Users send GET, so the GET
+// decides: a row that the identifying HEAD called healthy does not stay so when
+// the GET got no answer (F159), and one that it called down does not stay so
+// when the GET was served (F155). A gateway error to the HEAD, and none or the same
+// to the GET, is an outage; any other answer comes from an application that is up.
 func judgeHTTP(l *Layer, h *HTTP, target string) {
 	if h == nil {
 		return
 	}
 	get := "GET " + pathOf(h.URL)
 	if h.Err != "" && h.Status == 0 {
-		if h.FirstByte >= slowFirstByte && h.FirstByte > 3*h.network() && l.Status == OK {
-			// Connected, sent the request, and the server never answered. The
-			// HEAD that identified the service may have been cheap; a real GET
-			// is what hangs.
-			f := doctor.NewFinding(doctor.Warning, "app",
-				fmt.Sprintf("no answer to %s in %s", get, roundDur(h.FirstByte)),
-				"the network delivered the request ("+roundDur(h.network())+" to connect"+tlsClause(h)+
-					"); the application is not answering it — check its slow-request log and what it waits on")
-			l.Status, l.Finding = Degraded, &f
-			l.Extra = append(l.Extra, splitLine(h))
-			l.Verdict = fmt.Sprintf("the request reached %s in %s and the server sent nothing back in %s. "+
-				"the application is stuck, not the network.", target, roundDur(h.network()), roundDur(h.FirstByte))
-			return
-		}
-		l.Extra = append(l.Extra, doctor.NewFinding(doctor.Info, "app",
-			get+" failed: "+h.Err, "narc timed nothing; the row above is from the identifying probe"))
+		judgeNoAnswer(l, h, get, target)
 		return
 	}
 
-	if l.Status != OK && h.Status < 500 && h.Err == "" {
-		// The two requests disagree. Users send GET, so "the application is
-		// down" would be false, and so would "healthy" (F155).
-		head := l.Detail
-		if head == "" {
-			head = "no answer"
-		}
-		f := doctor.NewFinding(doctor.Warning, "app",
-			fmt.Sprintf("%s answers %s, but a HEAD request for / got: %s", get, h.statusText(), head),
-			"run this again: if it stays like this, only that request fails there, which matters to monitoring that sends HEAD; "+
-				"if it changes, the application fails now and then: check its log")
-		l.Status, l.Finding = Degraded, &f
-		l.Verdict = fmt.Sprintf("%s works for %s, and failed a HEAD request for /. it is the application, not the network.", target, get)
+	failed := l.Status == Broken || l.Status == Degraded
+	head := "no answer"
+	if strings.HasPrefix(l.Detail, "HTTP/") {
+		head = l.Detail
+	}
+	switch {
+	case l.Status == Broken && h.Status >= 502 && h.Status <= 504:
+		// Both say that nothing is behind the proxy. The timing still helps.
 		l.Extra = append(l.Extra, splitLine(h))
 		return
-	}
-	if l.Status != OK {
-		// Already judged by the identifying probe (a 502 from the HEAD). The
-		// timing still helps, beneath it.
-		l.Extra = append(l.Extra, splitLine(h))
+	case failed && h.Status < 500 && (h.Err == "" || h.moving()) && (head != "no answer" || !slowServer(h)):
+		// A HEAD without an answer from a slow server is one that narc did not
+		// wait for, and no sign that HEAD fails there.
+		requestsDisagree(l, h, get, head, target)
 		return
+	case failed:
+		l.Extra = append(l.Extra, doctor.NewFinding(doctor.Info, "app", "a HEAD request for / got: "+head, "that is how narc identified the service"))
 	}
+	l.Status, l.Finding, l.Verdict = OK, nil, ""
 	l.Detail = h.statusText() + " · " + h.Split()
 	switch {
 	case h.Status >= 500:
@@ -340,11 +386,8 @@ func judgeHTTP(l *Layer, h *HTTP, target string) {
 		}
 		l.Verdict = fmt.Sprintf("%s, and %s answers %s to %s. "+
 			"the application is erroring, not the network.", fine, target, h.statusText(), get)
-	case h.Err != "" && h.unfinished && (h.stream || h.quiet < stalledAfter):
-		// Open, and either moving or meant to stay open: not a fault.
-		l.Extra = append(l.Extra, doctor.NewFinding(doctor.Info, "app",
-			fmt.Sprintf("the answer to %s had not ended when narc stopped reading, after %s", get, byteSize(h.Bytes)),
-			"a large or slow download looks like this; time it whole with: curl -o /dev/null "+h.URL))
+	case h.Err != "" && h.moving():
+		l.Extra = append(l.Extra, unfinishedLine(h, get))
 	case h.Err != "":
 		// The headers said 200, so everything above looked healthy (F106).
 		what := "broke off after " + byteSize(h.Bytes)
@@ -369,6 +412,124 @@ func judgeHTTP(l *Layer, h *HTTP, target string) {
 		l.Verdict = fmt.Sprintf("the request reached %s in %s and then waited %s for the first byte. "+
 			"the server is slow, not the network.", target, roundDur(h.network()), roundDur(h.FirstByte))
 	}
+}
+
+// judgeNoAnswer is for a GET that came back with nothing. It was a note under a
+// healthy row unless the server had been silent for a second, so one that closed
+// every connection at once was "healthy" (F159).
+func judgeNoAnswer(l *Layer, h *HTTP, get, target string) {
+	silent := l.Status == Degraded && !strings.HasPrefix(l.Detail, "HTTP/") // to the HEAD
+	switch {
+	case silent && h.unread && strings.Contains(h.reason(), "malformed HTTP response"):
+		l.Status, l.Finding, l.Verdict = Skipped, nil, ""
+		l.Detail = "something answers, and it is not HTTP/1: " + plain.Cut(strings.TrimPrefix(h.reason(), "net/http: HTTP/1.x transport connection broken: "), 80)
+		return
+	case silent && h.unread:
+		f := doctor.NewFinding(doctor.Warning, "app",
+			fmt.Sprintf("%s got an answer that narc can't read: %s", get, h.reason()),
+			"see it again with: curl -v "+h.URL+" — then check the application's log for that request")
+		l.Finding = &f
+		l.Verdict = fmt.Sprintf("the network is fine and %s begins to answer %s, but not with a whole HTTP answer: %s.", target, get, h.reason())
+		return
+	case silent && h.hungUp():
+		// A program did that. The kernel only accepts (F145), it does not hang up.
+		f := doctor.NewFinding(doctor.Warning, "app",
+			fmt.Sprintf("%s got no answer: %s", get, h.reason()),
+			"see it again with: curl -v "+h.URL+" — then check the service's log for that request, and which clients it allows")
+		l.Finding = &f
+		l.Verdict = fmt.Sprintf("the network is fine and %s accepts connections, but it answered neither HEAD nor GET: %s. "+
+			"the service or something in front of it refuses, or it does not speak HTTP.", target, h.reason())
+		return
+	case l.Status == Broken || l.Status == Degraded:
+		l.Extra = append(l.Extra, doctor.NewFinding(doctor.Info, "app",
+			get+" got no answer either: "+h.reason(), "the row above is from the request that identified the service"))
+		return
+	}
+	switch {
+	case scan.NotSent(h.failure) != nil:
+		l.Status, l.Detail = Skipped, get+" was not sent: "+scan.NotSent(h.failure).Error()
+		return
+	case h.certAsked && hostdetail.WantsClientCert(h.failure):
+		// narc has none to show.
+		l.Status, l.Detail = Skipped, get+" was refused, as by a server that wants a client certificate: "+plain.Cut(h.reason(), 60)
+		return
+	}
+	l.Status = Degraded
+	if slowServer(h) {
+		// Connected, sent the request, and the server never answered. The HEAD
+		// that identified the service may have been cheap; a real GET is what
+		// hangs.
+		f := doctor.NewFinding(doctor.Warning, "app",
+			fmt.Sprintf("no answer to %s in %s", get, roundDur(h.FirstByte)),
+			"the network delivered the request ("+roundDur(h.network())+" to connect"+tlsClause(h)+
+				"); the application is not answering it — check its slow-request log and what it waits on")
+		l.Finding = &f
+		l.Extra = append(l.Extra, splitLine(h))
+		l.Verdict = fmt.Sprintf("the request reached %s in %s and the server sent nothing back in %s. "+
+			"the application is stuck, not the network.", target, roundDur(h.network()), roundDur(h.FirstByte))
+		return
+	}
+	what := "got no answer"
+	if h.unread {
+		what = "got an answer that narc can't read"
+	}
+	f := doctor.NewFinding(doctor.Warning, "app",
+		fmt.Sprintf("%s %s: %s", get, what, h.reason()),
+		"see it again with: curl -v "+h.URL+" — then check the application's log for that request")
+	l.Finding = &f
+	l.Verdict = fmt.Sprintf("%s accepts connections and identified itself, but %s %s: %s.", target, get, what, h.reason())
+}
+
+// requestsDisagree is for a server that failed the HEAD and served the GET.
+// "The application is down" would be false, and so would "healthy" (F155).
+func requestsDisagree(l *Layer, h *HTTP, get, head, target string) {
+	title := fmt.Sprintf("%s answers %s, but a HEAD request for / got: %s", get, h.statusText(), head)
+	remedy := "run this again: if it stays like this, only that request fails there, which matters to monitoring that sends HEAD; " +
+		"if it changes, the application fails now and then: check its log"
+	if pathOf(h.URL) != "/" {
+		// The two requests differ in the page as well, so either can be why (F160).
+		remedy = "either the page / fails there or HEAD does: see which with curl -i on / and on the page you asked for, " +
+			"then check the application's log"
+	}
+	f := doctor.NewFinding(doctor.Warning, "app", title, remedy)
+	l.Status, l.Finding = Degraded, &f
+	l.Verdict = fmt.Sprintf("%s answers %s to %s, and failed a HEAD request for /. it is the application, not the network.",
+		target, h.statusText(), get)
+	l.Extra = append(l.Extra, splitLine(h))
+	if h.Err != "" {
+		l.Extra = append(l.Extra, unfinishedLine(h, get))
+	}
+}
+
+// reason is why there was no answer, without Go's own prefix.
+func (h *HTTP) reason() string {
+	var u *url.Error
+	switch {
+	case errors.Is(h.failure, io.EOF), errors.Is(h.failure, io.ErrUnexpectedEOF):
+		return "the server closed the connection"
+	case errors.Is(h.failure, syscall.ECONNRESET):
+		return "the server reset the connection"
+	case errors.As(h.failure, &u) && h.Err == h.failure.Error():
+		return plain.Text(u.Err.Error())
+	}
+	return plain.Text(h.Err)
+}
+
+// hungUp is true when the server ended the connection instead of answering.
+func (h *HTTP) hungUp() bool {
+	return errors.Is(h.failure, io.EOF) || errors.Is(h.failure, io.ErrUnexpectedEOF) || errors.Is(h.failure, syscall.ECONNRESET)
+}
+
+// moving is true for a body that was open when narc stopped, and was either
+// still coming or is meant to stay open: not a fault.
+func (h *HTTP) moving() bool {
+	return h.unfinished && (h.stream || h.quiet < stalledAfter)
+}
+
+func unfinishedLine(h *HTTP, get string) doctor.Finding {
+	return doctor.NewFinding(doctor.Info, "app",
+		fmt.Sprintf("the answer to %s had not ended when narc stopped reading, after %s", get, byteSize(h.Bytes)),
+		"a large or slow download looks like this; time it whole with: curl -o /dev/null "+h.URL)
 }
 
 // splitLine carries the timing under a row whose detail column is taken by a
