@@ -230,6 +230,14 @@ func TestUnusedPortVersusLostLink(t *testing.T) {
 		}
 	})
 
+	t.Run("the default route's link is never an unused port", func(t *testing.T) { // F152
+		l := Link{Name: "eth0", AdminUp: true, Carrier: false, OperState: "down"}
+		f, ok := find(mkRouted(t, l, l, []string{"eth0"}), "link-down")
+		if !ok || f.Severity != Critical || strings.Contains(f.Title+f.Detail, "before") {
+			t.Fatalf("got %+v", f)
+		}
+	})
+
 	t.Run("the default route's link, lost, is critical", func(t *testing.T) {
 		l := Link{Name: "eth0", AdminUp: true, Carrier: false, OperState: "down",
 			Stats: Counters{RxPackets: 5_000_000}}

@@ -189,6 +189,8 @@ from source before it.
 - **`conns` and `doctor` report leaking sockets of processes they may not see.** Without root,
   another user's service with many sockets in CLOSE_WAIT was "no leaks", exit 0. It is
   now reported with its unit, port or peer, exit 2.
+- **`nic` no longer calls the port of the default route unused.** Started without its cable, it
+  had "never carried traffic", exit 0. It is now critical.
 - **`why` no longer calls a service healthy that never answers.** A stuck process still accepts
   connections, because the kernel does it. On a web, TLS, PostgreSQL or Redis port that
   is now a warning, exit 1; on others APP is "not checked".

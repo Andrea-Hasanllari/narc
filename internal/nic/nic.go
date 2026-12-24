@@ -512,7 +512,8 @@ func (r *Report) judgeLinkState(l Link, o Options) {
 	if !l.AdminUp || l.Carrier {
 		return
 	}
-	if l.Stats.RxPackets == 0 {
+	wayOut := slices.Contains(o.DefaultIfaces, l.Name)
+	if l.Stats.RxPackets == 0 && !wayOut {
 		r.add(Finding{
 			Severity: Info, Iface: l.Name, Kind: "unused-port",
 			Title:    fmt.Sprintf("%s is up with no link and has never carried traffic", l.Name),
@@ -522,7 +523,6 @@ func (r *Report) judgeLinkState(l Link, o Options) {
 		})
 		return
 	}
-	wayOut := slices.Contains(o.DefaultIfaces, l.Name)
 	noWayOut := o.DefaultIfaces != nil && len(o.DefaultIfaces) == 0
 	f := Finding{
 		Severity: Warning, Iface: l.Name, Kind: "link-down",
@@ -532,6 +532,10 @@ func (r *Report) judgeLinkState(l Link, o Options) {
 			l.OperState, l.Stats.RxPackets, l.CarrierChanges, wayOut),
 		Remedy: fmt.Sprintf("if you did not unplug it, follow the cable from %s: a damaged cable, a dead switch port, or "+
 			"the device at the far end is powered off", l.Name),
+	}
+	if l.Stats.RxPackets == 0 { // started without its cable, with a static default route (F152)
+		f.Title = fmt.Sprintf("%s is up but has no link, and has had none since it came up", l.Name)
+		f.Detail = "it has never carried traffic, but it is no spare port."
 	}
 	switch {
 	case l.virtual && wayOut:
