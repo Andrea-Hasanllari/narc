@@ -509,8 +509,8 @@ func resolved(host, detail string, took time.Duration) Layer {
 		fmt.Sprintf("looking the name up took %s", roundDur(took)),
 		"a DNS server in /etc/resolv.conf is likely dead, and the next one is asked only after a wait: narc doctor names it")
 	l.Status, l.Finding = Degraded, &f
-	l.Verdict = fmt.Sprintf("nothing between here and %s is down, but looking its name up took %s, "+
-		"and every program here waits for that before it connects.", host, roundDur(took))
+	l.Verdict = fmt.Sprintf("looking %s up took %s, and every program here waits for that before it connects.",
+		host, roundDur(took))
 	return l
 }
 

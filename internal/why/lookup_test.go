@@ -24,3 +24,20 @@ func TestAnUnfinishedLookupIsNoVerdict(t *testing.T) {
 		}
 	}
 }
+
+// F148: a slow lookup used up the time, and the port that nobody had checked was
+// "nothing is down".
+func TestAWarningDoesNotHideWhatWasNotChecked(t *testing.T) {
+	r := &Report{Target: "web:81", ranOut: true, Layers: []Layer{
+		resolved("web", "192.0.2.1", slowLookup),
+		{Name: LayerL3, Status: OK},
+		{Name: LayerL4, Status: Skipped, Detail: cutDetail},
+	}}
+	if _, said := verdict(r); !strings.Contains(said, LayerL4) || strings.Contains(said, "is down") {
+		t.Errorf("the port was not checked: %s", said)
+	}
+	r = &Report{Target: "web:81", Layers: []Layer{resolved("web", "192.0.2.1", slowLookup), {Name: LayerL4, Status: OK}}}
+	if _, said := verdict(r); strings.Contains(said, "could not check") {
+		t.Errorf("everything was checked: %s", said)
+	}
+}

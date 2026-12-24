@@ -404,10 +404,13 @@ func verdict(r *Report) (culprit, sentence string) {
 	// one: "works over IPv4, stalls over IPv6" beats "L3 needs attention".
 	for _, l := range r.Layers {
 		if l.Status == Degraded && l.Verdict != "" {
-			return "", l.Verdict
+			return "", l.Verdict + r.andNotChecked()
 		}
 	}
 	if len(degraded) > 0 {
+		if missing := r.andNotChecked(); missing != "" {
+			return "", strings.Join(degraded, " and ") + " needs attention." + missing
+		}
 		return "", fmt.Sprintf("nothing between here and %s is down, but %s needs attention.",
 			r.Target, strings.Join(degraded, " and "))
 	}
@@ -431,6 +434,21 @@ func verdict(r *Report) (culprit, sentence string) {
 			r.Target, strings.Join(unknown, ", "))
 	}
 	return "", fmt.Sprintf("everything narc can see between here and %s is healthy.", r.Target)
+}
+
+// andNotChecked is the sentence that goes after a warning when the walk did not
+// get to the end. The warning was all that was said, and a port that a firewall
+// drops read as "nothing is down" (F148).
+func (r *Report) andNotChecked() string {
+	missing := unreachableLayers(r)
+	if !r.undecided() || len(missing) == 0 {
+		return ""
+	}
+	s := fmt.Sprintf(" narc could not check %s, so there may be more", strings.Join(missing, ", "))
+	if r.ranOut {
+		s += ": its time ran out, raise --timeout"
+	}
+	return s + "."
 }
 
 func unreachableLayers(r *Report) []string {
