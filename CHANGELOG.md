@@ -181,6 +181,11 @@ from source before it.
   "nothing is down" though its time ran out before the port had answered.
 - **`db` sees every replication connection of a MariaDB server.** One with a name of its own
   was left out, so a stopped replica had "no red flags", exit 0.
+- **`doctor` notices when real names can't be looked up.** A DNS server that answers for its own
+  part while its upstream is dead passed as healthy, exit 0. It is now a warning. When the
+  captive portal check gets no answer, that is listed as not checked.
+- **`doctor` no longer says that a gateway "is there" because of an old answer.** One that had
+  died within 45 s passed, and the advice was to look beyond it.
 - **`why` no longer calls a service healthy that never answers.** A stuck process still accepts
   connections, because the kernel does it. On a web, TLS, PostgreSQL or Redis port that
   is now a warning, exit 1; on others APP is "not checked".

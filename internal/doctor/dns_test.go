@@ -108,3 +108,23 @@ func TestJudgeDNS(t *testing.T) {
 		}
 	}
 }
+
+// F149: the test question is about a name that does not exist, and a resolver
+// whose upstream is dead can answer that one.
+func TestARealNameThatIsNotFoundIsAWarningOnlyWhenOnline(t *testing.T) {
+	notFound := &net.DNSError{Err: "server misbehaving", Name: "portal.example"}
+	for _, tc := range []struct {
+		name           string
+		r              *Report
+		found, skipped int
+	}{
+		{"found", &Report{online: true}, 0, 0},
+		{"not found, online", &Report{online: true, noLookup: notFound}, 1, 0},
+		{"not found, offline", &Report{noLookup: notFound}, 0, 1},
+	} {
+		judgeLookup(tc.r)
+		if len(tc.r.Findings) != tc.found || len(tc.r.Skipped) != tc.skipped {
+			t.Errorf("%s: findings %v, skipped %v", tc.name, tc.r.Findings, tc.r.Skipped)
+		}
+	}
+}

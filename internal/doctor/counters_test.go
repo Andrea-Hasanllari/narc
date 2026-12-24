@@ -187,6 +187,10 @@ func TestJudgeUpstream(t *testing.T) {
 			[]string{"is not answering ICMP"}, []Severity{Critical}, ""},
 		{"gateway ignores ping but answers ARP, nothing beyond", func(f *upstreamFacts) { f.gate, f.v4 = gateNoPing, down },
 			[]string{"nothing beyond the gateway answers"}, []Severity{Warning}, "answers ARP"},
+		// F151: an answer from before the ping vouched for a dead gateway.
+		{"gateway silent, its ARP answer is old", func(f *upstreamFacts) { f.gate, f.v4 = gateOldARP, down },
+			[]string{"itself may be gone"}, []Severity{Warning}, ""},
+		{"gateway silent, its ARP answer is old, traffic flows", func(f *upstreamFacts) { f.gate, f.v4 = gateOldARP, up }, nil, nil, "traffic flows"},
 		{"the same behind a proxy", func(f *upstreamFacts) { f.gate, f.v4, f.proxy = gateNoPing, down, "HTTPS_PROXY" },
 			[]string{"nothing beyond the gateway answers"}, []Severity{Info}, "answers ARP"},
 		// IPv6 leaves through another router: it does not vouch for this one.

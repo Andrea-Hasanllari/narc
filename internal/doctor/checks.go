@@ -219,6 +219,7 @@ func checkGateway(ctx context.Context, r *Report, _ Options) {
 
 	if sc, err := scan.New(r.Gateway, opts); err == nil {
 		var h scan.Host
+		asked := time.Now()
 		for got := range sc.Run(ctx) {
 			h = got
 		}
@@ -237,8 +238,10 @@ func checkGateway(ctx context.Context, r *Report, _ Options) {
 			f.gate = gateUnknown
 		default:
 			f.gate = gateSilent
-			if _, there := scan.AnsweredARP(r.Gateway, arpFresh); there {
+			if _, now := scan.AnsweredARP(r.Gateway, time.Since(asked)+time.Second); now {
 				f.gate = gateNoPing
+			} else if _, lately := scan.AnsweredARP(r.Gateway, arpFresh); lately {
+				f.gate = gateOldARP
 			}
 		}
 	} else {
@@ -249,6 +252,7 @@ func checkGateway(ctx context.Context, r *Report, _ Options) {
 }
 
 func (r *Report) reportUpstream(f upstreamFacts) {
+	r.online = f.v4.ok || f.v6.ok
 	findings, oks, skips := judgeUpstream(f)
 	r.add(findings...)
 	for _, o := range oks {

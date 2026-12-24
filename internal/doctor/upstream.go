@@ -33,8 +33,9 @@ var (
 
 const upstreamTimeout = 1500 * time.Millisecond
 
-// arpFresh is how old the gateway's last ARP answer may be to count. The kernel
-// asks again only every 15 to 45 seconds while an entry is in use.
+// arpFresh is how old the gateway's last ARP answer may be to say anything. The
+// kernel asks again only every 15 to 45 seconds while an entry is in use, so an
+// answer from before narc's ping is no proof that the gateway is there now (F151).
 const arpFresh = 45 * time.Second
 
 // reach is one family's result.
@@ -102,6 +103,7 @@ const (
 	gateUp
 	gateSilent
 	gateNoPing // it answered ARP, so it is there, but not the ping
+	gateOldARP // no ping, and its last ARP answer is older than narc's question
 	gateNo4    // no IPv4 default route at all; IPv6 has one
 	gateNone   // a default with no next hop (`default dev wg0`, tun, PPP, on-link): nothing to ping
 )
@@ -144,6 +146,13 @@ func judgeUpstream(f upstreamFacts) (findings []Finding, oks []string, skips []s
 		// it was CRITICAL "gateway is not answering" on every network without
 		// direct internet (F120).
 		oks = append(oks, fmt.Sprintf("gateway %s is there (it answers ARP) and ignores ping", f.gateway))
+	case gateOldARP:
+		if f.v4.ok {
+			oks = append(oks, fmt.Sprintf("gateway %s ignores ping, but traffic flows through it", f.gateway))
+			break
+		}
+		skips = append(skips, fmt.Sprintf("gateway %s: it does not answer ping, and its last ARP answer is from up to %d s ago, "+
+			"so narc can't tell if it is still there", f.gateway, int(arpFresh.Seconds())))
 	case gateSilent:
 		switch {
 		case f.v4.ok:
@@ -190,12 +199,18 @@ func judgeUpstream(f upstreamFacts) (findings []Finding, oks []string, skips []s
 		).WithDetail("%s did not answer on tcp/443 in %s", strings.Join(upstream4, ", "), upstreamTimeout))
 	case f.v4.tried:
 		title := "nothing beyond the gateway answers — the LAN is fine, the uplink is not"
-		if f.gate == gateNoPing {
+		if f.gate == gateOldARP {
+			title = fmt.Sprintf("nothing beyond the gateway answers, and gateway %s itself may be gone", f.gateway)
+		} else if f.gate == gateNoPing {
 			title = "nothing beyond the gateway answers"
 		} else if f.gate != gateUp {
 			title = "nothing beyond this host's network answers"
 		}
 		sev, remedy := Warning, "check the router's WAN/uplink status, then the ISP; `narc path 1.1.1.1` shows where packets stop"
+		if f.gate == gateOldARP {
+			remedy = fmt.Sprintf("start with the gateway: ping %s, then ip neigh show %s; FAILED or INCOMPLETE there means that it is "+
+				"gone, REACHABLE that it is up and its WAN is the place to look", f.gateway, f.gateway)
+		}
 		if f.proxy != "" {
 			// Direct connections being refused is the design on a proxied
 			// network, not an outage.

@@ -2,13 +2,17 @@ package doctor
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/Andrea-Hasanllari/narc/internal/scan"
 )
 
 // Captive portal (DOC-CHK-07). A hotel or airport network answers DNS and the
@@ -92,8 +96,15 @@ func checkPortal(ctx context.Context, r *Report, _ Options) {
 	if len(DefaultIfaces()) == 0 {
 		return // the gateway check reports a host with no route
 	}
-	f, ok := judgePortal(r.probeWeb(ctx))
+	p := r.probeWeb(ctx)
+	f, ok := judgePortal(p)
 	if !ok {
+		var dns *net.DNSError
+		if errors.As(p.err, &dns) && !dns.IsTimeout && ctx.Err() == nil && scan.CanSend() == nil {
+			r.noLookup = dns // what it means depends on the gateway check
+			return
+		}
+		r.skip("captive portal: no answer from %s", portalHost())
 		return
 	}
 	if f == nil {
@@ -101,6 +112,33 @@ func checkPortal(ctx context.Context, r *Report, _ Options) {
 		return
 	}
 	r.add(*f)
+}
+
+func portalHost() string {
+	u, err := url.Parse(portalURL)
+	if err != nil {
+		return portalURL
+	}
+	return u.Hostname()
+}
+
+// judgeLookup is for a real name that the DNS servers have no address for. The
+// question of checkDNS can't show that: it is about a name that does not exist,
+// and a resolver may answer it by itself while its own upstream is dead (F149).
+func judgeLookup(r *Report) {
+	if r.noLookup == nil {
+		return
+	}
+	if !r.online {
+		// Without the internet a resolver can't look names up: not its fault.
+		r.skip("captive portal: %s was not found, and the internet is not reachable", portalHost())
+		return
+	}
+	r.add(NewFinding(Warning, "dns",
+		fmt.Sprintf("the internet is reachable, but the name %s can't be looked up", portalHost()),
+		"see if other names work: getent hosts example.com; if not, the DNS server can't reach its own upstream: "+
+			"check it, or put another one in /etc/resolv.conf; if they do, something here blocks this one name").
+		WithDetail("%v; without this name narc could not look for a captive portal", r.noLookup))
 }
 
 // judgePortal returns (nil, true) for a clean answer, a finding for a

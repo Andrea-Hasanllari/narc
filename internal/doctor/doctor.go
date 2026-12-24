@@ -96,6 +96,9 @@ type Report struct {
 	mu sync.Mutex
 
 	web *sharedWeb // the portal/clock request, made once per run
+
+	online   bool  // an address on the internet answered
+	noLookup error // the DNS servers answered, and not with an address for the portal check's name
 }
 
 // Options tunes a triage run.
@@ -239,7 +242,12 @@ func Run(ctx context.Context, opts Options) *Report {
 		if p.LoginRefused != nil {
 			r.LoginRefused = p.LoginRefused
 		}
+		r.online = r.online || p.online
+		if p.noLookup != nil {
+			r.noLookup = p.noLookup
+		}
 	}
+	judgeLookup(r)
 
 	r.Elapsed = time.Since(r.StartedAt)
 	sortFindings(r.Findings)
