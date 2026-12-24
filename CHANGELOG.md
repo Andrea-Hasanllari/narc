@@ -186,6 +186,9 @@ from source before it.
   captive portal check gets no answer, that is listed as not checked.
 - **`doctor` no longer says that a gateway "is there" because of an old answer.** One that had
   died within 45 s passed, and the advice was to look beyond it.
+- **`conns` and `doctor` report leaking sockets of processes they may not see.** Without root,
+  another user's service with many sockets in CLOSE_WAIT was "no leaks", exit 0. It is
+  now reported with its unit, port or peer, exit 2.
 - **`why` no longer calls a service healthy that never answers.** A stuck process still accepts
   connections, because the kernel does it. On a web, TLS, PostgreSQL or Redis port that
   is now a warning, exit 1; on others APP is "not checked".

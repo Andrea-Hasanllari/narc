@@ -48,3 +48,41 @@ func TestEachFaultHasItsOwnRemedy(t *testing.T) {
 		}
 	}
 }
+
+// F150: sockets of a process narc may not see were left out: "no leaks".
+func TestALeakIsReportedWithoutItsOwner(t *testing.T) {
+	o := DefaultOptions()
+	many := func(n int, s Socket) (out []Socket) {
+		for range n {
+			out = append(out, s)
+		}
+		return out
+	}
+	served := Socket{Proto: "tcp", State: "CLOSE_WAIT", LocalPort: 5432, RemoteAddr: "192.0.2.1", RemotePort: 40000}
+	unit := served
+	unit.Unit, unit.cgroupPath = "app.service", "/system.slice/app.service"
+	calling := Socket{Proto: "tcp", State: "SYN_SENT", LocalPort: 40001, RemoteAddr: "192.0.2.2", RemotePort: 443}
+	for _, tc := range []struct {
+		name          string
+		sockets       []Socket
+		title, remedy string // none: nothing to report
+	}{
+		{"by its port", many(o.CloseWait, served), "the service on :5432 is leaking", "sudo narc conns"},
+		{"by its unit", many(o.CloseWait, unit), "app.service is leaking", "systemctl restart app.service"},
+		{"by its peer", many(o.SynSent, calling), "calling 192.0.2.2:443", "narc why 192.0.2.2:443"},
+		{"a few are normal", append(many(o.CloseWait-1, served), many(o.SynSent-1, calling)...), "", ""},
+	} {
+		r := &Report{Sockets: tc.sockets, listeners: []Socket{{Proto: "tcp", State: "LISTEN", LocalPort: 5432}}}
+		r.analyze(o)
+		fs := r.Faults()
+		if tc.title == "" {
+			if len(fs) != 0 || len(r.Flags) != 0 {
+				t.Errorf("%s: %+v", tc.name, fs)
+			}
+			continue
+		}
+		if len(fs) != 1 || !fs[0].Broken || !strings.Contains(fs[0].Title, tc.title) || !strings.Contains(fs[0].Remedy, tc.remedy) {
+			t.Errorf("%s: %+v", tc.name, fs)
+		}
+	}
+}

@@ -12,6 +12,8 @@ package conns
 import (
 	"context"
 	"fmt"
+	"net"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -483,6 +485,8 @@ func (r *Report) analyze(o Options) {
 		}
 	}
 
+	r.unowned(o)
+
 	if timeWait >= o.TimeWait {
 		r.wholeHost(fmt.Sprintf("time-wait: %d sockets", timeWait),
 			"ephemeral-port pressure; widen net.ipv4.ip_local_port_range or enable net.ipv4.tcp_tw_reuse")
@@ -498,6 +502,69 @@ func (r *Report) analyze(o Options) {
 	}
 
 	sort.Slice(r.Pressure, func(i, j int) bool { return r.Pressure[i].Total > r.Pressure[j].Total })
+}
+
+// unowned judges the sockets whose process narc may not see: another user's,
+// without root. They were left out, so a leaking service was "no leaks" to
+// everybody but its owner and root (F150). What they share is their unit, else
+// the port they are served on, else the peer.
+func (r *Report) unowned(o Options) {
+	served := map[int]bool{}
+	for _, l := range r.listeners {
+		served[l.LocalPort] = true
+	}
+	type key struct{ state, who string }
+	groups := map[key][]int{}
+	for i, s := range r.Sockets {
+		if s.PID != 0 || (s.State != "CLOSE_WAIT" && s.State != "SYN_SENT") {
+			continue
+		}
+		who := s.Unit
+		switch {
+		case who != "":
+		case served[s.LocalPort]:
+			who = "the service on :" + strconv.Itoa(s.LocalPort)
+		default:
+			who = "a process connected to " + net.JoinHostPort(s.RemoteAddr, strconv.Itoa(s.RemotePort))
+			if s.State == "SYN_SENT" {
+				who = "a process calling " + net.JoinHostPort(s.RemoteAddr, strconv.Itoa(s.RemotePort))
+			}
+		}
+		k := key{s.State, who}
+		groups[k] = append(groups[k], i)
+	}
+	const seeOwner = "narc may not see which process it is: sudo narc conns names it"
+	var found []Fault
+	for k, idx := range groups {
+		first := &r.Sockets[idx[0]]
+		f := Fault{Broken: true, Detail: seeOwner}
+		flag := "close-wait"
+		switch {
+		case k.state == "CLOSE_WAIT" && len(idx) >= o.CloseWait:
+			f.Title = fmt.Sprintf("%s is leaking sockets — %d in CLOSE_WAIT", k.who, len(idx))
+			f.Remedy = "it is not close()ing sockets: find it with sudo narc conns, then restart it"
+			if cmd := restartCommand(first.cgroupPath, first.Unit); cmd != "" {
+				f.Remedy = "it is not close()ing sockets — restart it: " + cmd
+			}
+		case k.state == "SYN_SENT" && len(idx) >= o.SynSent:
+			flag = "syn-sent"
+			f.Title = fmt.Sprintf("%s can't reach its peer — %d connections stuck in SYN_SENT", k.who, len(idx))
+			f.Remedy = fmt.Sprintf("the peer is unreachable or filtered: narc why %s",
+				net.JoinHostPort(first.RemoteAddr, strconv.Itoa(first.RemotePort)))
+		default:
+			continue
+		}
+		for _, i := range idx {
+			r.Sockets[i].Flags = append(r.Sockets[i].Flags, flag)
+			r.Sockets[i].Remedy = f.Remedy
+		}
+		found = append(found, f)
+	}
+	slices.SortFunc(found, func(a, b Fault) int { return strings.Compare(a.Title, b.Title) })
+	for _, f := range found {
+		r.Flags = append(r.Flags, f.Title+" ("+f.Detail+")")
+	}
+	r.hostWide = append(r.hostWide, found...)
 }
 
 // wholeHost records a fault that no single process owns.
