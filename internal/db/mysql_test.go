@@ -1,6 +1,7 @@
 package db
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -43,6 +44,30 @@ func TestReplicationThreadIsNotALongQuery(t *testing.T) {
 		m.flagSessions(r)
 		if got := len(r.Sessions[0].Flags); got != want {
 			t.Errorf("%s: flags %q", user, r.Sessions[0].Flags)
+		}
+	}
+}
+
+// F141: a MariaDB connection with a name of its own. Rows as 11.8 gives them.
+func TestAStoppedNamedConnectionOfMariaDB(t *testing.T) {
+	r := &Report{}
+	r.addMySQLReplica(map[string]string{"Connection_name": "east", "Master_Host": "db1.example",
+		"Slave_IO_Running": "Yes", "Slave_SQL_Running": "No", "Seconds_Behind_Master": ""})
+	if len(r.Flags) != 1 || !strings.Contains(r.Flags[0], "connection east") {
+		t.Fatalf("flags %q", r.Flags)
+	}
+	if fix := r.remedies[r.Flags[0]]; !strings.Contains(fix, "START SLAVE 'east';") {
+		t.Errorf("remedy %q", fix)
+	}
+}
+
+func TestTheGrantIsTheOneTheServerAsksFor(t *testing.T) {
+	for refusal, want := range map[string]string{
+		"Error 1227 (42000): Access denied; you need (at least one of) the SLAVE MONITOR privilege(s) for this operation":             "SLAVE MONITOR",
+		"Error 1227 (42000): Access denied; you need (at least one of) the SUPER, REPLICATION CLIENT privilege(s) for this operation": "REPLICATION CLIENT",
+	} {
+		if got := replicationGrant(errors.New(refusal)); got != want {
+			t.Errorf("%s: %s", refusal, got)
 		}
 	}
 }

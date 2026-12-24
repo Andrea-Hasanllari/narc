@@ -279,12 +279,21 @@ func (m *myCollector) collectReplication(ctx context.Context, r *Report) {
 	channels, err := m.replicaStatus(ctx)
 	if err != nil {
 		r.NotChecked = append(r.NotChecked, refused("replication", err,
-			"GRANT REPLICATION CLIENT ON *.* TO "+m.account(ctx)+";"))
+			"GRANT "+replicationGrant(err)+" ON *.* TO "+m.account(ctx)+";"))
 		return
 	}
 	for _, row := range channels {
 		r.addMySQLReplica(row)
 	}
+}
+
+// replicationGrant is the privilege to ask for. MariaDB split it off in 10.5, and
+// the refusal itself is what names the one this server wants.
+func replicationGrant(refusal error) string {
+	if strings.Contains(refusal.Error(), "SLAVE MONITOR") {
+		return "SLAVE MONITOR"
+	}
+	return "REPLICATION CLIENT"
 }
 
 func (r *Report) addMySQLReplica(row map[string]string) {
@@ -296,6 +305,10 @@ func (r *Report) addMySQLReplica(row map[string]string) {
 	if ch := row["Channel_Name"]; ch != "" {
 		rep.App += " (channel " + ch + ")"
 		forChannel = " FOR CHANNEL '" + strings.ReplaceAll(ch, "'", "''") + "'"
+	}
+	if name := row["Connection_name"]; name != "" { // MariaDB
+		rep.App += " (connection " + name + ")"
+		forChannel = " '" + strings.ReplaceAll(name, "'", "''") + "'"
 	}
 	if v := firstNonEmpty(row["Seconds_Behind_Source"], row["Seconds_Behind_Master"]); v != "" {
 		if secs, err := strconv.ParseInt(v, 10, 64); err == nil {
@@ -328,6 +341,13 @@ func stoppedReplication(rep ReplicaState, row map[string]string) string {
 // read once, so a channel that had stopped behind a healthy one was not seen
 // (F113). The error is the first spelling's, when neither was accepted.
 func (m *myCollector) replicaStatus(ctx context.Context) ([]map[string]string, error) {
+	// MariaDB shows only the default connection unless it is asked for all, so a
+	// named one that had stopped was no replication at all (F141). MySQL lists
+	// every channel by itself, and does not know this spelling.
+	if rows, err := m.db.QueryContext(ctx, "SHOW ALL SLAVES STATUS"); err == nil {
+		defer rows.Close()
+		return scanRowMaps(rows)
+	}
 	var refusal error
 	for _, q := range []string{"SHOW REPLICA STATUS", "SHOW SLAVE STATUS"} {
 		rows, err := m.db.QueryContext(ctx, q)

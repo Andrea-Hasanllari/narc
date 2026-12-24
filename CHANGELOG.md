@@ -179,6 +179,8 @@ from source before it.
   and whether it saved or applied the rest is listed under "not checked".
 - **`why` says what it did not check beside a warning.** After a slow name lookup it said that
   "nothing is down" though its time ran out before the port had answered.
+- **`db` sees every replication connection of a MariaDB server.** One with a name of its own
+  was left out, so a stopped replica had "no red flags", exit 0.
 - **`why` no longer calls a service healthy that never answers.** A stuck process still accepts
   connections, because the kernel does it. On a web, TLS, PostgreSQL or Redis port that
   is now a warning, exit 1; on others APP is "not checked".
