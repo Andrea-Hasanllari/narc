@@ -211,7 +211,10 @@ from source before it.
   usable certificate, for example, answers plain HTTP with a `400`, and narc read that as a
   healthy page on a port that is "not TLS", exit 0, on 443 too. When you ask by name it is a
   warning now, exit 1, with the server's reason. By address TLS and APP are "not checked",
-  because a server that hosts many sites wants a name.
+  because a server that hosts many sites wants a name. So they are when the server may only
+  want a cipher that narc does not offer, or sends a certificate that narc cannot read: other
+  clients may get in. A private key that does not belong to the certificate is a warning by
+  address too, and has its own remedy.
 - **`why` no longer calls an HTTPS service on an unusual port healthy when no handshake
   succeeds there.** On 8080, say, a redirect to `https` on the same port was taken for a healthy
   plain web page, exit 0. It is a warning now, exit 1, and names both causes: TLS that is

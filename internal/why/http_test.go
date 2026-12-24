@@ -3,11 +3,16 @@ package why
 import (
 	"bufio"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
 	"log"
+	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -618,9 +623,44 @@ func TestARedirectToHTTPSOnTheSamePort(t *testing.T) {
 	}
 }
 
+func testKey(t *testing.T) *ecdsa.PrivateKey {
+	t.Helper()
+	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return k
+}
+
+// A damaged answer may be the path's doing, so the network is not cleared of it (F204).
+func TestADamagedHandshakeDoesNotClearTheNetwork(t *testing.T) {
+	w := &walk{report: &Report{Target: "x"}, port: 443}
+	var damaged, key Layer
+	w.brokenHandshake(&damaged, "its answer was damaged or changed")
+	w.brokenHandshake(&key, hostdetail.WrongKey)
+	if strings.Contains(damaged.Verdict, "network is fine") || !strings.Contains(key.Verdict, "network is fine") {
+		t.Errorf("damaged: %q\nwrong key: %q", damaged.Verdict, key.Verdict)
+	}
+}
+
+// peeked is a connection whose first bytes were read into r.
+type peeked struct {
+	net.Conn
+	r io.Reader
+}
+
+func (p peeked) Read(b []byte) (int, error) { return p.r.Read(b) }
+
 // Behind that redirect no handshake succeeds, so every user fails. It was "not
 // TLS" and healthy, and a 400 was a healthy page (F194, F202).
 func TestAnHTTPSPortWhoseHandshakeFailsIsNotHealthy(t *testing.T) {
+	own, other := testKey(t), testKey(t)
+	tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), NotAfter: time.Now().Add(time.Hour)}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, own.Public(), own)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrongKey := &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: other}}}
 	for name, want := range map[string]struct{ tls, app Status }{
 		"itself": {Degraded, Skipped},
 		"named":  {Skipped, Skipped}, // by address, and sent to the full name (F197)
@@ -631,18 +671,27 @@ func TestAnHTTPSPortWhoseHandshakeFailsIsNotHealthy(t *testing.T) {
 		"400, slow":       {Skipped, Degraded},
 		"other":           {NA, OK},
 		// The handshake does not hang here: it is refused, or the connection closed.
-		"itself, alert":      {Degraded, Skipped},
-		"itself, close":      {Degraded, Skipped},
-		"itself, plain":      {Degraded, Skipped},
-		"named, alert":       {Skipped, Skipped},
-		"named, close":       {Skipped, Skipped},
-		"named, plain":       {NA, Skipped},
-		"400, alert":         {Skipped, Skipped}, // by address a server may want a name
-		"400, alert by name": {Degraded, Skipped},
-		"400, close":         {Skipped, Skipped},
-		"400, plain":         {NA, OK}, // it says 400 to everything, TLS too
-		"ok, alert":          {Skipped, OK},
-		"ok, close":          {NA, OK},
+		"itself, alert":          {Skipped, Skipped}, // by address a server may want a name (F204)
+		"itself, alert by name":  {Degraded, Skipped},
+		"itself, cipher by name": {Skipped, Skipped}, // it may want a cipher narc has not (F204)
+		"itself, alpn by name":   {Skipped, Skipped},
+		"itself, old by name":    {Skipped, Skipped},  // an answer narc cannot use is narc's limit (F204)
+		"itself, wrongkey":       {Degraded, Skipped}, // no client accepts that, by address either (F204)
+		"400, wrongkey by name":  {Degraded, Skipped},
+		"itself, close":          {Degraded, Skipped},
+		"itself, plain":          {Degraded, Skipped},
+		"named, alert":           {Skipped, Skipped},
+		"named, close":           {Skipped, Skipped},
+		"named, plain":           {NA, Skipped},
+		"400, alert":             {Skipped, Skipped}, // by address a server may want a name
+		"400, alert by name":     {Degraded, Skipped},
+		"400, cipher by name":    {Skipped, Skipped},
+		"400, old by name":       {Skipped, Skipped},
+		"400, close":             {Skipped, Skipped},
+		"400, plain":             {NA, OK}, // it says 400 to everything, TLS too
+		"ok, alert":              {Skipped, OK},
+		"ok, old by name":        {Skipped, OK},
+		"ok, close":              {NA, OK},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -660,6 +709,9 @@ func TestAnHTTPSPortWhoseHandshakeFailsIsNotHealthy(t *testing.T) {
 				"ok":     "200 OK",
 				"other":  "301 Moved\r\nLocation: https://127.0.0.1/",
 			}[kind]
+			if strings.HasSuffix(how, "by name") {
+				answer = strings.Replace(answer, "127.0.0.1", "localhost", 1)
+			}
 			go func() {
 				for {
 					c, err := ln.Accept()
@@ -672,7 +724,15 @@ func TestAnHTTPSPortWhoseHandshakeFailsIsNotHealthy(t *testing.T) {
 						if b, err := r.Peek(1); err != nil || b[0] == 0x16 { // a TLS hello
 							switch hello, _, _ := strings.Cut(how, " "); hello {
 							case "alert":
+								c.Write([]byte{21, 3, 3, 0, 2, 2, 80})
+							case "cipher":
 								c.Write([]byte{21, 3, 3, 0, 2, 2, 40})
+							case "alpn":
+								c.Write([]byte{21, 3, 3, 0, 2, 2, 120})
+							case "wrongkey":
+								tls.Server(peeked{c, r}, wrongKey).Handshake()
+							case "old": // a ServerHello for TLS 1.0
+								c.Write(append([]byte{22, 3, 1, 0, 42, 2, 0, 0, 38, 3, 1}, make([]byte, 36)...))
 							case "plain":
 								io.WriteString(c, "HTTP/1.1 400 Bad Request\r\n\r\n")
 							case "close":

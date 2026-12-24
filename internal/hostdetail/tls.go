@@ -2,10 +2,12 @@ package hostdetail
 
 import (
 	"context"
+	"crypto/rsa"
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"slices"
 	"sort"
@@ -89,6 +91,43 @@ func TLSAlert(err error) string {
 func TLSPlainText(err error) bool {
 	var notTLS tls.RecordHeaderError
 	return errors.As(err, &notTLS)
+}
+
+// TLSUnreadable is why narc could not use what a server answered to a handshake:
+// a certificate that Go does not parse, or a version that narc did not offer. It
+// is "" when the server refused, spoke plain text, or the connection ended, and
+// for what TLSBroken knows.
+func TLSUnreadable(err error) string {
+	var op *net.OpError
+	switch {
+	case err == nil, TLSAlert(err) != "", TLSPlainText(err), TLSBroken(err) != "",
+		errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF), errors.Is(err, net.ErrClosed),
+		errors.As(err, &op) && op.Op != "local error": // what crypto/tls calls its own objection
+		return ""
+	}
+	return plain.Text(strings.TrimPrefix(err.Error(), "tls: ")) // it can quote the server
+}
+
+// WrongKey is what TLSBroken says of a server that cannot prove its certificate.
+const WrongKey = "its private key does not belong to its certificate"
+
+// TLSBroken is the fault that a failed handshake proves, one that every client
+// runs into, or "". crypto/tls has no types for these, only words. A signature
+// that Go declines to check, by a short RSA key for example, is no such proof.
+func TLSBroken(err error) string {
+	if err == nil {
+		return ""
+	}
+	has := func(s string) bool { return strings.Contains(err.Error(), s) }
+	switch {
+	case has("tls: invalid signature by the server certificate: ") &&
+		(has("verification failure") || has(rsa.ErrVerification.Error()) || has(": expected an ")):
+		return WrongKey
+	case has("tls: bad record MAC"), has("tls: invalid server finished hash"),
+		has("tls: server's Finished message was incorrect"), has("tls: downgrade attempt detected"):
+		return "its answer was damaged or changed"
+	}
+	return ""
 }
 
 // ScanCertsFor attempts a TLS handshake on every given port in parallel. Ports

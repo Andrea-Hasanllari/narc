@@ -2,9 +2,11 @@ package hostdetail
 
 import (
 	"context"
+	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/rsa"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
@@ -303,6 +305,10 @@ func probeCert(ctx context.Context, ip, serverName string, port int, timeout tim
 // What a failed handshake proves: an alert, that the port speaks TLS; an answer
 // in plain text, that it does not; a closed connection, neither.
 func TestWhatAFailedHandshakeProves(t *testing.T) {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
 	refuse := func(cfg *tls.Config) func(net.Conn) {
 		return func(c net.Conn) { tls.Server(c, cfg).Handshake() }
 	}
@@ -310,20 +316,25 @@ func TestWhatAFailedHandshakeProves(t *testing.T) {
 		serve func(net.Conn)
 		alert string
 		plain bool
+		wrong string // what narc could not read
 	}{
 		"no certificate": {refuse(&tls.Config{GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
 			return nil, errors.New("none for that name")
-		}}), "internal error", false},
-		"old versions only": {refuse(&tls.Config{MinVersion: tls.VersionTLS10, MaxVersion: tls.VersionTLS10}), "protocol version not supported", false},
+		}}), "internal error", false, ""},
+		"old versions only": {refuse(&tls.Config{MinVersion: tls.VersionTLS10, MaxVersion: tls.VersionTLS10}), "protocol version not supported", false, ""},
 		"other protocol": {func(c net.Conn) {
 			c.Read(make([]byte, 4096))
 			c.Write([]byte{21, 3, 3, 0, 2, 2, 120})
-		}, "no application protocol", false},
+		}, "no application protocol", false, ""},
 		"plain text": {func(c net.Conn) {
 			c.Read(make([]byte, 4096))
 			io.WriteString(c, "HTTP/1.1 400 Bad Request\r\n\r\n")
-		}, "", true},
-		"closed": {func(c net.Conn) { c.Read(make([]byte, 4096)) }, "", false},
+		}, "", true, ""},
+		"closed": {func(c net.Conn) { c.Read(make([]byte, 4096)) }, "", false, ""},
+		"reset":  {func(c net.Conn) { c.(*net.TCPConn).SetLinger(0) }, "", false, ""},
+		// The server is fine for others, and Go does not take its certificate (F204).
+		"unreadable certificate": {refuse(&tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{{0x30, 0}}, PrivateKey: key}}}),
+			"", false, "failed to parse certificate from server: x509: malformed tbs certificate"},
 	} {
 		ln, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {
@@ -345,5 +356,89 @@ func TestWhatAFailedHandshakeProves(t *testing.T) {
 		if a, p := TLSAlert(errs[port]), TLSPlainText(errs[port]); a != tc.alert || p != tc.plain {
 			t.Errorf("%s: alert %q, plain text %v, from: %v", name, a, p, errs[port])
 		}
+		if got := TLSUnreadable(errs[port]); got != tc.wrong {
+			t.Errorf("%s: could not read %q, want %q", name, got, tc.wrong)
+		}
 	}
+}
+
+// Go has only words for these faults, so a new Go that says it differently must
+// fail here (F204).
+func TestWhatNoClientAccepts(t *testing.T) {
+	key := func(bits int) crypto.Signer {
+		if bits == 0 {
+			k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return k
+		}
+		k, err := rsa.GenerateKey(rand.Reader, bits)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return k
+	}
+	flip := func(c net.Conn) net.Conn { return &flipper{Conn: c} }
+	same := func(c net.Conn) net.Conn { return c }
+	for name, tc := range map[string]struct {
+		bits    int
+		wrong   bool
+		version uint16
+		wrap    func(net.Conn) net.Conn
+		want    string
+	}{
+		"right key":          {0, false, tls.VersionTLS13, same, ""},
+		"ecdsa, tls 1.3":     {0, true, tls.VersionTLS13, same, WrongKey},
+		"ecdsa, tls 1.2":     {0, true, tls.VersionTLS12, same, WrongKey},
+		"rsa, tls 1.3":       {2048, true, tls.VersionTLS13, same, WrongKey},
+		"rsa, tls 1.2":       {2048, true, tls.VersionTLS12, same, WrongKey},
+		"damaged on the way": {0, false, tls.VersionTLS13, flip, "its answer was damaged or changed"},
+	} {
+		own, signer := key(tc.bits), crypto.Signer(nil)
+		if signer = own; tc.wrong {
+			signer = key(tc.bits)
+		}
+		tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), NotAfter: time.Now().Add(time.Hour)}
+		der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, own.Public(), own)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		go func() {
+			if c, err := ln.Accept(); err == nil {
+				tls.Server(tc.wrap(c), &tls.Config{MaxVersion: tc.version,
+					Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: signer}}}).Handshake()
+				c.Close()
+			}
+		}()
+		_, late, err := handshake(context.Background(), "127.0.0.1", "site.test", ln.Addr().(*net.TCPAddr).Port, 2*time.Second)
+		ln.Close()
+		if late || TLSBroken(err) != tc.want || TLSUnreadable(err) != "" {
+			t.Errorf("%s: late %v, broken %q, unreadable %q, from: %v", name, late, TLSBroken(err), TLSUnreadable(err), err)
+		}
+	}
+	// Go's own limit, which other clients may not have.
+	short := errors.New("tls: invalid signature by the server certificate: crypto/rsa: 768-bit keys are insecure (see https://go.dev/pkg/crypto/rsa#hdr-Minimum_key_size)")
+	if TLSBroken(short) != "" || TLSUnreadable(short) == "" {
+		t.Errorf("a short key: broken %q, unreadable %q", TLSBroken(short), TLSUnreadable(short))
+	}
+}
+
+// flipper changes a byte near the end of the first thing written.
+type flipper struct {
+	net.Conn
+	done bool
+}
+
+func (f *flipper) Write(b []byte) (int, error) {
+	if !f.done {
+		f.done = true
+		b = append([]byte{}, b...)
+		b[len(b)-3] ^= 0xff
+	}
+	return f.Conn.Write(b)
 }

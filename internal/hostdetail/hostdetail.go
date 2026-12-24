@@ -107,7 +107,7 @@ type Report struct {
 	// certificate from them means "could not tell", never "not TLS".
 	TLSTimedOut []int
 	// TLSErrs is why the other ports without a certificate have none. See
-	// TLSAlert and TLSPlainText for what an error proves.
+	// TLSAlert, TLSPlainText, TLSUnreadable and TLSBroken for what an error proves.
 	TLSErrs       map[int]error `json:"-"`
 	NmapAvailable bool          // nmap is installed here
 	DeepScanned   bool          // and it was actually run for this report

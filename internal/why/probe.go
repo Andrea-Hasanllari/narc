@@ -275,9 +275,10 @@ func (w *walk) service(ctx context.Context, ip string, ev evidence) {
 		return
 	}
 	failed, why := tlsFailureOf(det, w.port)
-	if failed == tlsRefused && conventionalTLSPort(w.port) && !answersPlainHTTP(det) {
+	spoke := failed == tlsRefused || failed == tlsUnreadable || failed == tlsBroken
+	if spoke && conventionalTLSPort(w.port) && !answersPlainHTTP(det) {
 		// The server is there and answers, so it is not one that is silent.
-		w.add(Layer{Name: LayerApp, Status: Skipped, Subject: "—", Detail: "not asked — the server refused the TLS handshake"})
+		w.add(Layer{Name: LayerApp, Status: Skipped, Subject: "—", Detail: "not asked — no TLS handshake succeeded"})
 		w.add(Layer{Name: LayerDep, Status: Unreached, Detail: notPast})
 		return
 	}
@@ -309,16 +310,17 @@ func (w *walk) service(ctx context.Context, ip string, ev evidence) {
 		}
 		// What an HTTPS port says to plain HTTP, and a web server can say too.
 		as400 := h.Status == http.StatusBadRequest && !overTLS &&
-			(tlsUnread(det, w.port) || failed == tlsRefused || failed == tlsClosed)
+			(tlsUnread(det, w.port) || spoke || failed == tlsClosed)
 		switch {
 		case tlsRow.Status == Degraded:
 		case as400 && failed == tlsClosed && conventionalTLSPort(w.port) && !w.target.IsAddr:
-			w.failedHandshake(tlsRow, w.failedWords(failed, why))
+			w.closedBeside400(tlsRow, w.failedWords(failed, why))
 			w.emit()
+		case spoke: // probeTLS has said what that proves
 		case (as400 || samePort) && failed != tlsPlain:
 			tlsRow.Status, tlsRow.Subject, tlsRow.Detail = Skipped, "—", w.failedWords(failed, why)+" — the certificate was not read"
 			w.emit()
-		case h.Status > 0 && !as400 && !overTLS && tlsRow.Status == Skipped && failed != tlsRefused:
+		case h.Status > 0 && !as400 && !overTLS && tlsRow.Status == Skipped:
 			// The handshake got nowhere, and a plain request did.
 			tlsRow.Status, tlsRow.Subject, tlsRow.Detail = NA, "—", "not TLS"
 			w.emit()
@@ -412,13 +414,16 @@ func (w *walk) hungHandshake(l *Layer) {
 type tlsFailure int
 
 const (
-	tlsPlain   tlsFailure = iota // answered with something else, or was not asked
-	tlsHung                      // ran out of time
-	tlsRefused                   // sent a TLS alert, so the port does speak TLS
-	tlsClosed                    // the connection ended without a word, which proves nothing
+	tlsPlain      tlsFailure = iota // answered with something else, or was not asked
+	tlsHung                         // ran out of time
+	tlsRefused                      // sent a TLS alert, so the port does speak TLS
+	tlsUnreadable                   // answered, and narc could not use the answer: narc's limit, not a fault
+	tlsBroken                       // answered with what no client accepts
+	tlsClosed                       // the connection ended without a word, which proves nothing
 )
 
-// tlsFailureOf also returns the server's alert, or why there was no connection.
+// tlsFailureOf also returns the server's alert, what was wrong with its answer, or
+// why there was no connection.
 func tlsFailureOf(det *hostdetail.Report, port int) (f tlsFailure, why string) {
 	err := det.TLSErrs[port]
 	var op *net.OpError
@@ -429,10 +434,21 @@ func tlsFailureOf(det *hostdetail.Report, port int) (f tlsFailure, why string) {
 		return tlsRefused, hostdetail.TLSAlert(err)
 	case errors.As(err, &op) && op.Op == "dial":
 		return tlsClosed, op.Err.Error()
+	case hostdetail.TLSBroken(err) != "":
+		return tlsBroken, hostdetail.TLSBroken(err)
+	case hostdetail.TLSUnreadable(err) != "":
+		return tlsUnreadable, plain.Cut(hostdetail.TLSUnreadable(err), 80)
 	case err != nil && !hostdetail.TLSPlainText(err):
 		return tlsClosed, ""
 	}
 	return tlsPlain, ""
+}
+
+// noCommonCipher is true for the alerts of a server that found nothing to agree
+// on in narc's offer. Go no longer offers every cipher that other clients do, so
+// the server may serve them well (F204).
+func noCommonCipher(alert string) bool {
+	return alert == "handshake failure" || alert == "insufficient security level"
 }
 
 // answersPlainHTTP is true when the HEAD without TLS got an answer worth judging.
@@ -448,6 +464,10 @@ func (w *walk) failedWords(f tlsFailure, why string) string {
 		return "did not finish the TLS handshake in " + roundDur(w.serviceWait)
 	case tlsRefused:
 		return "refused the TLS handshake (" + why + ")"
+	case tlsBroken:
+		return "failed the TLS handshake (" + why + ")"
+	case tlsUnreadable:
+		return "answered the TLS handshake with something narc could not read (" + why + ")"
 	case tlsClosed:
 		if why != "" {
 			return "took no connection for a TLS handshake (" + why + ")"
@@ -471,6 +491,37 @@ func (w *walk) failedHandshake(l *Layer, did string) {
 		"clients that ask as narc does get no further.", w.report.Target, did)
 }
 
+// brokenHandshake is the TLS row for an answer that no client accepts, asked by
+// name or by address.
+func (w *walk) brokenHandshake(l *Layer, why string) {
+	did := w.failedWords(tlsBroken, why)
+	remedy := "ask from another network, or on that host itself: if it works there, something on this path changes the data; if not, it is the server"
+	verdict := fmt.Sprintf("the answer of %s to a TLS handshake arrived damaged or changed. "+
+		"either something on the path does that, or the server does.", w.report.Target)
+	if why == hostdetail.WrongKey {
+		remedy = "on that host, compare the two files its TLS is set up with: openssl x509 -noout -pubkey -in cert.pem and " +
+			"openssl pkey -pubout -in key.pem must print the same key. install the pair that belongs together, and restart the service"
+		verdict = fmt.Sprintf("the network is fine, but %s %s. no client that checks accepts that.", w.report.Target, did)
+	}
+	f := doctor.NewFinding(doctor.Warning, "tls", portSubject(w.port)+" "+did, remedy)
+	l.Status, l.Subject, l.Finding, l.Detail = Degraded, "—", &f, "the certificate was not checked"
+	l.Verdict = verdict
+}
+
+// closedBeside400 is the TLS row for a usual TLS port that closes on a handshake
+// and says 400 to plain HTTP. A broken HTTPS server does that, and so does a
+// plain one that has no page at that path.
+func (w *walk) closedBeside400(l *Layer, did string) {
+	f := doctor.NewFinding(doctor.Warning, "tls",
+		portSubject(w.port)+" "+did+", and answers plain HTTP with 400",
+		fmt.Sprintf("if it should speak TLS, check its certificate and the service's log on that host. "+
+			"if it is meant to be plain HTTP, add the path of a page it has to: narc why http://%s/",
+			net.JoinHostPort(w.target.Host, strconv.Itoa(w.port))))
+	l.Status, l.Subject, l.Finding, l.Detail = Degraded, "—", &f, "the certificate was not read"
+	l.Verdict = fmt.Sprintf("the network is fine, but %s %s, and answers plain HTTP with 400. "+
+		"either its TLS is set up wrong, or it is a plain HTTP port that wants another request.", w.report.Target, did)
+}
+
 // redirectToNothing is the TLS row for a port that sends plain HTTP to https on
 // itself, where no handshake succeeds. Unless the port has shown that it speaks
 // TLS, a plain service behind a proxy that does the TLS looks the same from
@@ -479,9 +530,8 @@ func (w *walk) redirectToNothing(l *Layer, failed tlsFailure, why string) {
 	did := w.failedWords(failed, why)
 	cause := "its TLS is set up wrong"
 	switch failed {
-	case tlsRefused:
-		w.failedHandshake(l, did)
-		return
+	case tlsRefused, tlsUnreadable, tlsBroken:
+		return // it speaks TLS, and probeTLS has said whether that is a fault (F204)
 	case tlsHung:
 		cause = "its TLS is stuck or very slow"
 	case tlsPlain:
@@ -1206,6 +1256,17 @@ func (w *walk) probeTLS(det *hostdetail.Report) Layer {
 		case failed == tlsRefused && w.target.IsAddr:
 			l.Status, l.Subject = Skipped, "—"
 			l.Detail = "refused a handshake by address (" + alert + "): servers that host many sites want a name (SNI) — ask by hostname"
+			return l
+		case failed == tlsRefused && noCommonCipher(alert):
+			l.Status, l.Subject = Skipped, "—"
+			l.Detail = "refused narc's handshake (" + alert + "), as a server does that wants a cipher narc does not offer — the certificate was not read"
+			return l
+		case failed == tlsBroken:
+			w.brokenHandshake(&l, alert)
+			return l
+		case failed == tlsUnreadable:
+			l.Status, l.Subject = Skipped, "—"
+			l.Detail = w.failedWords(failed, alert) + " — the certificate was not checked"
 			return l
 		case failed == tlsRefused:
 			w.failedHandshake(&l, w.failedWords(failed, alert))
