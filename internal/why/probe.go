@@ -173,13 +173,9 @@ func (w *walk) run(ctx context.Context) {
 	if !w.opts.NoPath && !ev.mtuProbed && l3.Status == OK {
 		// Say the blackhole check did not run rather than let a clean row imply
 		// it passed.
-		why := "no ICMP socket"
-		if expired(ctx) {
-			why = "out of time"
-		} else if errors.Is(ev.mtuErr, path.ErrNoEcho) {
-			why = "no echo reply"
-		} else if errors.Is(ev.mtuErr, errProbeFailed) {
-			why = "the probe failed inside narc"
+		why := "out of time"
+		if !expired(ctx) {
+			why = mtuUnread(ev.mtuErr, platform.ICMPAvailable())
 		}
 		l3.Detail += " · path MTU not checked (" + why + ")"
 	}
@@ -861,6 +857,22 @@ func blackholeLayer(l Layer, m path.MTU) Layer {
 		"here and there silently drops anything over %d bytes. small requests work and large ones "+
 		"hang forever — this is an MTU blackhole, not the service.", m.Measured)
 	return l
+}
+
+// mtuUnread words why the path MTU was not measured. Any reason it did not know
+// was "no ICMP socket" (F154).
+func mtuUnread(err error, icmp bool) string {
+	switch {
+	case !icmp:
+		return "no ICMP socket"
+	case errors.Is(err, path.ErrNoEcho):
+		return "no echo reply"
+	case errors.Is(err, path.ErrLossy):
+		return "too many packets are lost"
+	case err == nil:
+		return "no result"
+	}
+	return err.Error()
 }
 
 func portSubject(port int) string {
