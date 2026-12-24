@@ -105,9 +105,12 @@ type Report struct {
 	Certs    []Cert
 	// TLSTimedOut lists the ports whose TLS handshake ran out of time: no
 	// certificate from them means "could not tell", never "not TLS".
-	TLSTimedOut   []int
-	NmapAvailable bool // nmap is installed here
-	DeepScanned   bool // and it was actually run for this report
+	TLSTimedOut []int
+	// TLSErrs is why the other ports without a certificate have none. See
+	// TLSAlert and TLSPlainText for what an error proves.
+	TLSErrs       map[int]error `json:"-"`
+	NmapAvailable bool          // nmap is installed here
+	DeepScanned   bool          // and it was actually run for this report
 	ProbedAt      time.Time
 }
 
@@ -144,7 +147,7 @@ func Probe(ctx context.Context, ip string, ports []int, opts Options) *Report {
 	}
 
 	// TLS first, because whether a port speaks TLS decides how to identify it.
-	r.Certs, r.TLSTimedOut = scanCerts(ctx, ip, opts.ServerName, ports, opts.timeout())
+	r.Certs, r.TLSTimedOut, r.TLSErrs = scanCerts(ctx, ip, opts.ServerName, ports, opts.timeout())
 	sort.Slice(r.Certs, func(i, j int) bool { return r.Certs[i].Port < r.Certs[j].Port })
 	certFor := map[int]*Cert{}
 	for i := range r.Certs {

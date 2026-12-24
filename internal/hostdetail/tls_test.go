@@ -8,6 +8,8 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"errors"
+	"io"
 	"math/big"
 	"net"
 	"testing"
@@ -288,5 +290,60 @@ func TestCertificateNamesCannotDriveATerminal(t *testing.T) {
 	c, isTLS, _ := probeCert(context.Background(), "127.0.0.1", "", sniServer(t, "x", evil, evil), time.Second)
 	if !isTLS || c.Subject != "a]0;xb" {
 		t.Errorf("tls=%v subject=%q", isTLS, c.Subject)
+	}
+}
+
+// probeCert reads one port's certificate. late is true when the handshake
+// was cut off by the deadline rather than refused or answered in plain text.
+func probeCert(ctx context.Context, ip, serverName string, port int, timeout time.Duration) (c Cert, ok, late bool) {
+	c, late, err := handshake(ctx, ip, serverName, port, timeout)
+	return c, err == nil, late
+}
+
+// What a failed handshake proves: an alert, that the port speaks TLS; an answer
+// in plain text, that it does not; a closed connection, neither.
+func TestWhatAFailedHandshakeProves(t *testing.T) {
+	refuse := func(cfg *tls.Config) func(net.Conn) {
+		return func(c net.Conn) { tls.Server(c, cfg).Handshake() }
+	}
+	for name, tc := range map[string]struct {
+		serve func(net.Conn)
+		alert string
+		plain bool
+	}{
+		"no certificate": {refuse(&tls.Config{GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+			return nil, errors.New("none for that name")
+		}}), "internal error", false},
+		"old versions only": {refuse(&tls.Config{MinVersion: tls.VersionTLS10, MaxVersion: tls.VersionTLS10}), "protocol version not supported", false},
+		"other protocol": {func(c net.Conn) {
+			c.Read(make([]byte, 4096))
+			c.Write([]byte{21, 3, 3, 0, 2, 2, 120})
+		}, "no application protocol", false},
+		"plain text": {func(c net.Conn) {
+			c.Read(make([]byte, 4096))
+			io.WriteString(c, "HTTP/1.1 400 Bad Request\r\n\r\n")
+		}, "", true},
+		"closed": {func(c net.Conn) { c.Read(make([]byte, 4096)) }, "", false},
+	} {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		go func() {
+			if c, err := ln.Accept(); err == nil {
+				tc.serve(c)
+				c.Close()
+			}
+		}()
+		port := ln.Addr().(*net.TCPAddr).Port
+		certs, late, errs := scanCerts(context.Background(), "127.0.0.1", "site.test", []int{port}, 2*time.Second)
+		ln.Close()
+		if len(certs) > 0 || len(late) > 0 || errs[port] == nil {
+			t.Errorf("%s: certs %v, late %v, errs %v", name, certs, late, errs)
+			continue
+		}
+		if a, p := TLSAlert(errs[port]), TLSPlainText(errs[port]); a != tc.alert || p != tc.plain {
+			t.Errorf("%s: alert %q, plain text %v, from: %v", name, a, p, errs[port])
+		}
 	}
 }

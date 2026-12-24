@@ -618,9 +618,9 @@ func TestARedirectToHTTPSOnTheSamePort(t *testing.T) {
 	}
 }
 
-// Behind that redirect the handshake hangs, so every user hangs. It was "not
-// TLS" and healthy, and a 400 was a healthy page (F194).
-func TestAnHTTPSPortWhoseHandshakeHangsIsNotHealthy(t *testing.T) {
+// Behind that redirect no handshake succeeds, so every user fails. It was "not
+// TLS" and healthy, and a 400 was a healthy page (F194, F202).
+func TestAnHTTPSPortWhoseHandshakeFailsIsNotHealthy(t *testing.T) {
 	for name, want := range map[string]struct{ tls, app Status }{
 		"itself": {Degraded, Skipped},
 		"named":  {Skipped, Skipped}, // by address, and sent to the full name (F197)
@@ -630,6 +630,19 @@ func TestAnHTTPSPortWhoseHandshakeHangsIsNotHealthy(t *testing.T) {
 		"named, slow":     {Skipped, Degraded},
 		"400, slow":       {Skipped, Degraded},
 		"other":           {NA, OK},
+		// The handshake does not hang here: it is refused, or the connection closed.
+		"itself, alert":      {Degraded, Skipped},
+		"itself, close":      {Degraded, Skipped},
+		"itself, plain":      {Degraded, Skipped},
+		"named, alert":       {Skipped, Skipped},
+		"named, close":       {Skipped, Skipped},
+		"named, plain":       {NA, Skipped},
+		"400, alert":         {Skipped, Skipped}, // by address a server may want a name
+		"400, alert by name": {Degraded, Skipped},
+		"400, close":         {Skipped, Skipped},
+		"400, plain":         {NA, OK}, // it says 400 to everything, TLS too
+		"ok, alert":          {Skipped, OK},
+		"ok, close":          {NA, OK},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -644,6 +657,7 @@ func TestAnHTTPSPortWhoseHandshakeHangsIsNotHealthy(t *testing.T) {
 				"itself": fmt.Sprintf("301 Moved\r\nLocation: https://127.0.0.1:%d/", port),
 				"named":  fmt.Sprintf("301 Moved\r\nLocation: https://web.example:%d/", port),
 				"400":    "400 Bad Request",
+				"ok":     "200 OK",
 				"other":  "301 Moved\r\nLocation: https://127.0.0.1/",
 			}[kind]
 			go func() {
@@ -656,7 +670,15 @@ func TestAnHTTPSPortWhoseHandshakeHangsIsNotHealthy(t *testing.T) {
 						defer c.Close()
 						r := bufio.NewReader(c)
 						if b, err := r.Peek(1); err != nil || b[0] == 0x16 { // a TLS hello
-							io.Copy(io.Discard, r)
+							switch hello, _, _ := strings.Cut(how, " "); hello {
+							case "alert":
+								c.Write([]byte{21, 3, 3, 0, 2, 2, 40})
+							case "plain":
+								io.WriteString(c, "HTTP/1.1 400 Bad Request\r\n\r\n")
+							case "close":
+							default:
+								io.Copy(io.Discard, r)
+							}
 							return
 						}
 						req, err := http.ReadRequest(r)
@@ -675,6 +697,9 @@ func TestAnHTTPSPortWhoseHandshakeHangsIsNotHealthy(t *testing.T) {
 				}
 			}()
 			w := &walk{report: &Report{Target: "x"}, port: port, target: Target{Host: "127.0.0.1", IsAddr: true}}
+			if strings.HasSuffix(how, "by name") {
+				w.target = Target{Host: "localhost"}
+			}
 			w.service(context.Background(), "127.0.0.1", evidence{})
 			tlsRow, app := w.report.layer(LayerTLS), w.report.layer(LayerApp)
 			if tlsRow.Status != want.tls || app.Status != want.app {

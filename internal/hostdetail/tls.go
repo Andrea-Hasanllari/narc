@@ -56,10 +56,7 @@ func ReadCert(ctx context.Context, ip string, port int, timeout time.Duration) (
 		return Cert{}, false, fmt.Errorf("%w: narc sends nothing to an industrial port", ErrCertUnread)
 	}
 	c, late, err := handshake(ctx, ip, "", port, timeout)
-	var (
-		op    *net.OpError
-		alert tls.AlertError
-	)
+	var op *net.OpError
 	switch {
 	case err == nil:
 		return c, true, nil
@@ -67,11 +64,31 @@ func ReadCert(ctx context.Context, ip string, port int, timeout time.Duration) (
 		return Cert{}, false, fmt.Errorf("%w: no answer to a TLS handshake in %s", ErrCertUnread, timeout)
 	case errors.As(err, &op) && op.Op == "dial":
 		return Cert{}, false, fmt.Errorf("%w: %w", ErrCertUnread, op.Err)
-	case errors.As(err, &alert), errors.As(err, &op) && op.Op == "remote error":
-		// Only a TLS server sends a TLS alert.
+	case TLSAlert(err) != "":
 		return Cert{}, false, fmt.Errorf("%w: it refused narc's handshake: %w", ErrCertUnread, err)
 	}
 	return Cert{}, false, nil
+}
+
+// TLSAlert is the reason a server gave for refusing a handshake, or "" when it
+// gave none. Only a TLS server sends an alert, so this port speaks TLS.
+func TLSAlert(err error) string {
+	var op *net.OpError
+	if errors.As(err, &op) && op.Op == "remote error" {
+		return strings.TrimPrefix(op.Err.Error(), "tls: ")
+	}
+	var alert tls.AlertError
+	if errors.As(err, &alert) {
+		return strings.TrimPrefix(alert.Error(), "tls: ")
+	}
+	return ""
+}
+
+// TLSPlainText is true when a handshake was answered with something that is not
+// TLS. A connection that was only closed proves nothing.
+func TLSPlainText(err error) bool {
+	var notTLS tls.RecordHeaderError
+	return errors.As(err, &notTLS)
 }
 
 // ScanCertsFor attempts a TLS handshake on every given port in parallel. Ports
@@ -84,49 +101,46 @@ func ReadCert(ctx context.Context, ip string, port int, timeout time.Duration) (
 // ever served. And it is what the certificate is verified against. The dial
 // still goes to ip: that is the address the rest of the walk measured.
 func ScanCertsFor(ctx context.Context, ip, serverName string, ports []int, timeout time.Duration) []Cert {
-	certs, _ := scanCerts(ctx, ip, serverName, ports, timeout)
+	certs, _, _ := scanCerts(ctx, ip, serverName, ports, timeout)
 	return certs
 }
 
-// scanCerts is ScanCertsFor that also returns the ports whose handshake ran
-// out of time. No certificate from those ports means "narc could not tell",
+// scanCerts is ScanCertsFor that also returns why the other ports gave none, and
+// apart from those the ports whose handshake ran out of time. No certificate from those ports means "narc could not tell",
 // not "not TLS": a slow server (expired.badssl.com takes 1–2 s just to accept
 // the TCP connection) used to be reported as plain text, and its expired
 // certificate as healthy.
-func scanCerts(ctx context.Context, ip, serverName string, ports []int, timeout time.Duration) ([]Cert, []int) {
+func scanCerts(ctx context.Context, ip, serverName string, ports []int, timeout time.Duration) ([]Cert, []int, map[int]error) {
 	var (
 		mu       sync.Mutex
 		certs    []Cert
 		timedOut []int
+		errs     = map[int]error{}
 		wg       group.Group
 	)
 	// A handshake is a kilobyte and a half the device did not ask for.
 	for _, port := range withoutOT(ports) {
 		wg.Go(func() {
-			c, ok, late := probeCert(ctx, ip, serverName, port, timeout)
+			c, late, err := handshake(ctx, ip, serverName, port, timeout)
 			mu.Lock()
 			defer mu.Unlock()
 			switch {
-			case ok:
+			case err == nil:
 				certs = append(certs, c)
 			case late:
 				timedOut = append(timedOut, port)
+			default:
+				errs[port] = err
 			}
 		})
 	}
 	wg.Wait()
 	sort.Ints(timedOut)
-	return certs, timedOut
+	return certs, timedOut, errs
 }
 
-// probeCert reads one port's certificate. late is true when the handshake
-// was cut off by the deadline rather than refused or answered in plain text.
-func probeCert(ctx context.Context, ip, serverName string, port int, timeout time.Duration) (c Cert, ok, late bool) {
-	c, late, err := handshake(ctx, ip, serverName, port, timeout)
-	return c, err == nil, late
-}
-
-// handshake is probeCert that also returns why there is no certificate.
+// handshake reads one port's certificate, or returns why there is none. late is
+// true when it was cut off by the deadline, not refused or answered in plain text.
 func handshake(ctx context.Context, ip, serverName string, port int, timeout time.Duration) (c Cert, late bool, err error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()

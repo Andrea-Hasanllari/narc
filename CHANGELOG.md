@@ -207,10 +207,15 @@ from source before it.
   warning that shows both answers.
 - **`why` no longer calls a web server healthy that gives a `GET` no answer.** One that closed
   or reset every request was exit 0, with the failure in a note. It is a warning now.
-- **`why` no longer calls an HTTPS service on an unusual port healthy when its handshake
-  hangs.** On 8080, say, a redirect to `https` on the same port was taken for a healthy
+- **`why` no longer calls an HTTPS port healthy that refuses every handshake.** One without a
+  usable certificate, for example, answers plain HTTP with a `400`, and narc read that as a
+  healthy page on a port that is "not TLS", exit 0, on 443 too. When you ask by name it is a
+  warning now, exit 1, with the server's reason. By address TLS and APP are "not checked",
+  because a server that hosts many sites wants a name.
+- **`why` no longer calls an HTTPS service on an unusual port healthy when no handshake
+  succeeds there.** On 8080, say, a redirect to `https` on the same port was taken for a healthy
   plain web page, exit 0. It is a warning now, exit 1, and names both causes: TLS that is
-  stuck or very slow, or a plain port that belongs behind a proxy. When the redirect names
+  stuck or set up wrong, or a plain port that belongs behind a proxy. When the redirect names
   another host, or the answer is a `400`, TLS and APP are "not checked".
 - **`why` knows a server that does not speak HTTP by how its answer begins.** SSH on 8080
   could be a warning about a broken web answer. APP is "not checked" now.
