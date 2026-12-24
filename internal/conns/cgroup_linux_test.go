@@ -70,3 +70,19 @@ func TestAttributeUnitsLeavesUnknownIDAlone(t *testing.T) {
 		t.Errorf("named a unit for an unknown cgroup id: %q", socks[0].Unit)
 	}
 }
+
+// F166: the name is printed inside a command that someone pastes as root.
+func TestACgroupNameThatIsNoUnitIsNotPrinted(t *testing.T) {
+	const user = "/user.slice/user-1000.slice/user@1000.service/app.slice/"
+	for name, want := range map[string]string{
+		"x;id>\x1b[2Jpwn;.service": "",
+		"$(id).service":            "",
+		"my app.service":           "",
+		"app@1.service":            "systemctl --user restart app@1.service",
+		`a\x2db.service`:           `systemctl --user restart 'a\x2db.service'`,
+	} {
+		if got := restartCommand(user+name, unitName(user+name)); got != want {
+			t.Errorf("%q: %q, want %q", name, got, want)
+		}
+	}
+}

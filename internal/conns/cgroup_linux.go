@@ -108,10 +108,19 @@ func unitName(path string) string {
 	for i := len(parts) - 1; i >= 0; i-- {
 		if strings.HasSuffix(parts[i], ".service") || strings.HasSuffix(parts[i], ".scope") ||
 			strings.HasSuffix(parts[i], ".socket") || strings.HasSuffix(parts[i], ".mount") {
+			if strings.ContainsFunc(parts[i], notInUnitName) {
+				return ""
+			}
 			return parts[i]
 		}
 	}
 	return ""
+}
+
+// notInUnitName is true for what systemd allows in no unit name. A user can make
+// a cgroup with any name, and narc prints it inside a command to paste (F166).
+func notInUnitName(c rune) bool {
+	return !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.ContainsRune(`:-_.\@`, c))
 }
 
 // cgroupSupported reports whether a cgroup v2 tree is mounted where the unit

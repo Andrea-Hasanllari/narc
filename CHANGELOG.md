@@ -192,6 +192,8 @@ from source before it.
 - **`conns` and `doctor` name a service that has stopped accepting connections.** Its clients
   connect, wait and go away, and no process owns what is left. That is exit 2 once one has
   waited 5 s, else a warning. The sockets have the flag `not-accepted`.
+- **A systemd unit is named only if its name can be one.** Any user can give a cgroup a name
+  with shell or terminal control characters, and narc printed it in a command to paste.
 - **`nic` no longer calls the port of the default route unused.** Started without its cable, it
   had "never carried traffic", exit 0. It is now critical.
 - **`drift` no longer prints "nothing has changed" with exit 69,** when a part could not be read.

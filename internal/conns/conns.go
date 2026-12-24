@@ -258,12 +258,21 @@ func restartCommand(cgroupPath, unit string) string {
 	// A user unit sits under .../user@<uid>.service/ in the cgroup tree.
 	if i := strings.Index(cgroupPath, "/user@"); i >= 0 &&
 		strings.Contains(cgroupPath[i:], ".service/") {
-		return "systemctl --user restart " + unit
+		return "systemctl --user restart " + quoted(unit)
 	}
 	if strings.HasPrefix(cgroupPath, "/system.slice/") {
-		return "systemctl restart " + unit
+		return "systemctl restart " + quoted(unit)
 	}
 	return ""
+}
+
+// quoted is a unit name as a shell takes it: systemd writes "-" inside a name as
+// \x2d, and a bare backslash is lost on the way.
+func quoted(unit string) string {
+	if strings.Contains(unit, `\`) {
+		return "'" + unit + "'"
+	}
+	return unit
 }
 
 // restartAdvice renders "here is how you restart the thing that owns this",
