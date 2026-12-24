@@ -7,13 +7,16 @@ addressable instead of a badge in a header.
 $ narc log 192.168.1.0/24
 narc · log · 192.168.1.0/24   3 sweeps stored
 
-2026-07-30 23:47:12 (26s ago)  3 hosts  no change
-2026-07-30 23:46:58 (40s ago)  3 hosts  +3 new  ·  -1 gone
-2026-07-29 09:15:00 (1d ago)   1 host   · oldest stored sweep, nothing to compare against
+2026-12-24 05:02:12 (0s ago)  4 hosts  no change
+2026-12-24 05:02:07 (4s ago)  4 hosts  +2 new  ·  ~1 changed
+2026-12-24 05:02:03 (9s ago)  2 hosts  · oldest stored sweep, nothing to compare against
 ```
 
 ```console
-$ narc diff 192.168.1.0/24 2026-07-29 latest
+$ narc diff 192.168.1.0/24 2 latest
+narc · diff · 192.168.1.0/24
+  2026-12-24 05:02:03  →  2026-12-24 05:02:12   (9s apart)
+
 +2 new  ·  ~1 changed
 
 + NEW      192.168.1.169
@@ -22,7 +25,7 @@ $ narc diff 192.168.1.0/24 2026-07-29 latest
 
 ~ 192.168.1.254
     + ports opened: 443,445
-    MAC changed: aa:bb:cc:dd:ee:ff → 00:00:5e:00:53:01
+    MAC changed: 00:00:5e:00:53:99 → 00:00:5e:00:53:01
     hostname changed: "oldname" → "router.lan"
 ```
 

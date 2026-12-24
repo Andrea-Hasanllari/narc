@@ -271,6 +271,7 @@ WHERE drs.is_local = 0`)
 			r.NotChecked = append(r.NotChecked, refused("Always On replicas", err, ""))
 			return
 		}
+		rep.LagBytesKnown = true
 		rep.LagTime = time.Duration(lagSecs) * time.Second
 		r.Replicas = append(r.Replicas, rep)
 	}

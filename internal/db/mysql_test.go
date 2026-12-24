@@ -71,3 +71,13 @@ func TestTheGrantIsTheOneTheServerAsksFor(t *testing.T) {
 		}
 	}
 }
+
+// F157: "0 bytes behind" about a replica that stands still.
+func TestMySQLDoesNotClaimALagInBytes(t *testing.T) {
+	r := &Report{}
+	r.addMySQLReplica(map[string]string{"Replica_IO_Running": "Yes", "Replica_SQL_Running": "No"})
+	r.addReplica(ReplicaState{App: "a PostgreSQL one"}, 0, false)
+	if r.Replicas[0].LagBytesKnown || !r.Replicas[1].LagBytesKnown {
+		t.Errorf("got %+v", r.Replicas)
+	}
+}

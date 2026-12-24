@@ -347,7 +347,7 @@ const standbyRecheck = 500 * time.Millisecond
 // addStandby leaves LagTime unset: the age of the last replayed change is only
 // the most the lag can be, and after a quiet spell it is far more than the lag.
 func (r *Report) addStandby(s standby, threshold time.Duration) {
-	rep := ReplicaState{App: "this standby", State: "replaying", LagBytes: max(s.behind, 0)}
+	rep := ReplicaState{App: "this standby", State: "replaying", LagBytes: max(s.behind, 0), LagBytesKnown: true}
 	if s.behind > 0 && s.age >= threshold {
 		r.flag(fmt.Sprintf("this standby has changes it has not replayed, and the last one it did is %s old", s.age.Round(time.Second)),
 			"see what replay is waiting for: SELECT wait_event_type, wait_event FROM pg_stat_activity WHERE backend_type = 'startup';")
@@ -428,6 +428,7 @@ func (p *pgCollector) collectReplication(ctx context.Context, r *Report) error {
 // change-data-capture clients. Its numbers are then about what it has received,
 // and the rest is a gap: 0 bytes from it is not "caught up".
 func (r *Report) addReplica(rep ReplicaState, measured time.Duration, silent bool) {
+	rep.LagBytesKnown = true
 	rep.LagBytes = max(rep.LagBytes, 0) // it moved on while the server was answering
 	if rep.LagBytes > 0 {
 		rep.LagTime = measured

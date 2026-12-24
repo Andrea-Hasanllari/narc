@@ -555,14 +555,17 @@ Afterwards, the history is addressable:
 $ narc log 10.4.0.0/29
 narc · log · 10.4.0.0/29   2 sweeps stored
 
-2026-08-02 01:43:15 (4s ago)  2 hosts  +1 new  ·  -1 gone
-2026-08-02 01:43:09 (9s ago)  2 hosts  · oldest stored sweep, nothing to compare against
+2026-12-24 05:01:36 (0s ago)  2 hosts  +1 new  ·  -1 gone
+2026-12-24 05:01:32 (3s ago)  2 hosts  · oldest stored sweep, nothing to compare against
 
 $ narc diff 10.4.0.0/29
+narc · diff · 10.4.0.0/29
+  2026-12-24 05:01:32  →  2026-12-24 05:01:36   (3s apart)
+
 +1 new  ·  -1 gone
 
-- GONE     10.9.9.2
-+ NEW      10.9.9.5
+- GONE     10.4.0.2
++ NEW      10.4.0.5
 ```
 
 `narc diff --json` gives you `{new, gone, changed, deltas[]}` to branch on.

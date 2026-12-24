@@ -121,11 +121,14 @@ type BlockingChain struct {
 
 // ReplicaState is one downstream replica's standing from the primary's view.
 type ReplicaState struct {
-	Client   string        `json:"client,omitempty"`
-	App      string        `json:"app,omitempty"`
-	State    string        `json:"state,omitempty"` // streaming | catchup | ...
-	LagBytes int64         `json:"lag_bytes"`       // WAL bytes the replica is behind
-	LagTime  time.Duration `json:"lag_time_ns"`     // replay lag in time; 0 is none, or not known
+	Client   string `json:"client,omitempty"`
+	App      string `json:"app,omitempty"`
+	State    string `json:"state,omitempty"` // streaming | catchup | ...
+	LagBytes int64  `json:"lag_bytes"`       // bytes of changes the replica is behind
+	// LagBytesKnown is false where the server gives no such number: MySQL and
+	// MariaDB. LagBytes is then 0, which read as "caught up" (F157).
+	LagBytesKnown bool          `json:"lag_bytes_known"`
+	LagTime       time.Duration `json:"lag_time_ns"` // replay lag in time; 0 is none, or not known
 }
 
 // PreparedXact is an open two-phase-commit transaction. Old ones are usually

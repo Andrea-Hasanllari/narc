@@ -33,6 +33,7 @@
   "replicas": [
     {
       "lag_bytes": 0,
+      "lag_bytes_known": false,
       "lag_time_ns": 0
     }
   ],

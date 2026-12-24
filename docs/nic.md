@@ -38,7 +38,7 @@ What it names:
 | **host drops** | frames arrived intact and *this machine* lost them: ring buffer or CPU | same symptom as a wire error, completely different fix |
 | **unclaimed frames** (a note) | only `rx_dropped` or `rx_nohandler` rose | mostly frames nothing here listens for, such as a switch's LLDP; the note says how to rule out a CPU that can't keep up |
 | **link flap** | the link changed state twice or more while narc watched | each flap resets the switch's MAC table and drops every session through it |
-| **lost link** | up, no carrier, and it *had* carried traffic | critical when the host's default route goes through it or no default route is left; a warning on any other port, because an undocked laptop looks the same |
+| **lost link** | up, no carrier, and it had carried traffic or the default route goes through it | critical when the host's default route goes through it or no default route is left; a warning on any other port, because an undocked laptop looks the same |
 
 A bridge, a veth or a bond has no cable, so narc doesn't tell you to follow one: a
 virtual interface without a link is a note, unless the default route goes through it.

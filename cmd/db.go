@@ -278,8 +278,11 @@ func printReport(r *db.Report, all bool) {
 	if len(r.Replicas) > 0 {
 		fmt.Println("\nreplication:")
 		for _, rep := range r.Replicas {
-			fmt.Printf("  %s [%s]  lag=%s / %s\n", dash(rep.App), dash(rep.State),
-				bytesH(rep.LagBytes), dur(rep.LagTime))
+			behind := "—"
+			if rep.LagBytesKnown {
+				behind = bytesH(rep.LagBytes)
+			}
+			fmt.Printf("  %s [%s]  lag=%s / %s\n", dash(rep.App), dash(rep.State), behind, dur(rep.LagTime))
 		}
 	}
 

@@ -50,6 +50,7 @@
       "app": "text",
       "state": "text",
       "lag_bytes": 1,
+      "lag_bytes_known": true,
       "lag_time_ns": 1
     }
   ],

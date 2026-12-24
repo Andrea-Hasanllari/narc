@@ -278,8 +278,12 @@ func (m *DBModel) dbExtras() string {
 	if len(m.report.Replicas) > 0 {
 		b.WriteString("\n" + cCyan.Render("replication:") + "\n")
 		for _, rep := range m.report.Replicas {
+			behind := "—"
+			if rep.LagBytesKnown {
+				behind = bytesShort(rep.LagBytes)
+			}
 			b.WriteString(fmt.Sprintf("  %s [%s]  lag=%s / %s\n",
-				dashE(rep.App), dashE(rep.State), bytesShort(rep.LagBytes), fmtDur(rep.LagTime)))
+				dashE(rep.App), dashE(rep.State), behind, fmtDur(rep.LagTime)))
 		}
 	}
 	if len(m.report.IdleSlots) > 0 {
