@@ -3,6 +3,9 @@ package cmd
 import (
 	"context"
 	"errors"
+	"io"
+	"os"
+	"strings"
 	"testing"
 
 	"github.com/Andrea-Hasanllari/narc/internal/baseline"
@@ -38,10 +41,38 @@ func TestIdenticalNeedsBothSidesRead(t *testing.T) {
 // F139: every address of the subnet was a host.
 func TestASilentAddressIsNoHostInABaseline(t *testing.T) {
 	silent, there := scan.Host{IP: "192.0.2.1"}, scan.Host{IP: "192.0.2.2", Alive: true}
-	if got := answered([]scan.Host{silent, there}); len(got) != 1 || got[0].IP != there.IP {
+	if got := answered(sweepOf(silent, there)); len(got) != 1 || got[0].IP != there.IP {
 		t.Errorf("got %+v", got)
 	}
-	if answered([]scan.Host{silent}) == nil {
+	if answered(sweepOf(silent)) == nil {
 		t.Error("a sweep that found nothing reads as no sweep")
+	}
+}
+
+func sweepOf(hosts ...scan.Host) <-chan scan.Host {
+	ch := make(chan scan.Host, len(hosts))
+	for _, h := range hosts {
+		ch <- h
+	}
+	close(ch)
+	return ch
+}
+
+// F153: "nothing has changed" was printed when a part could not be read.
+func TestDriftSaysNothingChangedOnlyWhenAllWasRead(t *testing.T) {
+	for _, part := range []bool{false, true} {
+		was := os.Stdout
+		r, w, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		os.Stdout = w
+		printDrift(&baseline.Report{}, &baseline.Baseline{}, part)
+		os.Stdout = was
+		w.Close()
+		out, _ := io.ReadAll(r)
+		if strings.Contains(string(out), "nothing has changed") == part {
+			t.Errorf("partly %v: %s", part, out)
+		}
 	}
 }
