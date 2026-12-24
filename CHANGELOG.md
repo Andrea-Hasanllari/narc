@@ -209,7 +209,9 @@ from source before it.
   or reset every request was exit 0, with the failure in a note. It is a warning now.
 - **`why` no longer calls an HTTPS service on an unusual port healthy when its handshake
   hangs.** On 8080, say, a redirect to `https` on the same port was taken for a healthy
-  plain web page, exit 0. It is a warning now, exit 1. A `400` there is "not checked".
+  plain web page, exit 0. It is a warning now, exit 1, and names both causes: TLS that is
+  stuck, or a plain port that belongs behind a proxy. When the redirect names another host,
+  or the answer is a `400`, TLS and APP are "not checked".
 - **`why` knows a server that does not speak HTTP by how its answer begins.** SSH on 8080
   could be a warning about a broken web answer. APP is "not checked" now.
 - **`why` says "the far end is healthy" beside a socket leak only when it is.** It also did

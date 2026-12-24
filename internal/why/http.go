@@ -596,19 +596,19 @@ func (h *HTTP) notHTTP() bool {
 	return h.said != "" && !strings.HasPrefix(h.said, http1) && !strings.HasPrefix(http1, h.said)
 }
 
-// pointsToItself is true when the answer to plain HTTP is a redirect to HTTPS on
-// the port that was asked: the server says that this is an HTTPS port.
-func (h *HTTP) pointsToItself() bool {
+// httpsHere looks for a redirect from plain HTTP to HTTPS on the port that was
+// asked. Under the same name it sends every client there back to this port.
+// Under another name it may be this server's full name, or another machine.
+func (h *HTTP) httpsHere() (samePort, sameName bool) {
 	from, err := url.Parse(h.URL)
 	if err != nil || from.Scheme != "http" || h.Status < 300 || h.Status > 399 {
-		return false
+		return false, false
 	}
 	to, err := url.Parse(h.Location)
-	if err != nil || to.Scheme != "https" || !strings.EqualFold(to.Hostname(), from.Hostname()) {
-		return false
+	if err != nil || to.Scheme != "https" || cmp.Or(to.Port(), "443") != cmp.Or(from.Port(), "80") {
+		return false, false
 	}
-	port := func(u *url.URL, usual string) string { return cmp.Or(u.Port(), usual) }
-	return port(to, "443") == port(from, "80")
+	return true, strings.EqualFold(to.Hostname(), from.Hostname())
 }
 
 // hungUp is true when the server ended the connection instead of answering.

@@ -592,28 +592,28 @@ func TestAGreetingInsideTLSIsAnAnswer(t *testing.T) {
 	}
 }
 
-// A redirect to https on the port that was asked says that the port is HTTPS.
-// One to another port, or another host, does not.
-func TestARedirectToItselfMeansHTTPS(t *testing.T) {
+// What a redirect says about the port that was asked, and whether it names the
+// host as narc did.
+func TestARedirectToHTTPSOnTheSamePort(t *testing.T) {
 	for _, tc := range []struct {
-		url, location string
-		status        int
-		want          bool
+		url, location      string
+		status             int
+		samePort, sameName bool
 	}{
-		{"http://web.example:8080/", "https://web.example:8080/", 301, true},
-		{"http://web.example:8080/", "https://WEB.example:8080/login", 307, true},
-		{"http://[2001:db8::1]:9090/", "https://[2001:db8::1]:9090/", 301, true},
-		{"http://web.example:8080/", "https://web.example/", 301, false},
-		{"http://web.example/", "https://web.example/", 301, false},
-		{"http://web.example:8080/", "https://other.example:8080/", 301, false},
-		{"http://web.example:8080/", "http://web.example:8080/", 301, false},
-		{"http://web.example:8080/", "/login", 302, false},
-		{"http://web.example:8080/", "https://web.example:8080/", 200, false},
-		{"https://web.example:8080/", "https://web.example:8080/", 301, false},
+		{"http://web.example:8080/", "https://web.example:8080/", 301, true, true},
+		{"http://web.example:8080/", "https://WEB.example:8080/login", 307, true, true},
+		{"http://[2001:db8::1]:9090/", "https://[2001:db8::1]:9090/", 301, true, true},
+		{"http://192.0.2.7:8080/", "https://web.example:8080/", 301, true, false},
+		{"http://web.example:8080/", "https://web.example/", 301, false, false},
+		{"http://web.example/", "https://web.example/", 301, false, false},
+		{"http://web.example:8080/", "http://web.example:8080/", 301, false, false},
+		{"http://web.example:8080/", "/login", 302, false, false},
+		{"http://web.example:8080/", "https://web.example:8080/", 200, false, false},
+		{"https://web.example:8080/", "https://web.example:8080/", 301, false, false},
 	} {
 		h := &HTTP{URL: tc.url, Location: tc.location, Status: tc.status}
-		if got := h.pointsToItself(); got != tc.want {
-			t.Errorf("%s -> %d %s: %v", tc.url, tc.status, tc.location, got)
+		if port, name := h.httpsHere(); port != tc.samePort || name != tc.sameName {
+			t.Errorf("%s -> %d %s: same port %v, same name %v", tc.url, tc.status, tc.location, port, name)
 		}
 	}
 }
@@ -623,6 +623,7 @@ func TestARedirectToItselfMeansHTTPS(t *testing.T) {
 func TestAnHTTPSPortWhoseHandshakeHangsIsNotHealthy(t *testing.T) {
 	for name, want := range map[string]struct{ tls, app Status }{
 		"itself": {Degraded, Skipped},
+		"named":  {Skipped, Skipped}, // by address, and sent to the full name (F197)
 		"400":    {Skipped, Skipped},
 		"other":  {NA, OK},
 	} {
@@ -636,6 +637,7 @@ func TestAnHTTPSPortWhoseHandshakeHangsIsNotHealthy(t *testing.T) {
 			port := ln.Addr().(*net.TCPAddr).Port
 			answer := map[string]string{
 				"itself": fmt.Sprintf("301 Moved\r\nLocation: https://127.0.0.1:%d/", port),
+				"named":  fmt.Sprintf("301 Moved\r\nLocation: https://web.example:%d/", port),
 				"400":    "400 Bad Request",
 				"other":  "301 Moved\r\nLocation: https://127.0.0.1/",
 			}[name]
@@ -662,6 +664,9 @@ func TestAnHTTPSPortWhoseHandshakeHangsIsNotHealthy(t *testing.T) {
 			tlsRow, app := w.report.layer(LayerTLS), w.report.layer(LayerApp)
 			if tlsRow.Status != want.tls || app.Status != want.app {
 				t.Errorf("TLS %v (%s), APP %v (%s)", tlsRow.Status, tlsRow.Detail, app.Status, app.Detail)
+			}
+			if name == "itself" && !strings.Contains(tlsRow.Verdict, "proxy") {
+				t.Errorf("a plain port behind a TLS proxy looks the same: %q", tlsRow.Verdict)
 			}
 		})
 	}

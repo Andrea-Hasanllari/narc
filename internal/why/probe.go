@@ -285,11 +285,13 @@ func (w *walk) service(ctx context.Context, ip string, ev evidence) {
 	if ok, overTLS := httpService(det); (ok || w.silentWebPort(det)) && tlsLayer.Status != Broken {
 		w.report.HTTP = probeHTTP(ctx, ip, w.port, w.target.Host, w.target.Path, overTLS, w.dnsTime)
 		h := w.report.HTTP
-		if len(det.TLSTimedOut) > 0 && h.pointsToItself() {
+		samePort, sameName := h.httpsHere()
+		unread := len(det.TLSTimedOut) > 0 && samePort
+		if unread && sameName {
 			// Every user is sent to a handshake that hangs, and the redirect
 			// alone read as a healthy plain-text service (F194).
 			l := w.report.layer(LayerTLS)
-			w.hungHandshake(l)
+			w.redirectToHang(l)
 			w.emit()
 			if w.confirmBlackhole(ev, arrived{}) {
 				w.report.layer(LayerTLS).blamePath()
@@ -299,7 +301,11 @@ func (w *walk) service(ctx context.Context, ip string, ev evidence) {
 			w.add(Layer{Name: LayerDep, Status: Unreached, Detail: notPast})
 			return
 		}
-		if l := w.report.layer(LayerTLS); h.Status > 0 && h.Status != http.StatusBadRequest && !overTLS && l.Status == Skipped {
+		if unread {
+			l := w.report.layer(LayerTLS)
+			l.Status, l.Subject, l.Detail = Skipped, "—", "the TLS handshake did not finish in time — the certificate was not read"
+			w.emit()
+		} else if l := w.report.layer(LayerTLS); h.Status > 0 && h.Status != http.StatusBadRequest && !overTLS && l.Status == Skipped {
 			// The handshake got no answer, and a plain request did.
 			l.Status, l.Subject, l.Detail = NA, "—", "not TLS"
 			w.emit()
@@ -325,6 +331,10 @@ func (w *walk) service(ctx context.Context, ip string, ev evidence) {
 			// An HTTPS server says this to plain HTTP, and so can a web server.
 			appLayer = Layer{Name: LayerApp, Status: Skipped, Subject: appLayer.Subject,
 				Detail: "answers plain HTTP with 400, as an HTTPS port does, and the TLS handshake did not finish"}
+		case unread:
+			// Not proof that this port is HTTPS, and no healthy page either (F197).
+			appLayer = Layer{Name: LayerApp, Status: Skipped, Subject: appLayer.Subject,
+				Detail: "plain HTTP is sent on to " + plain.Cut(h.Location, 60) + " — if that is this host, ask narc by that name"}
 		default:
 			judgeHTTP(&appLayer, h, w.report.Target)
 		}
@@ -377,6 +387,19 @@ func (w *walk) hungHandshake(l *Layer) {
 	l.Status, l.Subject, l.Finding, l.Detail = Degraded, "—", &f, "the certificate was not read"
 	l.Verdict = fmt.Sprintf("the network is fine and %s accepts connections, but the TLS handshake was not finished after %s. "+
 		"the service is stuck or very slow, and its certificate was not read.", w.report.Target, roundDur(w.serviceWait))
+}
+
+// redirectToHang is the TLS row for a port that sends plain HTTP to https on
+// itself and finishes no handshake. A plain service behind a proxy that does the
+// TLS looks the same from here, so both causes are named (F198).
+func (w *walk) redirectToHang(l *Layer) {
+	f := doctor.NewFinding(doctor.Warning, "tls",
+		fmt.Sprintf("%s sends plain HTTP to https on itself, and did not finish the TLS handshake in %s", portSubject(w.port), roundDur(w.serviceWait)),
+		"ask it as its users do, through the proxy if there is one: if that works, this port is only meant for the proxy. "+
+			"if there is none, its TLS is stuck: check the service's log on that host")
+	l.Status, l.Subject, l.Finding, l.Detail = Degraded, "—", &f, "the certificate was not read"
+	l.Verdict = fmt.Sprintf("the network is fine, but whoever opens %s is sent to https on the same port, where the TLS handshake was not finished after %s. "+
+		"either its TLS is stuck, or it is a plain port behind a proxy that does the TLS.", w.report.Target, roundDur(w.serviceWait))
 }
 
 // serviceBudget is the time the TLS and service probes get, per connection.
