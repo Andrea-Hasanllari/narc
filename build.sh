@@ -40,9 +40,12 @@ MSG
   mkdir -p "$CACHE/mod" "$CACHE/build"
 
   echo "→ no local Go; building in $ENGINE (golang:1.26)"
-  # --userns=keep-id keeps the output owned by you rather than by container root.
+  # Keep the output owned by you rather than by container root. Docker does not
+  # know podman's keep-id; "docker" may also be podman under another name.
+  OWNER=(--userns=keep-id)
+  if ! "$ENGINE" --version | grep -qi podman; then OWNER=(--user "$(id -u):$(id -g)"); fi
   # HOME=/tmp matters: without it Go writes telemetry into the source tree.
-  exec "$ENGINE" run --rm --userns=keep-id \
+  exec "$ENGINE" run --rm "${OWNER[@]}" \
     -v "$PWD":/src:z -v "$CACHE":/cache:z -w /src \
     -e HOME=/tmp -e GOFLAGS=-mod=mod \
     -e GOCACHE=/cache/build -e GOMODCACHE=/cache/mod \

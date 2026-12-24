@@ -37,7 +37,7 @@ go build -o narc .   # also fine; the version then reads "dev-<commit>"
 ```
 
 Go 1.26 or newer (see `go.mod`). **No Go installed?** `build.sh` re-runs itself
-inside a `golang:1.26` container via podman or docker when `go` is not on PATH;
+inside a `golang:1.26` container via podman (or docker, not tried yet) when `go` is not on PATH;
 the output is owned by you, not by container root.
 
 ## The gate, exactly as CI runs it

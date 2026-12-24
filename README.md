@@ -173,7 +173,7 @@ platforms once narc is on one of them.
 ```
 
 **No Go toolchain needed.** If `go` isn't on your PATH, `build.sh` re-runs itself
-inside a `golang:1.26` container via podman or docker — nothing to install, and
+inside a `golang:1.26` container via podman (or docker, not tried yet) — nothing to install, and
 the output is owned by you, not by container root. With a local Go it just uses
 that instead. Either way it's a few seconds after the first run, which warms a
 module cache in `~/.cache/narc-go`.
