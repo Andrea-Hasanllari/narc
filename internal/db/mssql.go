@@ -255,6 +255,7 @@ func (m *msCollector) collectReplication(ctx context.Context, r *Report) {
 SELECT COALESCE(ar.replica_server_name, ''),
        COALESCE(drs.synchronization_state_desc, ''),
        COALESCE(drs.log_send_queue_size, 0) * 1024,
+       CASE WHEN drs.log_send_queue_size IS NULL THEN 0 ELSE 1 END,
        COALESCE(DATEDIFF(SECOND, drs.last_commit_time, GETDATE()), 0)
 FROM sys.dm_hadr_database_replica_states drs
 JOIN sys.availability_replicas ar ON ar.replica_id = drs.replica_id
@@ -267,11 +268,10 @@ WHERE drs.is_local = 0`)
 	for rows.Next() {
 		var rep ReplicaState
 		var lagSecs int64
-		if err := rows.Scan(&rep.App, &rep.State, &rep.LagBytes, &lagSecs); err != nil {
+		if err := rows.Scan(&rep.App, &rep.State, &rep.LagBytes, &rep.LagBytesKnown, &lagSecs); err != nil {
 			r.NotChecked = append(r.NotChecked, refused("Always On replicas", err, ""))
 			return
 		}
-		rep.LagBytesKnown = true
 		rep.LagTime = time.Duration(lagSecs) * time.Second
 		r.Replicas = append(r.Replicas, rep)
 	}

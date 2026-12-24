@@ -384,7 +384,8 @@ func (p *pgCollector) collectReplication(ctx context.Context, r *Report) error {
 		                 ELSE pg_current_wal_lsn() END, coalesce(replay_lsn, write_lsn)), 0)::bigint,
 		        coalesce(EXTRACT(EPOCH FROM CASE WHEN replay_lsn IS NULL THEN write_lag ELSE replay_lag END), 0),
 		        state IS NULL,
-		        replay_lsn IS NULL
+		        replay_lsn IS NULL,
+		        coalesce(replay_lsn, write_lsn) IS NOT NULL
 		 FROM pg_stat_replication`)
 	if err != nil {
 		r.NotChecked = append(r.NotChecked, refused("replication", err, ""))
@@ -396,7 +397,7 @@ func (p *pgCollector) collectReplication(ctx context.Context, r *Report) error {
 		var rep ReplicaState
 		var lagTime float64
 		var hidden, silent bool
-		if err := rows.Scan(&rep.Client, &rep.App, &rep.State, &rep.LagBytes, &lagTime, &hidden, &silent); err != nil {
+		if err := rows.Scan(&rep.Client, &rep.App, &rep.State, &rep.LagBytes, &lagTime, &hidden, &silent, &rep.LagBytesKnown); err != nil {
 			return fmt.Errorf("scan replica: %w", err)
 		}
 		if hidden { // its lag would read as 0
@@ -428,7 +429,6 @@ func (p *pgCollector) collectReplication(ctx context.Context, r *Report) error {
 // change-data-capture clients. Its numbers are then about what it has received,
 // and the rest is a gap: 0 bytes from it is not "caught up".
 func (r *Report) addReplica(rep ReplicaState, measured time.Duration, silent bool) {
-	rep.LagBytesKnown = true
 	rep.LagBytes = max(rep.LagBytes, 0) // it moved on while the server was answering
 	if rep.LagBytes > 0 {
 		rep.LagTime = measured

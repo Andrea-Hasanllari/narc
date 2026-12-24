@@ -1,7 +1,11 @@
 package db
 
 import (
+	"context"
+	"database/sql"
+	"database/sql/driver"
 	"errors"
+	"io"
 	"strings"
 	"testing"
 	"time"
@@ -76,8 +80,48 @@ func TestTheGrantIsTheOneTheServerAsksFor(t *testing.T) {
 func TestMySQLDoesNotClaimALagInBytes(t *testing.T) {
 	r := &Report{}
 	r.addMySQLReplica(map[string]string{"Replica_IO_Running": "Yes", "Replica_SQL_Running": "No"})
-	r.addReplica(ReplicaState{App: "a PostgreSQL one"}, 0, false)
-	if r.Replicas[0].LagBytesKnown || !r.Replicas[1].LagBytesKnown {
+	r.addReplica(ReplicaState{App: "a PostgreSQL one", LagBytesKnown: true}, 0, false)
+	r.addReplica(ReplicaState{App: "one that PostgreSQL has no position of: a base backup"}, 0, true)
+	if r.Replicas[0].LagBytesKnown || !r.Replicas[1].LagBytesKnown || r.Replicas[2].LagBytesKnown {
 		t.Errorf("got %+v", r.Replicas)
+	}
+}
+
+// oneAnswer is a server that knows a single statement.
+type oneAnswer struct{ query string }
+
+func (o oneAnswer) Connect(context.Context) (driver.Conn, error) { return o, nil }
+func (o oneAnswer) Driver() driver.Driver                        { return nil }
+func (o oneAnswer) Prepare(string) (driver.Stmt, error)          { return nil, driver.ErrSkip }
+func (o oneAnswer) Close() error                                 { return nil }
+func (o oneAnswer) Begin() (driver.Tx, error)                    { return nil, driver.ErrSkip }
+func (o oneAnswer) QueryContext(_ context.Context, q string, _ []driver.NamedValue) (driver.Rows, error) {
+	if q != o.query {
+		return nil, errors.New("You have an error in your SQL syntax")
+	}
+	return &oneRow{}, nil
+}
+
+type oneRow struct{ done bool }
+
+func (*oneRow) Columns() []string { return []string{"Connection_name", "Slave_SQL_Running"} }
+func (*oneRow) Close() error      { return nil }
+func (r *oneRow) Next(dest []driver.Value) error {
+	if r.done {
+		return io.EOF
+	}
+	r.done, dest[0], dest[1] = true, "reports", "No"
+	return nil
+}
+
+// F141: MariaDB shows a named connection only in SHOW ALL SLAVES STATUS. The
+// others are what MySQL knows, new and old.
+func TestEveryServerIsAskedInItsOwnWords(t *testing.T) {
+	for _, q := range []string{"SHOW ALL SLAVES STATUS", "SHOW REPLICA STATUS", "SHOW SLAVE STATUS"} {
+		m := &myCollector{db: sql.OpenDB(oneAnswer{q})}
+		got, err := m.replicaStatus(t.Context())
+		if err != nil || len(got) != 1 || got[0]["Connection_name"] != "reports" {
+			t.Errorf("%s: %v, %v", q, got, err)
+		}
 	}
 }

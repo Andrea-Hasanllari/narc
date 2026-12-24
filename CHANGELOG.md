@@ -211,8 +211,8 @@ from source before it.
   for a service that had answered nothing, or that narc had not asked. Connections stuck in
   SYN_SENT are no longer "on this host": the target does not answer them.
 - **`db` no longer shows `lag=0B` for a MySQL or MariaDB replica.** Those servers don't say how
-  many bytes are missing, also when replication has stopped. It is `—` now, and JSON gains
-  `lag_bytes_known`.
+  many bytes are missing, also when replication has stopped. It is `—` now, also for a
+  receiver that PostgreSQL or SQL Server has no position of, and JSON gains `lag_bytes_known`.
 - **`why` no longer calls a service healthy that never answers.** A stuck process still accepts
   connections, because the kernel does it. On a web, TLS, PostgreSQL or Redis port that
   is now a warning, exit 1; on others APP is "not checked".
