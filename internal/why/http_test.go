@@ -515,3 +515,70 @@ func TestADSNWithoutAPortIsNotTheServerOn1433(t *testing.T) {
 		t.Errorf("got %+v", l)
 	}
 }
+
+// Go gives up on a connection that speaks before the request is on it, and
+// whether the greeting or the request was first is a matter of microseconds.
+func TestAGreetingWaitsForTheRequest(t *testing.T) {
+	for name, end := range map[string]func(*watchedConn){
+		"written": func(c *watchedConn) { c.Write([]byte("GET")) },
+		"closed":  func(c *watchedConn) { c.Close() },
+	} {
+		near, far := net.Pipe()
+		c := &watchedConn{Conn: near}
+		c.holdReads()
+		go io.WriteString(far, "SSH-2.0-OpenSSH_9.6\r\n")
+		go io.Copy(io.Discard, far)
+		read := make(chan int, 1)
+		go func() {
+			n, _ := c.Read(make([]byte, 64))
+			read <- n
+		}()
+		select {
+		case n := <-read:
+			t.Errorf("%s: %d bytes were read before the request", name, n)
+		case <-time.After(50 * time.Millisecond):
+		}
+		end(c)
+		select {
+		case n := <-read:
+			if (n > 0) != (name == "written") {
+				t.Errorf("%s: read %d bytes", name, n)
+			}
+		case <-time.After(5 * time.Second):
+			t.Errorf("%s: the read never came back", name)
+		}
+		far.Close()
+		near.Close()
+	}
+}
+
+// The same inside TLS, where the handshake writes before the request does.
+func TestAGreetingInsideTLSIsAnAnswer(t *testing.T) {
+	web := httptest.NewUnstartedServer(nil)
+	web.StartTLS() // for its certificate
+	defer web.Close()
+	ln, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{Certificates: web.TLS.Certificates})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer c.Close()
+				io.WriteString(c, "220 ready\r\n")
+				bufio.NewReader(c).ReadString('\n')
+			}()
+		}
+	}()
+	for range 20 {
+		h := probeHTTP(context.Background(), "127.0.0.1", ln.Addr().(*net.TCPAddr).Port, "127.0.0.1", "/", true, 0)
+		if !h.unread || !strings.Contains(h.Err, "malformed HTTP") {
+			t.Fatalf("a greeting was read as: %s", h.Err)
+		}
+	}
+}

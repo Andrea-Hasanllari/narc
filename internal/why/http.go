@@ -76,14 +76,55 @@ type arrived struct {
 }
 
 // watchedConn looks at the connection before it is closed, by whom ever that is.
+//
+// It also keeps back what the server says before it was asked. Go drops a
+// connection that speaks before the request is on it, with an error of its own,
+// so the greeting of an SSH server read as a process that is stuck (F193).
 type watchedConn struct {
 	net.Conn
 	once sync.Once
 	seen arrived
+
+	mu    sync.Mutex
+	asked chan struct{} // reads wait for it while it is not nil
+}
+
+// holdReads makes reads wait for the next write, which is the request.
+func (c *watchedConn) holdReads() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.asked == nil {
+		c.asked = make(chan struct{})
+	}
+}
+
+func (c *watchedConn) releaseReads() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.asked != nil {
+		close(c.asked)
+		c.asked = nil
+	}
+}
+
+func (c *watchedConn) Read(p []byte) (int, error) {
+	c.mu.Lock()
+	asked := c.asked
+	c.mu.Unlock()
+	if asked != nil {
+		<-asked
+	}
+	return c.Conn.Read(p)
+}
+
+func (c *watchedConn) Write(p []byte) (int, error) {
+	c.releaseReads()
+	return c.Conn.Write(p)
 }
 
 func (c *watchedConn) Close() error {
 	c.once.Do(func() { c.seen = readArrived(c.Conn) })
+	defer c.releaseReads()
 	return c.Conn.Close()
 }
 
@@ -161,6 +202,7 @@ func probeHTTP(ctx context.Context, ip string, port int, host, reqPath string, o
 				return nil, err
 			}
 			w := &watchedConn{Conn: c}
+			w.holdReads()
 			mu.Lock()
 			dialed = w
 			mu.Unlock()
@@ -193,10 +235,17 @@ func probeHTTP(ctx context.Context, ip string, port int, host, reqPath string, o
 		mu.Unlock()
 	}
 	trace := &httptrace.ClientTrace{
-		ConnectStart:         func(string, string) { mark(&at.connStart) },
-		ConnectDone:          func(string, string, error) { mark(&at.connDone) },
-		TLSHandshakeStart:    func() { mark(&at.tlsStart) },
-		TLSHandshakeDone:     func(tls.ConnectionState, error) { mark(&at.tlsDone) },
+		ConnectStart:      func(string, string) { mark(&at.connStart) },
+		ConnectDone:       func(string, string, error) { mark(&at.connDone) },
+		TLSHandshakeStart: func() { mark(&at.tlsStart) },
+		TLSHandshakeDone: func(_ tls.ConnectionState, err error) {
+			mark(&at.tlsDone)
+			mu.Lock()
+			defer mu.Unlock()
+			if err == nil && dialed != nil {
+				dialed.holdReads() // the handshake's own writes released them
+			}
+		},
 		WroteRequest:         func(httptrace.WroteRequestInfo) { mark(&at.wrote) },
 		GotFirstResponseByte: func() { mark(&at.first) },
 	}
