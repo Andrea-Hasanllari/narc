@@ -625,7 +625,11 @@ func TestAnHTTPSPortWhoseHandshakeHangsIsNotHealthy(t *testing.T) {
 		"itself": {Degraded, Skipped},
 		"named":  {Skipped, Skipped}, // by address, and sent to the full name (F197)
 		"400":    {Skipped, Skipped},
-		"other":  {NA, OK},
+		// What the requests did show is not lost under "not checked" (F201).
+		"named, HEAD 502": {Skipped, Degraded},
+		"named, slow":     {Skipped, Degraded},
+		"400, slow":       {Skipped, Degraded},
+		"other":           {NA, OK},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -635,12 +639,13 @@ func TestAnHTTPSPortWhoseHandshakeHangsIsNotHealthy(t *testing.T) {
 			}
 			defer ln.Close()
 			port := ln.Addr().(*net.TCPAddr).Port
+			kind, how, _ := strings.Cut(name, ", ")
 			answer := map[string]string{
 				"itself": fmt.Sprintf("301 Moved\r\nLocation: https://127.0.0.1:%d/", port),
 				"named":  fmt.Sprintf("301 Moved\r\nLocation: https://web.example:%d/", port),
 				"400":    "400 Bad Request",
 				"other":  "301 Moved\r\nLocation: https://127.0.0.1/",
-			}[name]
+			}[kind]
 			go func() {
 				for {
 					c, err := ln.Accept()
@@ -654,7 +659,17 @@ func TestAnHTTPSPortWhoseHandshakeHangsIsNotHealthy(t *testing.T) {
 							io.Copy(io.Discard, r)
 							return
 						}
-						http.ReadRequest(r)
+						req, err := http.ReadRequest(r)
+						if err != nil {
+							return
+						}
+						answer := answer
+						switch {
+						case how == "slow" && req.Method == http.MethodGet:
+							time.Sleep(1500 * time.Millisecond)
+						case how == "HEAD 502" && req.Method == http.MethodHead:
+							answer = "502 Bad Gateway"
+						}
 						io.WriteString(c, "HTTP/1.1 "+answer+"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
 					}()
 				}

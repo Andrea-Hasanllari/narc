@@ -327,16 +327,22 @@ func (w *walk) service(ctx context.Context, ip string, ev evidence) {
 			} else {
 				appLayer = late
 			}
-		case h.Status == http.StatusBadRequest && !overTLS && tlsUnread(det, w.port):
-			// An HTTPS server says this to plain HTTP, and so can a web server.
-			appLayer = Layer{Name: LayerApp, Status: Skipped, Subject: appLayer.Subject,
-				Detail: "answers plain HTTP with 400, as an HTTPS port does, and the TLS handshake did not finish"}
-		case unread:
-			// Not proof that this port is HTTPS, and no healthy page either (F197).
-			appLayer = Layer{Name: LayerApp, Status: Skipped, Subject: appLayer.Subject,
-				Detail: "plain HTTP is sent on to " + plain.Cut(h.Location, 60) + " — if that is this host, ask narc by that name"}
 		default:
 			judgeHTTP(&appLayer, h, w.report.Target)
+			// Beside a handshake that hangs, these are no healthy page, and no
+			// proof of an HTTPS port either (F194, F197). A fault that the
+			// requests did show stays (F201).
+			why := ""
+			switch {
+			case appLayer.Status != OK:
+			case unread:
+				why = "plain HTTP is sent on to " + plain.Cut(h.Location, 60) + " — if that is this host, ask narc by that name"
+			case h.Status == http.StatusBadRequest && !overTLS && tlsUnread(det, w.port):
+				why = "answers plain HTTP with 400, as an HTTPS port does, and the TLS handshake did not finish"
+			}
+			if why != "" {
+				appLayer = Layer{Name: LayerApp, Status: Skipped, Subject: appLayer.Subject, Detail: why}
+			}
 		}
 		if h.stalled() && w.confirmBlackhole(ev, h.arrived) {
 			appLayer.blamePath()
@@ -396,10 +402,10 @@ func (w *walk) redirectToHang(l *Layer) {
 	f := doctor.NewFinding(doctor.Warning, "tls",
 		fmt.Sprintf("%s sends plain HTTP to https on itself, and did not finish the TLS handshake in %s", portSubject(w.port), roundDur(w.serviceWait)),
 		"ask it as its users do, through the proxy if there is one: if that works, this port is only meant for the proxy. "+
-			"if there is none, its TLS is stuck: check the service's log on that host")
+			"if there is none, its TLS is stuck or very slow: check the service's log on that host")
 	l.Status, l.Subject, l.Finding, l.Detail = Degraded, "—", &f, "the certificate was not read"
 	l.Verdict = fmt.Sprintf("the network is fine, but whoever opens %s is sent to https on the same port, where the TLS handshake was not finished after %s. "+
-		"either its TLS is stuck, or it is a plain port behind a proxy that does the TLS.", w.report.Target, roundDur(w.serviceWait))
+		"either its TLS is stuck or very slow, or it is a plain port behind a proxy that does the TLS.", w.report.Target, roundDur(w.serviceWait))
 }
 
 // serviceBudget is the time the TLS and service probes get, per connection.
