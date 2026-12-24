@@ -12,7 +12,7 @@ may still change; anything that would break a script is called out explicitly.
 
 ## [Unreleased]
 
-## [0.1.0] - 2026-12-23
+## [0.1.0] - 2026-12-25
 
 The first release. "Fixed" and "can break a script" below compare with builds made
 from source before it.
