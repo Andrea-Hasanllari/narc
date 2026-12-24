@@ -103,4 +103,6 @@ release:
     sha256sum -c SHA256SUMS --ignore-missing
     ```
 
+    `SHA256SUMS` is signed; the README says how to check that with cosign.
+
     **narc is Linux-only by decision** — see [PORTING.md](https://github.com/Andrea-Hasanllari/narc/blob/main/PORTING.md).

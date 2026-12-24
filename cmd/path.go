@@ -47,6 +47,7 @@ picks the other one.
 No root needed: narc uses Linux's unprivileged ICMP and ICMPv6 sockets.
 
 exit status: 0 clean · 1 something worth knowing · 2 the path is broken
+             69 narc could not look
 
 examples:
   narc path db-prod.corp.lan

@@ -159,6 +159,15 @@ and check it:
 sha256sum -c SHA256SUMS --ignore-missing
 ```
 
+The checksums are signed by the release workflow. With [cosign](https://docs.sigstore.dev/)
+you can check that nobody else made them, here for v0.1.0:
+
+```bash
+cosign verify-blob SHA256SUMS --signature SHA256SUMS.sig --certificate SHA256SUMS.pem \
+  --certificate-identity https://github.com/Andrea-Hasanllari/narc/.github/workflows/release.yml@refs/tags/v0.1.0 \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
 **Linux only, by decision.** The installer refuses to run on macOS or Windows
 rather than putting a binary there that every collector would decline to use —
 narc's depth is Linux kernel surface with no portable equivalent

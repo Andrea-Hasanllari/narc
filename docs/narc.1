@@ -132,7 +132,7 @@ Without a CIDR, the network this host is on.
 .BI ot " host" " --yes"
 Ask industrial devices to identify themselves \(em Modbus/TCP, EtherNet/IP,
 OPC UA. Read\-only requests only, one connection and one request per device.
-.B This is the only narc command that sends data to plant equipment
+.B This is the only narc command that speaks an industrial protocol to plant equipment
 and it requires
 .BR --yes .
 .SS Reporting
@@ -216,7 +216,7 @@ Find which layer broke for one destination:
 .B narc why db\-prod.corp.lan:5432
 .TP
 Alert only on critical findings, from cron:
-.B narc doctor --quiet || notify\-send "narc found problems"
+.B narc doctor \-\-quiet; [ $? \-ne 2 ] || notify\-send "narc found a critical problem"
 .TP
 Record a known\-good state, then compare later:
 .B narc baseline save --note "commissioned" && narc drift

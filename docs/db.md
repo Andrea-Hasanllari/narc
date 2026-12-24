@@ -18,10 +18,10 @@ from, in order of preference:
 
 ```bash
 export NARC_DSN='postgres://user:pass@host:5432/db?sslmode=require'
-narc db pg                                  # 1. $NARC_DSN
+narc db pg --dsn-file ~/.narc/prod.dsn      # 1. a file (chmod 600)
+read -rs DSN && printf %s "$DSN" | narc db pg --dsn-file -   # 1b. stdin, no echo
 
-narc db pg --dsn-file ~/.narc/prod.dsn      # 2. a file (chmod 600)
-read -rs DSN && printf %s "$DSN" | narc db pg --dsn-file -   # 2b. stdin, no echo
+narc db pg                                  # 2. $NARC_DSN
 
 narc db pg 'postgres://…'                   # 3. argv — supported, but warns
 ```
@@ -35,9 +35,15 @@ container and nowhere else.
 
 **What narc does to the session it opens.** It's pointed at databases that are
 already in trouble, so it bounds itself at the server rather than by good
-intentions: `application_name=narc` (so you can see it in `pg_stat_activity`),
-`statement_timeout=5s`, `lock_timeout=2s`, and — on Postgres —
-`default_transaction_read_only=on`, so the server itself refuses any write.
+intentions, as far as each server can:
+
+- **PostgreSQL**: `application_name=narc` (so you can see it in `pg_stat_activity`),
+  `statement_timeout=5s`, `lock_timeout=2s`, and `default_transaction_read_only=on`,
+  so the server itself refuses any write.
+- **MySQL and MariaDB**: the same limits, 5 s for a query and 2 s for a lock, and
+  read-only transactions. A setting that the server does not know is left out.
+- **SQL Server**: `LOCK_TIMEOUT` of 2 s. It has no time limit for a statement and no
+  read-only session, so narc stops waiting by itself and sends only queries that read.
 
 **Give narc's user the right to look.** Both servers answer a user without monitoring
 rights with fewer rows, not with an error. narc then says `no verdict`, lists what it

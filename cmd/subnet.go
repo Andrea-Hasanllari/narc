@@ -58,11 +58,14 @@ PORT SETS (--ports). Numbers and set names, mixed freely:
 
 ⚠  BEFORE USING --ports ot ON A LIVE PLANT NETWORK. Some PLCs and field devices
    have small connection tables, and a few fault or drop their existing sessions
-   when an unexpected connection arrives. narc completes a TCP handshake and
-   closes it — it sends no protocol payload — but that is still a connection to
-   equipment that may be running a process. The industrial set is opt-in per run
-   and is never part of the default sweep or of `+"`narc doctor`"+` for this reason.
-   If you are not sure the devices tolerate it, ask the controls engineer first.
+   when an unexpected connection arrives. On an industrial port narc completes
+   a TCP handshake and closes it, with no payload, but that is still a connection
+   to equipment that may be running a process. The sweep also pings every address
+   and asks each host that answers for its name (NetBIOS, UDP 137, and mDNS, UDP
+   5353). --no-ping --no-resolve leaves only the TCP connections. The industrial
+   set is opt-in per run and is never part of the default sweep or of
+   `+"`narc doctor`"+`. If you are not sure the devices tolerate it, ask the controls
+   engineer first.
 
 flags:
 `)

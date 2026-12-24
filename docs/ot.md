@@ -18,8 +18,8 @@ the device *behind* the gateway is the problem. No general-purpose tool says it.
 
 Protocols: **Modbus/TCP** (502), **EtherNet/IP** (44818), **OPC UA** (4840).
 
-> ⚠️ **This sends data to plant equipment**, and it's the only narc command that
-> does. The safeguards are the design, not a disclaimer:
+> ⚠️ **This speaks industrial protocols to plant equipment**, and it's the only
+> narc command that does. The safeguards are the design, not a disclaimer:
 >
 > - **Read-only requests only** — Modbus *Read Device Identification*,
 >   EtherNet/IP *ListIdentity*, OPC UA transport *HELLO*. Each is defined by its

@@ -34,8 +34,10 @@ Counters are judged on what changed while narc watched, never on since-boot
 totals. A gateway that ignores ping while traffic flows through it is reported as
 exactly that, not as down. A network that is meant to be offline (a lab, an OT
 cell) gets a warning, not a critical, and a host configured for a proxy gets a
-note. The portal request goes to Cloudflare, which the uplink probe already
-contacts; doctor talks to no one else.
+note. Outside your network doctor contacts Cloudflare (a connection to
+1.1.1.1, and the portal request) and Google (a connection to 8.8.8.8), and their
+IPv6 addresses when this host has an IPv6 route. Inside it: the gateway, your DNS
+servers, and the database in `$NARC_DSN` if that is set.
 
 Severity means something specific, because a tool that cries wolf gets uninstalled:
 

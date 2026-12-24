@@ -221,6 +221,6 @@ func printOT(results []*otprobe.Result) {
 	}
 
 	fmt.Printf("\n%s\n", dDim.Render(
-		"narc sent one read-only identification request per line above and closed the connection. "+
+		"narc sent one read-only identification request to each device that accepted a connection, and closed it. "+
 			"It never writes to a device."))
 }

@@ -9,15 +9,18 @@ narc conflicts
 ```
 
 ```
-narc · conflicts · 14 neighbours   4 samples over 3s
+narc · conflicts · 1 neighbour   6 samples over 2s
 
  1  ✗ CRITICAL  10.9.9.50 is claimed by 2 different devices
       two machines are answering for the same address, so traffic goes to whichever
-      replied last. It is the classic result of configuring a replacement device
-      from a photograph of the old one.
-      evidence: MACs 52:54:00:aa:00:01 (QEMU/KVM virtual NIC) and 52:54:00:bb:00:02 (QEMU/KVM virtual NIC) on eth0, all within 3s
+      replied last. The symptom is intermittent, unrepeatable loss that follows no
+      pattern — connections that work, then don't, then do. It is the classic result
+      of configuring a replacement device from a photograph of the old one.
+      evidence: MACs 52:54:00:aa:00:01 (QEMU/KVM virtual NIC) and 52:54:00:bb:00:02
+        (QEMU/KVM virtual NIC) on veth0, all within 2s
       → find both devices and change one: `ip neigh show 10.9.9.50` here, then the
-        switch's MAC-address table to get the port for each
+        switch's MAC-address table to get the port for each. Check the DHCP server for
+        a static lease that overlaps a hand-configured address — that is the usual cause
 ```
 
 | Finding | What it means |

@@ -3,7 +3,7 @@
 Organised by **what just happened to you**, not by what the commands are called.
 Find your situation, run the command, read the `→` line.
 
-Every transcript below is real output captured from a running narc — some
+Every transcript below is real output captured from a running narc, wrapped to fit — some
 against staged faults from [`docs/demo/`](docs/demo/), which is how you can
 reproduce them yourself.
 
@@ -167,15 +167,16 @@ narc nic
 ```
 
 ```
- 1  ✗ CRITICAL  veth0 link flapped 2 times during a 3s observation
-      the link went down and up while narc watched, which means it is doing so
-      continuously. Every flap resets the switch's MAC table entry and drops
-      every session through it.
+ 1  ⚠ WARNING   veth0 link is flapping — it changed state 2 times in 3s
+      a virtual interface has a link while something is attached to it, so whatever
+      is attached keeps coming and going.
       evidence: carrier_changes +2 in 3s (4 since boot), carrier now true
-      → check veth0's cable and both connectors for damage or vibration, then the
-        transceiver, then the switch port. If it correlates with machinery
-        starting, treat it as an EMI or bonding problem, not a network one
+      → see what is attached: ip -d link show veth0; then look for a container or VM
+        that keeps restarting
 ```
+
+That is a staged fault on a virtual port. On a physical one it is CRITICAL, and the
+advice is about the cable, the connectors and the switch port.
 
 `narc why` walks DNS → L3 → L4 → TLS → APP → DEP — but its *first* layer is DNS.
 **Everything below the IP stack is invisible to every other command.** A crushed
@@ -196,11 +197,15 @@ narc conflicts
 
 ```
  1  ✗ CRITICAL  10.9.9.50 is claimed by 2 different devices
-      traffic goes to whichever replied last. It is the classic result of
-      configuring a replacement device from a photograph of the old one.
-      evidence: MACs 52:54:00:aa:00:01 and 52:54:00:bb:00:02 on veth0, within 3s
-      → find both devices and change one: `ip neigh show 10.9.9.50` here, then
-        the switch's MAC-address table to get the port for each
+      two machines are answering for the same address, so traffic goes to whichever
+      replied last. The symptom is intermittent, unrepeatable loss that follows no
+      pattern — connections that work, then don't, then do. It is the classic result
+      of configuring a replacement device from a photograph of the old one.
+      evidence: MACs 52:54:00:aa:00:01 (QEMU/KVM virtual NIC) and 52:54:00:bb:00:02
+        (QEMU/KVM virtual NIC) on veth0, all within 2s
+      → find both devices and change one: `ip neigh show 10.9.9.50` here, then the
+        switch's MAC-address table to get the port for each. Check the DHCP server for
+        a static lease that overlaps a hand-configured address — that is the usual cause
 ```
 
 Also finds: something answering for *your* address, and devices on your wire
@@ -407,8 +412,8 @@ gives up, which can be fifteen minutes or never.
 ✗ CRITICAL  3 connections to 10.0.0.9 are half-open — ESTABLISHED here, no answer there
       they look healthy to the application and to ss, and hold a connection-pool
       slot until the kernel gives up — which can be 15 minutes or never
-      → the peer stopped answering with data in flight. Restart the client
-        holding them, or shorten detection: SO_KEEPALIVE, or
+      → the peer stopped answering data or keepalive probes. Restart the client
+        holding them, or shorten detection: SO_KEEPALIVE on the socket, or
         net.ipv4.tcp_keepalive_time
 ```
 
@@ -500,7 +505,8 @@ silent loss. Only the silent kind is a blackhole; calling the other one a fault
 would fire across a large fraction of the internet.
 
 Pings alone can't prove a blackhole, because many firewalls drop only large pings.
-`narc why host:port` also looks at TCP, and calls it when that stalls as well.
+`narc why host:port` also looks at TCP, and calls it when a web answer stalls
+with a hole in what arrived.
 
 It also reports whether your resolvers agree about where the target lives —
 disagreement explains "it works from my machine".
@@ -525,7 +531,7 @@ sweep.
 narc subnet 10.4.0.0/24 --json | jq '.[] | select(.open_ports | length > 0)'
 ```
 
-`--json` never writes a snapshot, so it leaves no trace on disk.
+`--json` writes no snapshot unless you add `--snapshot`.
 
 ---
 
@@ -607,7 +613,7 @@ That's a diagnosis: the network is fine, the gateway is fine, and the device
 
 Protocols: Modbus/TCP (502), EtherNet/IP (44818), OPC UA (4840).
 
-> ⚠️ **This is the only narc command that sends data to plant equipment.**
+> ⚠️ **This is the only narc command that speaks an industrial protocol to plant equipment.**
 > Everything it sends is a read-only identification request defined by its own
 > protocol as having no side effects; it opens one connection, sends one request,
 > reads one reply and closes; and **there is no code path that writes a coil,
@@ -717,14 +723,15 @@ narc bundle                                   # if you need to hand it off
 ```
 
 `nic` and `conflicts` send nothing at all. `subnet --ports ot` completes TCP
-handshakes; `ot` sends read-only protocol requests. Read the caution on both
+handshakes, pings, and asks for names over NetBIOS and mDNS; `ot` sends read-only
+protocol requests. Read the caution on both
 before pointing them at a running line.
 
 ---
 
 ## Scripting, cron and CI
 
-Everything takes `--json`, and exit codes are stable enough to branch on.
+The commands that report something take `--json`, and exit codes are stable enough to branch on.
 
 ```bash
 # alert on anything worth knowing
@@ -813,7 +820,8 @@ could not do its job. `subnet --json` adds **124** (deadline reached) and **130*
   the command; you run it.
 - **Write to an industrial device.** Not a coil, register, tag or variable —
   enforced by tests over the actual request bytes, not by a comment.
-- **Sweep a network you didn't name.** `doctor` and `bundle` never sweep;
+- **Sweep a network unasked.** `doctor` and `bundle` never sweep, and the console
+  sweeps the local subnet only when you open its Hosts tab;
   sending packets on a production or OT segment isn't narc's call to make
   unasked.
 - **Probe industrial ports by default.** `--ports ot` and `narc ot --yes` are

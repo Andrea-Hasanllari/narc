@@ -103,7 +103,7 @@ If you extend one of these areas, add to the test rather than weakening it to fi
 ## Testing
 
 - **Parsers get fuzzed.** Anything reading bytes off a wire, a kernel interface
-  or a remote host has a fuzz target. There are nine; they have found four real
+  or a remote host has a fuzz target. There are ten; they have found four real
   bugs including a remote hang and an escape-sequence injection.
 - **TUI models are testable headlessly** by driving `Update()` directly — see
   `internal/tui/conns_model_test.go`. No terminal required.

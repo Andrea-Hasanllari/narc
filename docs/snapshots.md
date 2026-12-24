@@ -1,7 +1,7 @@
 # `log` / `diff` — what changed, and when
 
-narc has recorded every sweep since the first release. These make that history
-addressable instead of a badge in a header.
+narc records each complete sweep, unless you use `--no-snapshot` or `--json`. These
+make that history addressable instead of a badge in a header.
 
 ```console
 $ narc log 192.168.1.0/24

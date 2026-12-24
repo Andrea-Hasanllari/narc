@@ -27,7 +27,7 @@ narc's value is depth of diagnosis, and the depth is all kernel surface:
 | TCP health (listen overflows, retransmits), conntrack | `/proc/net/snmp`, `/proc/net/netstat`, `nf_conntrack_*` | per-OS counters with different names and meanings |
 | clock sync state | `adjtimex` | per-OS |
 
-The last row is the important one. narc's differentiator is the copy-pasteable `→` fix
+The remedies are the important row. narc's differentiator is the copy-pasteable `→` fix
 line, and **fix advice does not translate** — it multiplies. Three shallow remedy
 catalogs are worse than one good one. A cross-platform abstraction would force every
 feature down to the lowest common denominator, which is exactly the tier where narc has
@@ -114,8 +114,8 @@ Four things are OS-coupled but *not* build-tagged, and a porter must handle them
    would nearly work already, and `collect_linux.go` says so.
 
 2. **No `/proc` path outside a `*_linux.go` file** (or its `*_linux_test.go`,
-   which Go constrains to Linux by the same filename rule). CI greps for this —
-   see `.github/workflows/ci.yml`. A `/proc` read compiles fine on any OS and
+   which Go constrains to Linux by the same filename rule). The gate greps for this —
+   see `scripts/gate.sh`. A `/proc` read compiles fine on any OS and
    fails at runtime, so the compiler can't help; the grep can.
 3. **Degrade explicitly, never silently.** Every gap must be reachable through
    `internal/platform.Capabilities()` with a `Detail` (why) and an `Impact` (what the
@@ -138,8 +138,8 @@ narc caps          # table: what's available, why, what each gap costs
 narc caps --json   # same, machine-readable
 ```
 
-The two most common gaps have nothing to do with the OS — they're **not running as root**
-(no raw-socket ICMP) and **nmap not installed** (service-version detection falls back to
+The two most common gaps have nothing to do with the OS — they're **no ICMP for your group**
+(the kernel's `net.ipv4.ping_group_range`) and **nmap not installed** (service-version detection falls back to
 a banner grab). Both used to degrade silently. `narc caps` is the answer to "why is this
 column empty?"
 

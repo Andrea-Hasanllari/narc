@@ -126,9 +126,11 @@ narc subnet 10.4.0.0/24 --ports default,ot    # both
 
 > ⚠️ **Before pointing this at live plant equipment.** Some PLCs and field
 > devices have small connection tables, and a few fault or drop existing
-> sessions when an unexpected connection arrives. narc completes a TCP handshake
-> and closes it — **it sends no protocol payload** — but that is still a
-> connection to something that may be running a process. The industrial set is
+> sessions when an unexpected connection arrives. On an industrial port narc
+> completes a TCP handshake and closes it, **with no payload**, but that is still a
+> connection to something that may be running a process. The sweep also pings every
+> address and asks each host that answers for its name, over NetBIOS (UDP 137) and
+> mDNS (UDP 5353). `--no-ping --no-resolve` leaves only the TCP connections. The industrial set is
 > **opt-in per run** and is deliberately never part of the default sweep or of
 > `narc doctor`, which is enforced by a test rather than by good intentions. If
 > you aren't sure the devices tolerate it, ask the controls engineer first.
