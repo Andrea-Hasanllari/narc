@@ -460,7 +460,7 @@ flags:
 			return err
 		}
 	} else {
-		printDrift(rep, b)
+		printDrift(rep, b, partly(b, now))
 	}
 	return compareExit(rep, b, now)
 }
@@ -471,11 +471,14 @@ func compareExit(r *baseline.Report, a, b *baseline.Baseline) error {
 	switch {
 	case len(r.Changes) > 0:
 		return ExitError{Code: 1}
-	case len(a.Unread)+len(b.Unread) > 0:
+	case partly(a, b):
 		return ExitError{Code: ExitFailed}
 	}
 	return nil
 }
+
+// partly is true when a part of either side could not be read.
+func partly(a, b *baseline.Baseline) bool { return len(a.Unread)+len(b.Unread) > 0 }
 
 // printUnchecked keeps a short list from reading as "nothing differs" when narc
 // looked at only part of the picture.
@@ -489,7 +492,7 @@ func printUnchecked(r *baseline.Report) {
 	}
 }
 
-func printDrift(r *baseline.Report, b *baseline.Baseline) {
+func printDrift(r *baseline.Report, b *baseline.Baseline, partly bool) {
 	fmt.Printf("%s %s %s   %s\n",
 		dTitle.Render("narc"), dDim.Render("· drift ·"), dCyan.Render(r.Baseline),
 		dDim.Render("taken "+r.Age))
@@ -497,7 +500,10 @@ func printDrift(r *baseline.Report, b *baseline.Baseline) {
 		fmt.Printf("  %s\n", dDim.Render(b.Note))
 	}
 
-	if len(r.Changes) == 0 {
+	if len(r.Changes) == 0 && partly {
+		fmt.Printf("\n%s %s\n", dYellow.Render("?"),
+			"no change in what narc could compare, and a part could not be read")
+	} else if len(r.Changes) == 0 {
 		fmt.Printf("\n%s %s\n", dGreen.Render("✓"),
 			"nothing has changed since the baseline")
 	} else {
@@ -616,8 +622,11 @@ func printCompare(r *baseline.Report, a, b *baseline.Baseline) {
 		nz(b.Host), b.Captured.Format("2006-01-02 15:04"))))
 
 	if len(r.Changes) == 0 {
-		fmt.Printf("\n%s %s\n", dGreen.Render("✓"),
-			"no difference in anything narc compared")
+		mark := dGreen.Render("✓")
+		if partly(a, b) {
+			mark = dYellow.Render("?")
+		}
+		fmt.Printf("\n%s %s\n", mark, "no difference in anything narc compared")
 		fmt.Printf("  %s\n", dDim.Render(
 			"MACs and error counters are excluded — two machines are supposed to differ there"))
 		printUnchecked(r)

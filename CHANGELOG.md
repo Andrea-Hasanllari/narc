@@ -191,6 +191,7 @@ from source before it.
   now reported with its unit, port or peer, exit 2.
 - **`nic` no longer calls the port of the default route unused.** Started without its cable, it
   had "never carried traffic", exit 0. It is now critical.
+- **`drift` no longer prints "nothing has changed" with exit 69,** when a part could not be read.
 - **`why` no longer calls a service healthy that never answers.** A stuck process still accepts
   connections, because the kernel does it. On a web, TLS, PostgreSQL or Redis port that
   is now a warning, exit 1; on others APP is "not checked".
