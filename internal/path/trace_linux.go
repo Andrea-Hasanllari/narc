@@ -596,7 +596,14 @@ func ProbeMTU(ctx context.Context, ip string, opts Options) (MTU, error) {
 			return m, ErrNoEcho
 		}
 	}
-	opts.ProbeTimeout = lostAfter(time.Since(asked), opts.ProbeTimeout)
+	took := time.Since(asked)
+	// The first answer may include the time to find the neighbour. Taken for the
+	// round trip, that made every later wait the longest one (F174).
+	asked = time.Now()
+	if res, _ := send(floor); res == probeReplied {
+		took = min(took, time.Since(asked))
+	}
+	opts.ProbeTimeout = lostAfter(took, opts.ProbeTimeout)
 
 	// If the ceiling itself gets through there is nothing to search for.
 	if res, sig := send(m.Ceiling); res == probeReplied {
