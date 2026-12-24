@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net"
@@ -357,7 +358,15 @@ func TestASlowServerDoesNotFailHEAD(t *testing.T) {
 // A port that spoke, or hung up, does not "answer nothing" because its process
 // is stuck.
 func TestAnAnswerThatIsNotHTTPIsNoStuckProcess(t *testing.T) {
-	for greeting, want := range map[string]Status{"SSH-2.0-OpenSSH_9.6\r\n": Skipped, "": Degraded, "HTTP/1.1 200 OK\r\nContent-Le": Degraded} {
+	for greeting, want := range map[string]Status{
+		"SSH-2.0-OpenSSH_9.6\r\n":            Skipped,
+		"SSH-2.0-OpenSSH_9.6p1 Ubuntu-3\r\n": Skipped, // Go words this one as a bad status code
+		"220 mail.example ESMTP\r\n":         Skipped,
+		"HTTP/1.1\r\n\r\n":                   Degraded,
+		"HTTP/1.1 abc OK\r\n\r\n":            Degraded,
+		"HTTP/1.1 200 OK\r\nContent-Le":      Degraded,
+		"":                                   Degraded,
+	} {
 		ln, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {
 			t.Fatal(err)
@@ -580,5 +589,80 @@ func TestAGreetingInsideTLSIsAnAnswer(t *testing.T) {
 		if !h.unread || !strings.Contains(h.Err, "malformed HTTP") {
 			t.Fatalf("a greeting was read as: %s", h.Err)
 		}
+	}
+}
+
+// A redirect to https on the port that was asked says that the port is HTTPS.
+// One to another port, or another host, does not.
+func TestARedirectToItselfMeansHTTPS(t *testing.T) {
+	for _, tc := range []struct {
+		url, location string
+		status        int
+		want          bool
+	}{
+		{"http://web.example:8080/", "https://web.example:8080/", 301, true},
+		{"http://web.example:8080/", "https://WEB.example:8080/login", 307, true},
+		{"http://[2001:db8::1]:9090/", "https://[2001:db8::1]:9090/", 301, true},
+		{"http://web.example:8080/", "https://web.example/", 301, false},
+		{"http://web.example/", "https://web.example/", 301, false},
+		{"http://web.example:8080/", "https://other.example:8080/", 301, false},
+		{"http://web.example:8080/", "http://web.example:8080/", 301, false},
+		{"http://web.example:8080/", "/login", 302, false},
+		{"http://web.example:8080/", "https://web.example:8080/", 200, false},
+		{"https://web.example:8080/", "https://web.example:8080/", 301, false},
+	} {
+		h := &HTTP{URL: tc.url, Location: tc.location, Status: tc.status}
+		if got := h.pointsToItself(); got != tc.want {
+			t.Errorf("%s -> %d %s: %v", tc.url, tc.status, tc.location, got)
+		}
+	}
+}
+
+// Behind that redirect the handshake hangs, so every user hangs. It was "not
+// TLS" and healthy, and a 400 was a healthy page (F194).
+func TestAnHTTPSPortWhoseHandshakeHangsIsNotHealthy(t *testing.T) {
+	for name, want := range map[string]struct{ tls, app Status }{
+		"itself": {Degraded, Skipped},
+		"400":    {Skipped, Skipped},
+		"other":  {NA, OK},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ln, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer ln.Close()
+			port := ln.Addr().(*net.TCPAddr).Port
+			answer := map[string]string{
+				"itself": fmt.Sprintf("301 Moved\r\nLocation: https://127.0.0.1:%d/", port),
+				"400":    "400 Bad Request",
+				"other":  "301 Moved\r\nLocation: https://127.0.0.1/",
+			}[name]
+			go func() {
+				for {
+					c, err := ln.Accept()
+					if err != nil {
+						return
+					}
+					go func() {
+						defer c.Close()
+						r := bufio.NewReader(c)
+						if b, err := r.Peek(1); err != nil || b[0] == 0x16 { // a TLS hello
+							io.Copy(io.Discard, r)
+							return
+						}
+						http.ReadRequest(r)
+						io.WriteString(c, "HTTP/1.1 "+answer+"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+					}()
+				}
+			}()
+			w := &walk{report: &Report{Target: "x"}, port: port, target: Target{Host: "127.0.0.1", IsAddr: true}}
+			w.service(context.Background(), "127.0.0.1", evidence{})
+			tlsRow, app := w.report.layer(LayerTLS), w.report.layer(LayerApp)
+			if tlsRow.Status != want.tls || app.Status != want.app {
+				t.Errorf("TLS %v (%s), APP %v (%s)", tlsRow.Status, tlsRow.Detail, app.Status, app.Detail)
+			}
+		})
 	}
 }

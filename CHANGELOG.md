@@ -207,6 +207,11 @@ from source before it.
   warning that shows both answers.
 - **`why` no longer calls a web server healthy that gives a `GET` no answer.** One that closed
   or reset every request was exit 0, with the failure in a note. It is a warning now.
+- **`why` no longer calls an HTTPS service on an unusual port healthy when its handshake
+  hangs.** On 8080, say, a redirect to `https` on the same port was taken for a healthy
+  plain web page, exit 0. It is a warning now, exit 1. A `400` there is "not checked".
+- **`why` knows a server that does not speak HTTP by how its answer begins.** SSH on 8080
+  could be a warning about a broken web answer. APP is "not checked" now.
 - **`why` says "the far end is healthy" beside a socket leak only when it is.** It also did
   for a service that had answered nothing, or that narc had not asked. Connections stuck in
   SYN_SENT are no longer "on this host": the target does not answer them.

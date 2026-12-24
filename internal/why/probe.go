@@ -285,6 +285,20 @@ func (w *walk) service(ctx context.Context, ip string, ev evidence) {
 	if ok, overTLS := httpService(det); (ok || w.silentWebPort(det)) && tlsLayer.Status != Broken {
 		w.report.HTTP = probeHTTP(ctx, ip, w.port, w.target.Host, w.target.Path, overTLS, w.dnsTime)
 		h := w.report.HTTP
+		if len(det.TLSTimedOut) > 0 && h.pointsToItself() {
+			// Every user is sent to a handshake that hangs, and the redirect
+			// alone read as a healthy plain-text service (F194).
+			l := w.report.layer(LayerTLS)
+			w.hungHandshake(l)
+			w.emit()
+			if w.confirmBlackhole(ev, arrived{}) {
+				w.report.layer(LayerTLS).blamePath()
+			}
+			w.add(Layer{Name: LayerApp, Status: Skipped, Subject: "—",
+				Detail: "not asked — plain HTTP is sent on to https on this port, and that handshake did not finish"})
+			w.add(Layer{Name: LayerDep, Status: Unreached, Detail: notPast})
+			return
+		}
 		if l := w.report.layer(LayerTLS); h.Status > 0 && h.Status != http.StatusBadRequest && !overTLS && l.Status == Skipped {
 			// The handshake got no answer, and a plain request did.
 			l.Status, l.Subject, l.Detail = NA, "—", "not TLS"
@@ -307,6 +321,10 @@ func (w *walk) service(ctx context.Context, ip string, ev evidence) {
 			} else {
 				appLayer = late
 			}
+		case h.Status == http.StatusBadRequest && !overTLS && tlsUnread(det, w.port):
+			// An HTTPS server says this to plain HTTP, and so can a web server.
+			appLayer = Layer{Name: LayerApp, Status: Skipped, Subject: appLayer.Subject,
+				Detail: "answers plain HTTP with 400, as an HTTPS port does, and the TLS handshake did not finish"}
 		default:
 			judgeHTTP(&appLayer, h, w.report.Target)
 		}
@@ -348,6 +366,17 @@ func tlsUnread(det *hostdetail.Report, port int) bool {
 	return s.Name == "" || s.Name == "unknown" ||
 		s.Source == "port" && hostdetail.PlainHTTP(port) || // a guess names nothing
 		s.HTTPStatus == http.StatusBadRequest // what an HTTPS server says to plain HTTP
+}
+
+// hungHandshake makes the TLS row a warning: the port is TLS, and the handshake
+// did not finish.
+func (w *walk) hungHandshake(l *Layer) {
+	f := doctor.NewFinding(doctor.Warning, "tls",
+		fmt.Sprintf("%s accepts connections and did not finish the TLS handshake in %s", portSubject(w.port), roundDur(w.serviceWait)),
+		fmt.Sprintf("a stuck process or a very slow one: on that host, ss -lnt 'sport = :%d' (a Recv-Q that stays above 0 means it does not accept), then its log", w.port))
+	l.Status, l.Subject, l.Finding, l.Detail = Degraded, "—", &f, "the certificate was not read"
+	l.Verdict = fmt.Sprintf("the network is fine and %s accepts connections, but the TLS handshake was not finished after %s. "+
+		"the service is stuck or very slow, and its certificate was not read.", w.report.Target, roundDur(w.serviceWait))
 }
 
 // serviceBudget is the time the TLS and service probes get, per connection.
@@ -1040,12 +1069,7 @@ func (w *walk) probeTLS(det *hostdetail.Report) Layer {
 		l.Status, l.Subject = Skipped, "—"
 		l.Detail = "the TLS handshake did not finish in time — the certificate was not read; the server is slow to answer, so try again or raise --timeout"
 		if conventionalTLSPort(w.port) {
-			f := doctor.NewFinding(doctor.Warning, "tls",
-				fmt.Sprintf("%s accepts connections and did not finish the TLS handshake in %s", portSubject(w.port), roundDur(w.serviceWait)),
-				fmt.Sprintf("a stuck process or a very slow one: on that host, ss -lnt 'sport = :%d' (a Recv-Q that stays above 0 means it does not accept), then its log", w.port))
-			l.Status, l.Finding, l.Detail = Degraded, &f, "the certificate was not read"
-			l.Verdict = fmt.Sprintf("the network is fine and %s accepts connections, but the TLS handshake was not finished after %s. "+
-				"the service is stuck or very slow, and its certificate was not read.", w.report.Target, roundDur(w.serviceWait))
+			w.hungHandshake(&l)
 		}
 		return l
 	}

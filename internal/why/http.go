@@ -1,6 +1,7 @@
 package why
 
 import (
+	"cmp"
 	"context"
 	"crypto/tls"
 	"errors"
@@ -53,6 +54,7 @@ type HTTP struct {
 	unread     bool          // something came back, and it was not HTTP that Go can read
 	arrived    arrived       // what TCP had received when the answer stalled
 	certAsked  bool          // the server asked for a client certificate
+	said       string        // the first line of an unread answer over plain HTTP
 }
 
 const (
@@ -67,6 +69,9 @@ const (
 	// stalledAfter is how long a body must have been silent to be called stuck
 	// and not just large. Reasoned, not measured.
 	stalledAfter = 2 * time.Second
+
+	// maxSaid is how much of an answer is kept to tell what it is.
+	maxSaid = 80
 )
 
 // arrived is what TCP received on a connection.
@@ -87,6 +92,7 @@ type watchedConn struct {
 
 	mu    sync.Mutex
 	asked chan struct{} // reads wait for it while it is not nil
+	said  []byte        // how the answer begins, up to maxSaid
 }
 
 // holdReads makes reads wait for the next write, which is the request.
@@ -114,7 +120,22 @@ func (c *watchedConn) Read(p []byte) (int, error) {
 	if asked != nil {
 		<-asked
 	}
-	return c.Conn.Read(p)
+	n, err := c.Conn.Read(p)
+	c.mu.Lock()
+	c.said = append(c.said, p[:min(n, maxSaid-len(c.said))]...)
+	c.mu.Unlock()
+	return n, err
+}
+
+// firstLine is what the server said first, as it came over the wire.
+func (c *watchedConn) firstLine() string {
+	if c == nil {
+		return ""
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	line, _, _ := strings.Cut(string(c.said), "\n")
+	return strings.TrimSuffix(line, "\r")
 }
 
 func (c *watchedConn) Write(p []byte) (int, error) {
@@ -266,6 +287,9 @@ func probeHTTP(ctx context.Context, ip string, port int, host, reqPath string, o
 	h.certAsked = certAsked.Load()
 	if err != nil {
 		h.Err, h.failure, h.unread = requestErr(err, wrote), err, !first.IsZero()
+		if h.unread && !overTLS {
+			h.said = sock.firstLine()
+		}
 		if !wrote.IsZero() && errors.Is(cctx.Err(), context.DeadlineExceeded) {
 			// The request went out and nothing came back: that wait is the
 			// measurement, and the most important one this row can make.
@@ -469,9 +493,9 @@ func judgeHTTP(l *Layer, h *HTTP, target string) {
 func judgeNoAnswer(l *Layer, h *HTTP, get, target string) {
 	silent := l.Status == Degraded && !strings.HasPrefix(l.Detail, "HTTP/") // to the HEAD
 	switch {
-	case silent && h.unread && strings.Contains(h.reason(), "malformed HTTP response"):
+	case silent && h.unread && h.notHTTP():
 		l.Status, l.Finding, l.Verdict = Skipped, nil, ""
-		l.Detail = "something answers, and it is not HTTP/1: " + plain.Cut(strings.TrimPrefix(h.reason(), "net/http: HTTP/1.x transport connection broken: "), 80)
+		l.Detail = "something answers, and it is not HTTP/1: " + strconv.Quote(plain.Cut(plain.Text(h.said), 60))
 		return
 	case silent && h.unread:
 		f := doctor.NewFinding(doctor.Warning, "app",
@@ -562,6 +586,29 @@ func (h *HTTP) reason() string {
 		return plain.Text(u.Err.Error())
 	}
 	return plain.Text(h.Err)
+}
+
+// notHTTP is true for an answer that does not begin as HTTP/1 does. Go's error
+// does not tell: it words "SSH-2.0-x" and "SSH-2.0-x Ubuntu" differently, and a
+// status line without a code like the first (F195).
+func (h *HTTP) notHTTP() bool {
+	const http1 = "HTTP/"
+	return h.said != "" && !strings.HasPrefix(h.said, http1) && !strings.HasPrefix(http1, h.said)
+}
+
+// pointsToItself is true when the answer to plain HTTP is a redirect to HTTPS on
+// the port that was asked: the server says that this is an HTTPS port.
+func (h *HTTP) pointsToItself() bool {
+	from, err := url.Parse(h.URL)
+	if err != nil || from.Scheme != "http" || h.Status < 300 || h.Status > 399 {
+		return false
+	}
+	to, err := url.Parse(h.Location)
+	if err != nil || to.Scheme != "https" || !strings.EqualFold(to.Hostname(), from.Hostname()) {
+		return false
+	}
+	port := func(u *url.URL, usual string) string { return cmp.Or(u.Port(), usual) }
+	return port(to, "443") == port(from, "80")
 }
 
 // hungUp is true when the server ended the connection instead of answering.
