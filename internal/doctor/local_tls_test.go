@@ -8,10 +8,12 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"io"
 	"math/big"
 	"net"
 	"net/netip"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -38,17 +40,21 @@ func tlsListener(t *testing.T, addr string, notAfter time.Time) netip.AddrPort {
 	return accept(t, ln, func(c net.Conn) { _ = c.(*tls.Conn).Handshake() })
 }
 
+// accept answers every connection until the test ends, and leaves no socket
+// open after it: one that closed later gave TestNoFreeFilesIsNoVerdictOnTheNetwork
+// the file that it had to do without.
 func accept(t *testing.T, ln net.Listener, answer func(net.Conn)) netip.AddrPort {
-	t.Cleanup(func() { ln.Close() })
-	go func() {
+	var wg sync.WaitGroup
+	t.Cleanup(func() { ln.Close(); wg.Wait() })
+	wg.Go(func() {
 		for {
 			c, err := ln.Accept()
 			if err != nil {
 				return
 			}
-			go func() { defer c.Close(); answer(c) }()
+			wg.Go(func() { defer c.Close(); answer(c) })
 		}
-	}()
+	})
 	return ln.Addr().(*net.TCPAddr).AddrPort()
 }
 
@@ -81,7 +87,7 @@ func TestAnExpiredCertificateIsFoundOnTheAddressItIsServedOn(t *testing.T) {
 }
 
 func TestAListenerThatDoesNotAnswerIsNotCheckedRatherThanPlain(t *testing.T) {
-	silent := plainListener(t, "127.0.0.1:0", func(c net.Conn) { _, _ = c.Read(make([]byte, 4096)); time.Sleep(2 * time.Second) })
+	silent := plainListener(t, "127.0.0.1:0", func(c net.Conn) { _, _ = io.Copy(io.Discard, c) }) // until narc gives up
 	gone := netip.MustParseAddrPort("127.0.0.1:1")
 	r := judged(silent, gone)
 	if len(r.OK) != 0 || len(r.Skipped) != 1 || !strings.Contains(r.Skipped[0], silent.String()) || !strings.Contains(r.Skipped[0], gone.String()) {
