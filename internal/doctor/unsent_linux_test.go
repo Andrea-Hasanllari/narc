@@ -7,11 +7,19 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+
+	"github.com/Andrea-Hasanllari/narc/internal/platform"
 )
 
 // F135: with no free file descriptor, "could not ask" was "does not answer",
 // and that is CRITICAL.
 func TestNoFreeFilesIsNoVerdictOnTheNetwork(t *testing.T) {
+	// Asked while there are files left. Where the system allows no ping, as on
+	// GitHub's runners, that is the reason narc gives.
+	reason := "this machine could not ask it"
+	if !platform.ICMPAvailable() {
+		reason = "narc can't send ICMP here"
+	}
 	var was syscall.Rlimit
 	if err := syscall.Getrlimit(syscall.RLIMIT_NOFILE, &was); err != nil {
 		t.Fatal(err)
@@ -57,7 +65,7 @@ func TestNoFreeFilesIsNoVerdictOnTheNetwork(t *testing.T) {
 	// The whole check, not only its parts: a ping that was not sent is no dead gateway.
 	r = &Report{Iface: "lo", Gateway: "192.0.2.1"}
 	checkGateway(t.Context(), r, Options{})
-	if s := strings.Join(r.Skipped, "; "); !strings.Contains(s, "gateway 192.0.2.1: this machine could not ask it") {
+	if s := strings.Join(r.Skipped, "; "); !strings.Contains(s, "gateway 192.0.2.1: "+reason) {
 		t.Errorf("the gateway's own line is missing: %s", s)
 	}
 	for _, f := range r.Findings {
